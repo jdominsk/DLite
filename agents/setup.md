@@ -30,30 +30,30 @@ prerequisites for this local setup. Install additional dependencies only for
 features the user requests. Do not change shell startup files just to make
 the module importable: commands can run from the checkout.
 
-## 2. Connect an existing campaign, or start a small local one
+## 2. Connect an existing project, or start a small local one
 
 Check the machine-level index before searching research directories:
 
 ```bash
-python3 -m datamak_lite.cli list-campaigns
-python3 -m datamak_lite.cli resolve-campaign CAMPAIGN_UID --field database
+python3 -m datamak_lite.cli list-projects
+python3 -m datamak_lite.cli resolve-project PROJECT_UID --field database
 ```
 
-The index lives at `$DATAMAK_HOME/campaigns.json`, or
-`~/.datamak/campaigns.json` when `DATAMAK_HOME` is unset. If several campaigns
+The index lives at `$DATAMAK_HOME/projects.json`, or
+`~/.datamak/projects.json` when `DATAMAK_HOME` is unset. If several projects
 match, resolve the relevant one before importing anything. Preserve existing
 profiles, databases, sidecars, and identifiers.
 
-If no campaign exists and the user requested a new workspace setup, create a
-minimal campaign profile inside that workspace, for example
-`.datamak_lite/campaign_profile.json`. Give it a project-specific UID and name:
+If no project exists and the user requested a new workspace setup, create a
+minimal project profile inside that workspace, for example
+`.datamak_lite/project_profile.json`. Give it a project-specific UID and name:
 
 ```json
 {
   "schema_version": 1,
-  "campaign_uid": "campaign_example",
-  "campaign_name": "Example research campaign",
-  "database": "campaign.sqlite",
+  "project_uid": "campaign_example",
+  "project_name": "Example research project",
+  "database": "project.sqlite",
   "packet_roots": []
 }
 ```
@@ -62,11 +62,11 @@ Paths in a profile are relative to its directory. Add only known metadata
 sources; do not copy the example profile's demonstration remote paths. Then:
 
 ```bash
-python3 -m datamak_lite.cli refresh-campaign /absolute/path/to/campaign_profile.json
+python3 -m datamak_lite.cli refresh-project /absolute/path/to/project_profile.json
 ```
 
-This initializes the campaign database and registers the profile in the user
-index. Reuse this profile for later refreshes. For existing campaigns, inspect
+This initializes the project database and registers the profile in the user
+index. Reuse this profile for later refreshes. For existing projects, inspect
 the configured sources before refreshing, especially remote sources. Avoid
 broad filesystem scans or raw simulation-data imports as an installation step.
 
@@ -86,10 +86,10 @@ assuming these paths apply. Do not install into both scopes by default.
 
 Adapt the skill to the environment, replacing its **Local installation** section
 with the verified checkout and Python paths and links to the checkout's
-maintenance and figure-metadata guides. Keep campaign discovery through the
-user index; do not embed one campaign as the skill's permanent target. Preserve
+maintenance and figure-metadata guides. Keep project discovery through the
+user index; do not embed one project as the skill's permanent target. Preserve
 an existing registry default unless the user requests a change (the first
-registered campaign becomes the default automatically). Preserve the skill's
+registered project becomes the default automatically). Preserve the skill's
 normal automatic discovery.
 If the assistant has no skill mechanism, propose the same concise workflow
 in its supported project instructions instead.
@@ -100,11 +100,11 @@ Explain that the skill supplies the workflow, while a short persistent rule
 helps the assistant consult it before falling back to file searches. Suggest
 this exact text for the user's personalization or agent instructions:
 
-> Use Datamak Lite first for simulation provenance, status, produced files, restart/history availability, case lists, and diagnostic inputs when a campaign database, registry, sidecar, or pool database exists.
+> Use Datamak Lite first for simulation provenance, status, produced files, restart/history availability, case lists, and diagnostic inputs when a project database, registry, sidecar, or pool database exists.
 
 Also recommend the maintenance counterpart:
 
-> When Datamak Lite metadata is missing or stale, inspect the necessary files, record what you verified in the relevant sidecar or campaign database, and report remaining uncertainty. Preserve existing identifiers and update only unambiguous mappings within the authorized task.
+> When Datamak Lite metadata is missing or stale, inspect the necessary files, record what you verified in the relevant sidecar or project database, and report remaining uncertainty. Preserve existing identifiers and update only unambiguous mappings within the authorized task.
 
 For Codex, propose the applicable project `AGENTS.md` or the effective
 user-level instruction file under `$CODEX_HOME` (normally
@@ -122,14 +122,14 @@ research data, or import ambiguous provenance.
 
 ## 5. Verify and hand off
 
-Use the smallest local check: list the registered campaign, resolve its
+Use the smallest local check: list the registered project, resolve its
 database, and inspect one existing entity report if available. Report an
-empty new campaign as ready for its first records; do not insert demo data
+empty new project as ready for its first records; do not insert demo data
 into a research database. Confirm that the assistant discovers the installed
 skill, or explain how to reload its skill list. No simulation or scheduler
 job is needed.
 
-Tell the user the checkout, interpreter, skill location, campaign profile and
+Tell the user the checkout, interpreter, skill location, project profile and
 database, what was verified, and whether persistent instructions were only
 suggested or actually added with authorization. A useful next prompt is:
 

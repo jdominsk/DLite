@@ -46,7 +46,7 @@ GX_FINGERPRINT_METHOD = "recursive_path_size_mtime_ns_symlink_sha256_v1"
 
 
 class ReadOnlyRepository(LiteRepository):
-    """Reuse Lite's campaign scoping without its create-on-open behavior."""
+    """Reuse Lite's project scoping without its create-on-open behavior."""
 
     def __init__(self, path: Path):
         self.db_path = path
@@ -111,7 +111,7 @@ def run_presentation(status: str, metadata: dict[str, Any]) -> tuple[str, str | 
     return ("completed", disposition) if disposition else (state, None)
 
 
-def campaign_state(counts: Counter[str]) -> str:
+def project_state(counts: Counter[str]) -> str:
     if counts["completed"] and counts["completed"] == sum(counts.values()):
         return "completed"
     return next((key for key in ("running", "pending", "attention") if counts[key]), "idle")
@@ -314,7 +314,7 @@ def simulation_details(
     }
 
 
-def campaign_details(
+def project_details(
     entry: dict[str, Any],
     rows: list[sqlite3.Row],
     metadata: dict[int, dict[str, Any]],
@@ -369,7 +369,7 @@ def campaign_details(
         MACHINE_NAMES[machine] for row in rows if row["type"] in RUN_TYPES | POOL_TYPES | {"job"}
         if (machine := entity_location(row, metadata[row["id"]])[0])
     })
-    state = campaign_state(counts)
+    state = project_state(counts)
     stale, active_dates, dates = 0, [], []
     for row in counted:
         info = metadata[row["id"]]
@@ -388,7 +388,7 @@ def campaign_details(
             "id": f"{entry['uid']}:check-status",
             "title": "Check recorded activity",
             "detail": f"{label} recorded as running or queued {verb} no observation in the last 24 hours.",
-            "campaign_uid": entry["uid"],
+            "project_uid": entry["uid"],
         }
     result = {
         **entry,
@@ -609,7 +609,7 @@ def measured_directories(
 def quota_observations(
     repo: ReadOnlyRepository,
 ) -> list[tuple[str, dict[str, Any]]]:
-    """Read machine-wide audits that may belong to a project instead of a campaign."""
+    """Read machine-wide audits that may sit outside registered projects."""
     records = []
     summaries = repo.conn.execute(
         """
@@ -696,13 +696,13 @@ def machine_summary(
 def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
     snapshot = {
         "generated_at": utc_stamp(now.isoformat()), "mode": "local",
-        "campaigns": [], "machines": [], "alerts": [], "hpc_status": "unchecked",
+        "projects": [], "machines": [], "alerts": [], "hpc_status": "unchecked",
     }
     alerts = snapshot["alerts"]
     try:
-        registry = load_user_index(config_dir)["campaigns"]
+        registry = load_user_index(config_dir)["projects"]
     except (OSError, ValueError) as error:
-        alerts.append({"id": "registry", "title": "Campaign registry unavailable", "detail": str(error)})
+        alerts.append({"id": "registry", "title": "Project registry unavailable", "detail": str(error)})
         return snapshot
 
     entries = {}
@@ -718,13 +718,13 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
         }
     if unregistered:
         alerts.append({
-            "id": "registry-entries", "title": "Incomplete campaign registry",
-            "detail": f"{unregistered} registry entries have no campaign identifier.",
+            "id": "registry-entries", "title": "Incomplete project registry",
+            "detail": f"{unregistered} registry entries have no project identifier.",
         })
     if not entries and not unregistered:
         alerts.append({
-            "id": "registry-empty", "title": "No registered campaigns",
-            "detail": "Datamak Lite uses the campaign registry to find local campaign databases.",
+            "id": "registry-empty", "title": "No registered projects",
+            "detail": "Datamak Lite uses the project registry to find local project databases.",
         })
 
     by_database: dict[Path | None, list[dict[str, Any]]] = {}
@@ -736,7 +736,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
             path = (Path(profile).expanduser().parent / path).absolute() if profile else None
         by_database.setdefault(path, []).append({**entry, "database_path": str(path) if path else database})
 
-    campaigns, storage, quotas = [], [], []
+    projects, storage, quotas = [], [], []
     seen_machines = set()
     for path, registered in by_database.items():
         remaining = registered.copy()
@@ -745,25 +745,25 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                 raise FileNotFoundError(path)
             with ReadOnlyRepository(path) as repo:
                 all_rows, info = {}, {}
-                database_campaigns = []
+                database_projects = []
                 for entry in registered:
                     try:
                         entity = repo.get_entity(entry["uid"])
                     except KeyError:
                         entity = None
-                    if entity is None or entity["type"] != "campaign":
-                        add_unavailable(campaigns, alerts, entry, "Registered campaign is missing from its database.")
+                    if entity is None or entity["type"] != repo.project_entity_type:
+                        add_unavailable(projects, alerts, entry, "Registered project is missing from its database.")
                         remaining.remove(entry)
                         continue
-                    rows = repo.list_entities(campaign_uid=entry["uid"])
+                    rows = repo.list_entities(project_uid=entry["uid"])
                     for row in rows:
                         row_id = row["id"]
                         if row_id not in all_rows:
                             all_rows[row_id] = row
                             info[row_id] = object_json(row["metadata_json"])
-                    campaign, alert = campaign_details(entry, rows, info, now, repo)
-                    campaigns.append(campaign)
-                    database_campaigns.append(campaign)
+                    project, alert = project_details(entry, rows, info, now, repo)
+                    projects.append(project)
+                    database_projects.append(project)
                     if alert:
                         alerts.append(alert)
                     remaining.remove(entry)
@@ -772,8 +772,8 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                     row["uid"]: simulation_details(repo, row, info[row_id], archive_evidence.get(row_id, {}))
                     for row_id, row in all_rows.items() if row["type"] in RUN_TYPES
                 }
-                for campaign in database_campaigns:
-                    for simulation in campaign["simulations"]:
+                for project in database_projects:
+                    for simulation in project["simulations"]:
                         simulation["details"] = details_by_uid[simulation["uid"]]
                 gx_input_entities = {
                     row["entity_id"]
@@ -809,28 +809,28 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
             if not remaining:
                 alerts.append({"id": f"storage:{path}", "title": "Storage records unavailable", "detail": message})
             for entry in remaining:
-                add_unavailable(campaigns, alerts, entry, message)
+                add_unavailable(projects, alerts, entry, message)
 
     state_order = {"running": 0, "pending": 1, "attention": 2, "idle": 3, "unavailable": 4, "completed": 5}
-    snapshot["campaigns"] = sorted(campaigns, key=lambda item: (state_order[item["state"]], item["name"].casefold()))
+    snapshot["projects"] = sorted(projects, key=lambda item: (state_order[item["state"]], item["name"].casefold()))
     alerts.sort(key=lambda alert: not alert["id"].endswith(":check-status"))
     snapshot["machines"] = machine_summary(seen_machines, storage, quotas)
-    if any(campaign["checked_at"] for campaign in campaigns):
+    if any(project["checked_at"] for project in projects):
         snapshot["hpc_status"] = "cached"
     return snapshot
 
 
 def add_unavailable(
-    campaigns: list[dict[str, Any]], alerts: list[dict[str, Any]], entry: dict[str, Any], message: str,
+    projects: list[dict[str, Any]], alerts: list[dict[str, Any]], entry: dict[str, Any], message: str,
 ) -> None:
-    campaigns.append({
+    projects.append({
         **entry, **dict.fromkeys((*RUN_STATES, "updated_at", "checked_at", "count_kind")),
         "machines": [], "simulations": None, "simulation_pools": None,
         "state": "unavailable", "message": message,
     })
     alerts.append({
-        "id": f"{entry['uid']}:database", "title": "Campaign database unavailable",
-        "detail": message, "campaign_uid": entry["uid"],
+        "id": f"{entry['uid']}:database", "title": "Project database unavailable",
+        "detail": message, "project_uid": entry["uid"],
     })
 
 
@@ -838,7 +838,7 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
     generated = utc_stamp(now.isoformat())
     observed = utc_stamp((now - timedelta(days=2)).date().isoformat() + "T15:00:00Z")
     updated = utc_stamp((now - timedelta(days=1)).date().isoformat() + "T15:00:00Z")
-    campaigns = []
+    projects = []
     for uid, name, host, examples in [
         ("demo_replay", "Tungsten transport · GX replay", "Perlmutter", [
             ("Replay scan", "GX-R", "RUNNING"), ("Queued replay", "GX-R", "PENDING"),
@@ -873,17 +873,17 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
             simulations.append(simulation)
         counts = Counter(simulation["state"] for simulation in simulations)
         dismissed = sum(simulation["disposition"] is not None for simulation in simulations)
-        campaigns.append({
+        projects.append({
             "uid": uid, "name": name, "profile_path": None, "database_path": None,
             "machines": [host], **{key: counts[key] for key in RUN_STATES},
             "successful": counts["completed"] - dismissed, "dismissed": dismissed, "stale": counts["running"],
             "simulations": sorted(simulations, key=simulation_order), "simulation_pools": [],
-            "state": campaign_state(counts), "count_kind": "runs", "updated_at": updated,
+            "state": project_state(counts), "count_kind": "runs", "updated_at": updated,
             "checked_at": observed,
             "message": None,
         })
     _, replay_disk = storage_item(
-        "perlmutter", "disk", "Replay campaign data", "/scratch/demo/gx/replay",
+        "perlmutter", "disk", "Replay project data", "/scratch/demo/gx/replay",
         size=7 * TIB, observed_at=observed, note="Observed allocated bytes",
     )
     _, replay_archive = storage_item(
@@ -940,11 +940,11 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
         },
     ]
     return {
-        "generated_at": generated, "mode": "demo", "campaigns": campaigns, "machines": machines,
+        "generated_at": generated, "mode": "demo", "projects": projects, "machines": machines,
         "alerts": [{
             "id": "demo_replay:check-status", "title": "Scheduler mismatch",
             "detail": "Slurm job 4821071 reached its time limit. Datamak still shows one case running.",
-            "campaign_uid": "demo_replay",
+            "project_uid": "demo_replay",
         }],
         "hpc_status": "cached",
     }
@@ -952,8 +952,8 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--demo", action="store_true", help="Show example campaigns.")
-    parser.add_argument("--config-dir", type=Path, help="Read campaigns.json from this directory.")
+    parser.add_argument("--demo", action="store_true", help="Show example projects.")
+    parser.add_argument("--config-dir", type=Path, help="Read projects.json from this directory.")
     args = parser.parse_args()
     now = datetime.now(timezone.utc)
     snapshot = demo_snapshot(now) if args.demo else local_snapshot(now, args.config_dir)

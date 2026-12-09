@@ -7,13 +7,14 @@ from typing import Any
 from .repository import LiteRepository
 
 
-SUPPORTED_SCHEMA_VERSION = 1
+PACKET_SCHEMA_VERSION = 2
+SUPPORTED_SCHEMA_VERSIONS = (1, PACKET_SCHEMA_VERSION)
 
 
 def import_packet(repo: LiteRepository, packet_path: str | Path) -> str:
     """Import a Datamak Lite sidecar JSON packet.
 
-    Packet format v1 is intentionally close to the generic database model:
+    The packet format is intentionally close to the generic database model:
 
     - `entities`: list of entity dictionaries;
     - `relations`: list of relation dictionaries;
@@ -29,8 +30,8 @@ def import_packet(repo: LiteRepository, packet_path: str | Path) -> str:
     packet_dir = packet_path.parent
 
     version = packet.get("schema_version")
-    if version != SUPPORTED_SCHEMA_VERSION:
-        raise ValueError(f"Unsupported packet schema_version={version!r}; expected {SUPPORTED_SCHEMA_VERSION}")
+    if version not in SUPPORTED_SCHEMA_VERSIONS:
+        raise ValueError(f"Unsupported packet schema_version={version!r}; expected one of {SUPPORTED_SCHEMA_VERSIONS}")
 
     entities = packet.get("entities", [])
     if not entities:
@@ -44,9 +45,12 @@ def import_packet(repo: LiteRepository, packet_path: str | Path) -> str:
     for entity in entities:
         uid = _required(entity, "uid", "entity")
         entity_uids.add(uid)
+        entity_type = _required(entity, "type", f"entity {uid}")
+        if version == 1 and entity_type == "project":
+            entity_type = "project_group"
         repo.upsert_entity(
             uid=uid,
-            type=_required(entity, "type", f"entity {uid}"),
+            type=entity_type,
             name=_required(entity, "name", f"entity {uid}"),
             path=_resolve_optional_path(entity.get("path"), packet_dir),
             status=entity.get("status", "unknown"),

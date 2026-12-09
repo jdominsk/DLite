@@ -7,15 +7,15 @@ from pathlib import Path
 
 from datamak_lite.adapters.literature_cli import add_literature_commands
 
-from datamak_lite.adapters.campaign_registry import import_campaign_registry
+from datamak_lite.adapters.project_registry import import_project_registry
 from datamak_lite.adapters.datamak_pool_marker import build_datamak_pool_marker, write_datamak_pool_marker
 from datamak_lite.adapters.figure_audit import discover_figure_audit_files, import_figure_audits
 from datamak_lite.adapters.folder_inventory import import_folder_inventory, read_inventory_file
 from datamak_lite.adapters.pool_packet import build_pool_packet, write_pool_packet
-from datamak_lite.core.campaign_profile import format_refresh_summary, refresh_campaign
-from datamak_lite.core.campaign_status import (
-    build_campaign_status_from_path,
-    format_campaign_status,
+from datamak_lite.core.project_profile import format_refresh_summary, refresh_project
+from datamak_lite.core.project_status import (
+    build_project_status_from_path,
+    format_project_status,
     resolve_database_path,
 )
 from datamak_lite.core.db import init_db
@@ -24,10 +24,10 @@ from datamak_lite.core.report import render_entity_report
 from datamak_lite.core.repository import LiteRepository
 from datamak_lite.core.sync import PacketSyncError, PacketValidationError, sync_and_import_packet
 from datamak_lite.core.user_config import (
-    format_campaigns,
-    list_registered_campaigns,
-    register_campaign_profile,
-    resolve_registered_campaign,
+    format_projects,
+    list_registered_projects,
+    register_project_profile,
+    resolve_registered_project,
     user_index_path,
 )
 from datamak_lite.core.validate import format_issues, has_errors, issues_as_json, validate_packet
@@ -98,8 +98,8 @@ def cmd_create_pool_packet(args: argparse.Namespace) -> None:
         args.pool_root,
         uid=args.uid,
         name=args.name,
-        campaign_uid=args.campaign_uid,
-        campaign_name=args.campaign_name,
+        project_uid=args.project_uid,
+        project_name=args.project_name,
         uses_dataset_uid=args.uses_dataset_uid,
         dataset_name=args.dataset_name,
         dataset_path=args.dataset_path,
@@ -154,26 +154,26 @@ def cmd_create_pool_marker(args: argparse.Namespace) -> None:
         print("Existing marker or README files were preserved.")
 
 
-def cmd_import_campaign_registry(args: argparse.Namespace) -> None:
+def cmd_import_project_registry(args: argparse.Namespace) -> None:
     init_db(args.db)
     with LiteRepository(args.db) as repo:
-        counts = import_campaign_registry(
+        counts = import_project_registry(
             repo,
             args.registry_db,
-            campaign_uid=args.campaign_uid,
-            campaign_name=args.campaign_name,
+            project_uid=args.project_uid,
+            project_name=args.project_name,
         )
-        print(f"Imported campaign registry: {args.registry_db}")
+        print(f"Imported project registry: {args.registry_db}")
         print(
             "Counts: "
-            f"campaigns={counts['campaigns']}, "
+            f"projects={counts['projects']}, "
             f"histories={counts['histories']}, "
             f"jobs={counts['jobs']}, "
             f"relations={counts['relations']}"
         )
         if args.report:
             print()
-            print(render_entity_report(repo, args.campaign_uid), end="")
+            print(render_entity_report(repo, args.project_uid), end="")
 
 
 def cmd_import_folder_inventory(args: argparse.Namespace) -> None:
@@ -183,14 +183,14 @@ def cmd_import_folder_inventory(args: argparse.Namespace) -> None:
         counts = import_folder_inventory(
             repo,
             paths,
-            campaign_uid=args.campaign_uid,
+            project_uid=args.project_uid,
             discovery_source=args.discovery_source,
         )
         print(f"Imported folder inventory: {args.inventory_file}")
         print(f"Counts: added={counts['added']}, skipped_existing_path={counts['skipped_existing_path']}")
         if args.report:
             print()
-            print(render_entity_report(repo, args.campaign_uid), end="")
+            print(render_entity_report(repo, args.project_uid), end="")
 
 
 def cmd_import_figure_audits(args: argparse.Namespace) -> None:
@@ -200,8 +200,8 @@ def cmd_import_figure_audits(args: argparse.Namespace) -> None:
         counts = import_figure_audits(
             repo,
             audit_files,
-            campaign_uid=args.campaign_uid,
-            campaign_name=args.campaign_name,
+            project_uid=args.project_uid,
+            project_name=args.project_name,
             create_source_entities=not args.no_source_entities,
         )
         print("Imported figure audits:")
@@ -221,12 +221,12 @@ def cmd_import_figure_audits(args: argparse.Namespace) -> None:
         )
         if args.report:
             print()
-            print(render_entity_report(repo, args.campaign_uid), end="")
+            print(render_entity_report(repo, args.project_uid), end="")
 
 
-def cmd_refresh_campaign(args: argparse.Namespace) -> None:
+def cmd_refresh_project(args: argparse.Namespace) -> None:
     try:
-        summary = refresh_campaign(args.profile, dry_run=args.dry_run)
+        summary = refresh_project(args.profile, dry_run=args.dry_run)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
@@ -235,20 +235,20 @@ def cmd_refresh_campaign(args: argparse.Namespace) -> None:
         raise SystemExit(1)
     if not args.dry_run and not args.no_register:
         try:
-            entry = register_campaign_profile(args.profile, set_default=args.set_default)
+            entry = register_project_profile(args.profile, set_default=args.set_default)
         except ValueError as exc:
-            print(f"WARNING: campaign refresh succeeded but registration failed: {exc}", file=sys.stderr)
+            print(f"WARNING: project refresh succeeded but registration failed: {exc}", file=sys.stderr)
         else:
-            print(f"Registered Datamak campaign: {entry['uid']} in {user_index_path()}")
+            print(f"Registered Datamak project: {entry['uid']} in {user_index_path()}")
 
 
-def cmd_campaign_status(args: argparse.Namespace) -> None:
+def cmd_project_status(args: argparse.Namespace) -> None:
     try:
-        status = build_campaign_status_from_path(args.db_or_profile)
+        status = build_project_status_from_path(args.db_or_profile)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
-    print(format_campaign_status(status), end="")
+    print(format_project_status(status), end="")
 
 
 def cmd_list(args: argparse.Namespace) -> None:
@@ -277,9 +277,9 @@ def cmd_serve(args: argparse.Namespace) -> None:
 
 
 
-def cmd_register_campaign(args: argparse.Namespace) -> None:
+def cmd_register_project(args: argparse.Namespace) -> None:
     try:
-        entry = register_campaign_profile(
+        entry = register_project_profile(
             args.profile,
             config_dir=args.config_dir,
             workspace=args.workspace,
@@ -292,27 +292,27 @@ def cmd_register_campaign(args: argparse.Namespace) -> None:
     if args.json:
         print(json.dumps(entry, indent=2, sort_keys=True))
         return
-    print(f"Registered Datamak campaign: {entry['uid']} ({entry['name']})")
-    print(f"Campaign index: {user_index_path(args.config_dir)}")
+    print(f"Registered Datamak project: {entry['uid']} ({entry['name']})")
+    print(f"Project index: {user_index_path(args.config_dir)}")
     print(f"Profile: {entry['profile']}")
     print(f"Database: {entry['database']}")
 
 
-def cmd_list_campaigns(args: argparse.Namespace) -> None:
+def cmd_list_projects(args: argparse.Namespace) -> None:
     try:
-        campaigns = list_registered_campaigns(config_dir=args.config_dir)
+        projects = list_registered_projects(config_dir=args.config_dir)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
     if args.json:
-        print(json.dumps(campaigns, indent=2, sort_keys=True))
+        print(json.dumps(projects, indent=2, sort_keys=True))
         return
-    print(format_campaigns(campaigns), end="")
+    print(format_projects(projects), end="")
 
 
-def cmd_resolve_campaign(args: argparse.Namespace) -> None:
+def cmd_resolve_project(args: argparse.Namespace) -> None:
     try:
-        entry = resolve_registered_campaign(args.campaign, config_dir=args.config_dir)
+        entry = resolve_registered_project(args.project, config_dir=args.config_dir)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
@@ -331,7 +331,7 @@ def _validate_packet_or_exit(packet: Path) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Datamak Lite campaign registry prototype")
+    parser = argparse.ArgumentParser(description="Datamak Lite project registry prototype")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_init = sub.add_parser("init", help="Create or migrate a Datamak Lite SQLite database.")
@@ -371,8 +371,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_pool.add_argument("pool_root", type=Path)
     p_pool.add_argument("--uid", help="Stable uid for the pool entity. Defaults to a slug from the folder name.")
     p_pool.add_argument("--name", help="Human-readable pool name. Defaults to the folder name.")
-    p_pool.add_argument("--campaign-uid", help="Campaign uid to relate this pool to.")
-    p_pool.add_argument("--campaign-name", help="Campaign name to include if --campaign-uid is set.")
+    p_pool.add_argument("--project-uid", "--campaign-uid", help="Project uid to relate this pool to.")
+    p_pool.add_argument("--project-name", "--campaign-name", help="Project name to include if --project-uid is set.")
     p_pool.add_argument("--uses-dataset-uid", help="Input dataset uid used by this pool.")
     p_pool.add_argument("--dataset-name", help="Human-readable name for the input dataset entity.")
     p_pool.add_argument("--dataset-path", help="Path to the input dataset used by this pool.")
@@ -413,18 +413,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_marker.set_defaults(func=cmd_create_pool_marker)
 
     p_registry = sub.add_parser(
-        "import-campaign-registry",
-        help="Import a Datamak-style campaign registry into Datamak Lite.",
+        "import-project-registry", aliases=["import-campaign-registry"],
+        help="Import a Datamak-style project registry into Datamak Lite.",
     )
     p_registry.add_argument("db", type=Path)
     p_registry.add_argument("registry_db", type=Path)
-    p_registry.add_argument("--campaign-uid", default="campaign_default")
+    p_registry.add_argument("--project-uid", "--campaign-uid", default="campaign_default")
     p_registry.add_argument(
-        "--campaign-name",
-        default="Default campaign",
+        "--project-name", "--campaign-name",
+        default="Default project",
     )
     p_registry.add_argument("--report", action="store_true")
-    p_registry.set_defaults(func=cmd_import_campaign_registry)
+    p_registry.set_defaults(func=cmd_import_project_registry)
 
     p_inventory = sub.add_parser(
         "import-folder-inventory",
@@ -432,7 +432,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_inventory.add_argument("db", type=Path)
     p_inventory.add_argument("inventory_file", type=Path)
-    p_inventory.add_argument("--campaign-uid", default="campaign_default")
+    p_inventory.add_argument("--project-uid", "--campaign-uid", default="campaign_default")
     p_inventory.add_argument("--discovery-source", default="folder_inventory")
     p_inventory.add_argument("--report", action="store_true")
     p_inventory.set_defaults(func=cmd_import_folder_inventory)
@@ -448,10 +448,10 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Figure audit JSON files or directories to scan recursively.",
     )
-    p_figures.add_argument("--campaign-uid", default="campaign_default")
+    p_figures.add_argument("--project-uid", "--campaign-uid", default="campaign_default")
     p_figures.add_argument(
-        "--campaign-name",
-        default="Default campaign",
+        "--project-name", "--campaign-name",
+        default="Default project",
     )
     p_figures.add_argument(
         "--no-source-entities",
@@ -462,58 +462,58 @@ def build_parser() -> argparse.ArgumentParser:
     p_figures.set_defaults(func=cmd_import_figure_audits)
 
     p_refresh = sub.add_parser(
-        "refresh-campaign",
-        help="Refresh a campaign SQLite DB from a campaign profile JSON.",
+        "refresh-project", aliases=["refresh-campaign"],
+        help="Refresh a project SQLite DB from a project profile JSON.",
     )
     p_refresh.add_argument("profile", type=Path)
     p_refresh.add_argument("--dry-run", action="store_true", help="Count configured sources without importing.")
-    p_refresh.add_argument("--no-register", action="store_true", help="Do not update ~/.datamak/campaigns.json after a successful refresh.")
-    p_refresh.add_argument("--set-default", action="store_true", help="Make this the default campaign in the user registry.")
-    p_refresh.set_defaults(func=cmd_refresh_campaign)
+    p_refresh.add_argument("--no-register", action="store_true", help="Do not update ~/.datamak/projects.json after a successful refresh.")
+    p_refresh.add_argument("--set-default", action="store_true", help="Make this the default project in the user registry.")
+    p_refresh.set_defaults(func=cmd_refresh_project)
 
     p_register = sub.add_parser(
-        "register-campaign",
-        help="Register a campaign profile in the user-level ~/.datamak campaign index.",
+        "register-project", aliases=["register-campaign"],
+        help="Register a project profile in the user-level ~/.datamak project index.",
     )
     p_register.add_argument("profile", type=Path)
     p_register.add_argument("--config-dir", type=Path, help="Datamak user config directory. Defaults to $DATAMAK_HOME or ~/.datamak.")
-    p_register.add_argument("--workspace", type=Path, help="Workspace root to store in the campaign index.")
-    p_register.add_argument("--set-default", action="store_true", help="Make this the default campaign.")
-    p_register.add_argument("--note", help="Optional note to store with the campaign entry.")
+    p_register.add_argument("--workspace", type=Path, help="Workspace root to store in the project index.")
+    p_register.add_argument("--set-default", action="store_true", help="Make this the default project.")
+    p_register.add_argument("--note", help="Optional note to store with the project entry.")
     p_register.add_argument("--json", action="store_true", help="Print the registered entry as JSON.")
-    p_register.set_defaults(func=cmd_register_campaign)
+    p_register.set_defaults(func=cmd_register_project)
 
-    p_campaigns = sub.add_parser("list-campaigns", help="List campaigns registered in the user-level Datamak index.")
-    p_campaigns.add_argument("--config-dir", type=Path, help="Datamak user config directory. Defaults to $DATAMAK_HOME or ~/.datamak.")
-    p_campaigns.add_argument("--json", action="store_true", help="Print JSON instead of a text table.")
-    p_campaigns.set_defaults(func=cmd_list_campaigns)
+    p_projects = sub.add_parser("list-projects", aliases=["list-campaigns"], help="List projects registered in the user-level Datamak index.")
+    p_projects.add_argument("--config-dir", type=Path, help="Datamak user config directory. Defaults to $DATAMAK_HOME or ~/.datamak.")
+    p_projects.add_argument("--json", action="store_true", help="Print JSON instead of a text table.")
+    p_projects.set_defaults(func=cmd_list_projects)
 
-    p_resolve = sub.add_parser("resolve-campaign", help="Resolve a registered campaign by uid, name, profile stem, or default.")
-    p_resolve.add_argument("campaign", nargs="?", help="Campaign uid, exact name, or profile stem. Defaults to the configured default campaign.")
+    p_resolve = sub.add_parser("resolve-project", aliases=["resolve-campaign"], help="Resolve a registered project by uid, name, profile stem, or default.")
+    p_resolve.add_argument("project", nargs="?", help="Project uid, exact name, or profile stem. Defaults to the configured default project.")
     p_resolve.add_argument("--config-dir", type=Path, help="Datamak user config directory. Defaults to $DATAMAK_HOME or ~/.datamak.")
     p_resolve.add_argument("--field", choices=["all", "uid", "name", "profile", "database", "workspace"], default="profile")
-    p_resolve.add_argument("--json", action="store_true", help="Print the full campaign entry as JSON.")
-    p_resolve.set_defaults(func=cmd_resolve_campaign)
+    p_resolve.add_argument("--json", action="store_true", help="Print the full project entry as JSON.")
+    p_resolve.set_defaults(func=cmd_resolve_project)
 
     p_status = sub.add_parser(
-        "campaign-status",
-        help="Print a campaign-wide status summary from a SQLite DB or campaign profile.",
+        "project-status", aliases=["campaign-status"],
+        help="Print a project-wide status summary from a SQLite DB or project profile.",
     )
     p_status.add_argument("db_or_profile", type=Path)
-    p_status.set_defaults(func=cmd_campaign_status)
+    p_status.set_defaults(func=cmd_project_status)
 
     p_list = sub.add_parser("list", help="List registered entities.")
-    p_list.add_argument("db", type=Path, help="SQLite DB or campaign profile JSON.")
+    p_list.add_argument("db", type=Path, help="SQLite DB or project profile JSON.")
     p_list.set_defaults(func=cmd_list)
 
     p_report = sub.add_parser("report", help="Render a Markdown report for one entity.")
-    p_report.add_argument("db", type=Path, help="SQLite DB or campaign profile JSON.")
+    p_report.add_argument("db", type=Path, help="SQLite DB or project profile JSON.")
     p_report.add_argument("--entity", default=FIGURE_UID, help="Entity uid to report.")
     p_report.add_argument("--output", type=Path, help="Write report to this file instead of stdout.")
     p_report.set_defaults(func=cmd_report)
 
     p_serve = sub.add_parser("serve", help="Start the read-only Datamak Lite web UI.")
-    p_serve.add_argument("db", type=Path, help="SQLite DB or campaign profile JSON.")
+    p_serve.add_argument("db", type=Path, help="SQLite DB or project profile JSON.")
     p_serve.add_argument("--host", default=DEFAULT_HOST)
     p_serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     p_serve.set_defaults(func=cmd_serve)

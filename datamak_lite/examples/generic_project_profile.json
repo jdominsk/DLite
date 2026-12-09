@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "campaign_uid": "campaign_example",
-  "campaign_name": "Example campaign",
-  "database": "campaign.sqlite",
+  "project_uid": "campaign_example",
+  "project_name": "Example project",
+  "database": "project.sqlite",
   "packet_roots": [
     "runs"
   ],
@@ -13,7 +13,7 @@
     "user@host:/remote/run/datamak_lite.json"
   ],
   "registries": [
-    "registries/campaign_registry.db"
+    "registries/project_registry.db"
   ],
   "folder_inventories": [
     "inventories/folders.txt"

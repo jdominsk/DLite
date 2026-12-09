@@ -13,19 +13,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from datamak_lite.core.campaign_status import (
+from datamak_lite.core.project_metadata import normalize_project_fields
+from datamak_lite.core.project_status import (
     AttentionItem,
-    CampaignStatus,
+    ProjectStatus,
     EntityRef,
-    build_campaign_status,
+    build_project_status,
     resolve_database_path,
 )
-from datamak_lite.core.campaign_use_map import (
-    CampaignUseMap,
+from datamak_lite.core.project_use_map import (
+    ProjectUseMap,
     HistoryMap,
     HistoryUseGroup,
     UseMapObject,
-    build_campaign_use_map,
+    build_project_use_map,
     metadata_summary,
     object_summary_label,
 )
@@ -145,16 +146,17 @@ def render_index(
     profile_path = _profile_path_from_source(db_path, profile_path)
     db_path = resolve_database_path(db_path)
     profile_config = _load_profile_config(profile_path)
-    campaign_uid = _profile_campaign_uid(profile_config)
+    project_uid = _profile_project_uid(profile_config)
     with LiteRepository(db_path) as repo:
-        entities = repo.list_entities(campaign_uid=campaign_uid)
-        status = build_campaign_status(repo, campaign_uid=campaign_uid)
+        entities = repo.list_entities(project_uid=project_uid)
+        status = build_project_status(repo, project_uid=project_uid)
         entity_ids = {int(entity["id"]) for entity in entities}
         relations = _load_relations(repo, entity_ids=entity_ids)
         if not entities:
             return _page("Datamak Lite", _empty_state(Path(db_path), status))
-        campaign_type = _campaign_type(profile_config) or _infer_campaign_type_from_entities(entities)
-        selected = _select_entity(entities, selected_uid, campaign_uid=campaign_uid)
+        project_type = _project_type(profile_config) or _infer_project_type_from_entities(entities)
+        selected = _select_entity(entities, selected_uid, project_uid=project_uid,
+                                  project_entity_type=repo.project_entity_type)
         selected_id = int(selected["id"])
         outgoing = repo.outgoing_relations(selected_id)
         incoming = repo.incoming_relations(selected_id)
@@ -164,31 +166,31 @@ def render_index(
 
     if selected_uid or view == "objects":
         active_view = "object"
-    elif view == "campaign":
-        active_view = "campaign"
+    elif view in {"project", "campaign"}:
+        active_view = "project"
     else:
         active_view = "lineage"
     if active_view == "lineage":
         body = f"""
         {_render_topbar(db_path, active_view)}
-        {_render_lineage(entities, relations, campaign_type, sort_mode=lineage_sort)}
+        {_render_lineage(entities, relations, project_type, sort_mode=lineage_sort)}
         """
         return _page("Datamak Lite - Simulations", body)
-    if active_view == "campaign":
+    if active_view == "project":
         body = f"""
         {_render_topbar(db_path, active_view)}
-        {_render_campaign_info(status, _profile_overview(profile_config))}
+        {_render_project_info(status, _profile_overview(profile_config))}
         """
-        return _page("Datamak Lite - Campaign", body)
+        return _page("Datamak Lite - Project", body)
 
     body = f"""
     {_render_topbar(db_path, active_view)}
     <main class="layout">
       <aside class="sidebar">
-        {_render_entity_nav(entities, selected['uid'], selected['type'], campaign_type)}
+        {_render_entity_nav(entities, selected['uid'], selected['type'], project_type)}
       </aside>
       <section class="details">
-        {_render_entity_header(selected, campaign_type)}
+        {_render_entity_header(selected, project_type)}
         {_render_figure_preview(selected, artifacts, db_path)}
         {_render_relation_grid(selected, outgoing, incoming)}
         <div class="two-column">
@@ -205,7 +207,7 @@ def render_index(
 
 def _render_topbar(db_path: Path, active_view: str) -> str:
     lineage_active = " active" if active_view == "lineage" else ""
-    campaign_active = " active" if active_view == "campaign" else ""
+    project_active = " active" if active_view == "project" else ""
     objects_active = " active" if active_view == "object" else ""
     return f"""
     <header class="topbar">
@@ -213,7 +215,7 @@ def _render_topbar(db_path: Path, active_view: str) -> str:
         <div class="eyebrow">Datamak Lite</div>
       </div>
       <nav class="top-nav" aria-label="Primary">
-        <a class="top-nav-link{campaign_active}" href="/?view=campaign">Campaign</a>
+        <a class="top-nav-link{project_active}" href="/?view=project">Project</a>
         <a class="top-nav-link{lineage_active}" href="/">Simulations</a>
         <a class="top-nav-link{objects_active}" href="/?view=objects">Browse Objects</a>
       </nav>
@@ -223,18 +225,19 @@ def _render_topbar(db_path: Path, active_view: str) -> str:
 
 
 def _select_entity(
-    entities: list[sqlite3.Row], selected_uid: str | None, *, campaign_uid: str | None = None
+    entities: list[sqlite3.Row], selected_uid: str | None, *,
+    project_uid: str | None = None, project_entity_type: str = "project",
 ) -> sqlite3.Row:
     if selected_uid:
         selected = next((entity for entity in entities if entity["uid"] == selected_uid), None)
         if selected is not None:
             return selected
-    if campaign_uid:
-        campaign = next((entity for entity in entities if entity["uid"] == campaign_uid), None)
-        if campaign is not None:
-            return campaign
+    if project_uid:
+        project = next((entity for entity in entities if entity["uid"] == project_uid), None)
+        if project is not None:
+            return project
     for entity in entities:
-        if entity["type"] == "campaign":
+        if entity["type"] == project_entity_type:
             return entity
     return entities[0]
 
@@ -283,7 +286,7 @@ def _load_profile_config(profile_path: Path | None) -> dict[str, object]:
         return {}
     if not isinstance(data, dict):
         return {}
-    return data
+    return normalize_project_fields(data)
 
 
 def _profile_overview(profile_config: dict[str, object]) -> dict[str, object]:
@@ -291,17 +294,17 @@ def _profile_overview(profile_config: dict[str, object]) -> dict[str, object]:
     return overview if isinstance(overview, dict) else {}
 
 
-def _profile_campaign_uid(profile_config: dict[str, object]) -> str | None:
-    value = profile_config.get("campaign_uid")
+def _profile_project_uid(profile_config: dict[str, object]) -> str | None:
+    value = profile_config.get("project_uid")
     return value if isinstance(value, str) and value else None
 
 
-def _campaign_type(profile_config: dict[str, object]) -> str | None:
-    value = profile_config.get("campaign_type")
+def _project_type(profile_config: dict[str, object]) -> str | None:
+    value = profile_config.get("project_type")
     return value if isinstance(value, str) and value else None
 
 
-def _infer_campaign_type_from_entities(entities: list[sqlite3.Row]) -> str | None:
+def _infer_project_type_from_entities(entities: list[sqlite3.Row]) -> str | None:
     gx_markers = (
         "gx-r",
         "gx_r",
@@ -349,18 +352,18 @@ def _render_stats(stats: dict[str, int]) -> str:
 
 def _render_overview(
     entities: list[sqlite3.Row],
-    use_map: CampaignUseMap,
-    campaign_type: str | None,
+    use_map: ProjectUseMap,
+    project_type: str | None,
 ) -> str:
     return f"""
     <main class="overview-page">
-      {_render_physics_object_list(entities, use_map, campaign_type)}
+      {_render_physics_object_list(entities, use_map, project_type)}
     </main>
     """
 
 
-def _render_overview2(entities: list[sqlite3.Row], campaign_type: str | None) -> str:
-    rows = _main_plasma_input_rows(entities, campaign_type)
+def _render_overview2(entities: list[sqlite3.Row], project_type: str | None) -> str:
+    rows = _main_plasma_input_rows(entities, project_type)
     sections = [
         (
             "Normal GX / Impurity-Coupled Runs",
@@ -438,17 +441,17 @@ def _render_overview2(entities: list[sqlite3.Row], campaign_type: str | None) ->
 def _render_lineage(
     entities: list[sqlite3.Row],
     relations: list[sqlite3.Row],
-    campaign_type: str | None,
+    project_type: str | None,
     *,
     sort_mode: str | None = None,
 ) -> str:
     sort_mode = "latest" if sort_mode == "latest" else "default"
-    headers = _lineage_header_labels(campaign_type)
+    headers = _lineage_header_labels(project_type)
     entity_by_uid = {str(entity["uid"]): entity for entity in entities}
     main_uids = {
         uid
         for uid, entity in entity_by_uid.items()
-        if _lineage_is_main_plasma(entity, campaign_type)
+        if _lineage_is_main_plasma(entity, project_type)
     }
     restart_children: dict[str, list[str]] = {}
     restart_parent_by_child: dict[str, str] = {}
@@ -471,7 +474,7 @@ def _render_lineage(
         for parent_uid in list(mapping):
             mapping[parent_uid] = sorted(
                 dict.fromkeys(uid for uid in mapping[parent_uid] if uid in entity_by_uid),
-                key=lambda uid: _lineage_sort_key(entity_by_uid[uid], campaign_type),
+                key=lambda uid: _lineage_sort_key(entity_by_uid[uid], project_type),
             )
 
     root_candidates = [
@@ -484,11 +487,11 @@ def _render_lineage(
             root_candidates,
             key=lambda uid: (
                 -_lineage_tree_latest_date(uid, entity_by_uid, restart_children, produced_histories, users_by_history),
-                _lineage_sort_key(entity_by_uid[uid], campaign_type),
+                _lineage_sort_key(entity_by_uid[uid], project_type),
             ),
         )
     else:
-        root_uids = sorted(root_candidates, key=lambda uid: _lineage_sort_key(entity_by_uid[uid], campaign_type))
+        root_uids = sorted(root_candidates, key=lambda uid: _lineage_sort_key(entity_by_uid[uid], project_type))
     rendered_main: set[str] = set()
     rendered_histories: set[str] = set()
     rendered_leaves: set[str] = set()
@@ -501,7 +504,7 @@ def _render_lineage(
                 restart_children,
                 produced_histories,
                 users_by_history,
-                campaign_type,
+                project_type,
                 level=0,
                 rendered_main=rendered_main,
                 rendered_histories=rendered_histories,
@@ -511,18 +514,18 @@ def _render_lineage(
         )
 
     unplaced_main_rows = []
-    for uid in sorted(main_uids - rendered_main, key=lambda item: _lineage_sort_key(entity_by_uid[item], campaign_type)):
-        unplaced_main_rows.append(_render_lineage_row(entity_by_uid[uid], campaign_type, level=0, role="main"))
+    for uid in sorted(main_uids - rendered_main, key=lambda item: _lineage_sort_key(entity_by_uid[item], project_type)):
+        unplaced_main_rows.append(_render_lineage_row(entity_by_uid[uid], project_type, level=0, role="main"))
 
     downstream_uids = {
         uid
         for uid, entity in entity_by_uid.items()
-        if str(entity["type"]) in {"pool", "analysis"} and _lineage_is_downstream_study(entity, campaign_type)
+        if str(entity["type"]) in {"pool", "analysis"} and _lineage_is_downstream_study(entity, project_type)
         and not _lineage_is_placeholder_source(entity)
     }
     unplaced_leaf_rows = []
-    for uid in sorted(downstream_uids - rendered_leaves, key=lambda item: _lineage_sort_key(entity_by_uid[item], campaign_type)):
-        unplaced_leaf_rows.append(_render_lineage_row(entity_by_uid[uid], campaign_type, level=0, role="leaf"))
+    for uid in sorted(downstream_uids - rendered_leaves, key=lambda item: _lineage_sort_key(entity_by_uid[item], project_type)):
+        unplaced_leaf_rows.append(_render_lineage_row(entity_by_uid[uid], project_type, level=0, role="leaf"))
 
     tree_content = (
         f"""
@@ -555,7 +558,7 @@ def _render_lineage(
     <main class="overview-page lineage-page">
       <section class="focus-panel lineage-panel">
         <h2>Simulations</h2>
-        <p class="panel-help">{_e(_lineage_help_text(campaign_type))}</p>
+        <p class="panel-help">{_e(_lineage_help_text(project_type))}</p>
         {_render_lineage_sort_controls(sort_mode)}
         <div class="lineage-tree">{tree_content}</div>
       </section>
@@ -565,8 +568,8 @@ def _render_lineage(
     """
 
 
-def _lineage_header_labels(campaign_type: str | None) -> list[str]:
-    if campaign_type == "xgc_west_edge_campaign":
+def _lineage_header_labels(project_type: str | None) -> list[str]:
+    if project_type == "xgc_west_edge_project":
         return [
             "XGC simulation / study",
             "Machine / status",
@@ -587,8 +590,8 @@ def _lineage_header_labels(campaign_type: str | None) -> list[str]:
     ]
 
 
-def _lineage_help_text(campaign_type: str | None) -> str:
-    if campaign_type == "xgc_west_edge_campaign":
+def _lineage_help_text(project_type: str | None) -> str:
+    if project_type == "xgc_west_edge_project":
         return (
             "Rows are XGC simulations. The columns highlight practical WEST57929 comparison axes: "
             "machine/status, density and temperature profile family, species, physics switches, "
@@ -607,7 +610,7 @@ def _render_lineage_main_node(
     restart_children: dict[str, list[str]],
     produced_histories: dict[str, list[str]],
     users_by_history: dict[str, list[str]],
-    campaign_type: str | None,
+    project_type: str | None,
     *,
     level: int,
     role: str = "main",
@@ -635,7 +638,7 @@ def _render_lineage_main_node(
                 restart_children,
                 produced_histories,
                 users_by_history,
-                campaign_type,
+                project_type,
                 level=level + 1,
                 role=child_role,
                 rendered_main=rendered_main,
@@ -654,7 +657,7 @@ def _render_lineage_main_node(
         leaf_rows.append(
             _render_lineage_row(
                 entity_by_uid[user_uid],
-                campaign_type,
+                project_type,
                 level=level + 1,
                 role="leaf",
                 history_text="",
@@ -669,7 +672,7 @@ def _render_lineage_main_node(
             leaf_rows.append(
                 _render_lineage_row(
                     entity_by_uid[user_uid],
-                    campaign_type,
+                    project_type,
                     level=level + 1,
                     role="leaf",
                     history_text="",
@@ -677,7 +680,7 @@ def _render_lineage_main_node(
             )
     row = _render_lineage_row(
         entity_by_uid[uid],
-        campaign_type,
+        project_type,
         level=level,
         role=role,
         history_text=history_text,
@@ -697,7 +700,7 @@ def _render_lineage_history_node(
     uid: str,
     entity_by_uid: dict[str, sqlite3.Row],
     users_by_history: dict[str, list[str]],
-    campaign_type: str | None,
+    project_type: str | None,
     *,
     level: int,
     rendered_histories: set[str],
@@ -706,29 +709,29 @@ def _render_lineage_history_node(
     if uid not in entity_by_uid:
         return ""
     rendered_histories.add(uid)
-    rows = [_render_lineage_row(entity_by_uid[uid], campaign_type, level=level, role="history")]
+    rows = [_render_lineage_row(entity_by_uid[uid], project_type, level=level, role="history")]
     for user_uid in users_by_history.get(uid, []):
         if user_uid not in entity_by_uid:
             continue
         rendered_leaves.add(user_uid)
-        rows.append(_render_lineage_row(entity_by_uid[user_uid], campaign_type, level=level + 1, role="leaf"))
+        rows.append(_render_lineage_row(entity_by_uid[user_uid], project_type, level=level + 1, role="leaf"))
     return "".join(rows)
 
 
 def _render_lineage_row(
     entity: sqlite3.Row,
-    campaign_type: str | None,
+    project_type: str | None,
     *,
     level: int,
     role: str,
     history_text: str = "",
     collapsible: bool = False,
 ) -> str:
-    display = _display_title_for_row(entity, campaign_type)
-    title = _lineage_title(entity, display.title, campaign_type)
+    display = _display_title_for_row(entity, project_type)
+    title = _lineage_title(entity, display.title, project_type)
     href = "/?" + urlencode({"entity": entity["uid"]})
-    badge = _lineage_role_badge(role, entity, campaign_type)
-    columns = _lineage_overview2_columns(entity, campaign_type, role)
+    badge = _lineage_role_badge(role, entity, project_type)
+    columns = _lineage_overview2_columns(entity, project_type, role)
     title_text = f'<a class="lineage-title-text" href="{href}">{_e(title)}</a>'
     subtitle = _lineage_subtitle(entity)
     subtitle_text = f'<span class="lineage-subtitle">{_e(subtitle)}</span>' if subtitle else ""
@@ -806,11 +809,11 @@ def _lineage_leaf_summary_cell(entity: sqlite3.Row, title: str, role: str) -> st
     return f'<span class="lineage-leaf-summary">{_e(summary)}</span>'
 
 
-def _lineage_overview2_columns(entity: sqlite3.Row, campaign_type: str | None, role: str) -> str:
+def _lineage_overview2_columns(entity: sqlite3.Row, project_type: str | None, role: str) -> str:
     if role not in {"main", "continuation", "branch", "restart"}:
         return "".join('<span class="lineage-data-cell"></span>' for _ in range(5))
     metadata = metadata_from_json(entity["metadata_json"])
-    if campaign_type == "xgc_west_edge_campaign":
+    if project_type == "xgc_west_edge_project":
         values = [
             metadata.get("lineage_setup", ""),
             metadata.get("lineage_short_identity", ""),
@@ -819,7 +822,7 @@ def _lineage_overview2_columns(entity: sqlite3.Row, campaign_type: str | None, r
             metadata.get("lineage_numerics", ""),
         ]
         return "".join(f'<span class="lineage-data-cell">{_e(_overview2_format(value))}</span>' for value in values)
-    display = _display_title_for_row(entity, campaign_type)
+    display = _display_title_for_row(entity, project_type)
     row = _Overview2Row(
         number=0,
         group=_overview2_group(metadata, entity, display.title),
@@ -842,9 +845,9 @@ def _lineage_overview2_columns(entity: sqlite3.Row, campaign_type: str | None, r
     return "".join(f'<span class="lineage-data-cell">{_e(value)}</span>' for value in values)
 
 
-def _lineage_role_badge(role: str, entity: sqlite3.Row, campaign_type: str | None) -> str:
+def _lineage_role_badge(role: str, entity: sqlite3.Row, project_type: str | None) -> str:
     labels = {
-        "main": "XGC" if campaign_type == "xgc_west_edge_campaign" else "GX",
+        "main": "XGC" if project_type == "xgc_west_edge_project" else "GX",
         "continuation": "continuation",
         "branch": "branch",
         "restart": "branch",
@@ -853,7 +856,7 @@ def _lineage_role_badge(role: str, entity: sqlite3.Row, campaign_type: str | Non
     }
     badge_class = role
     if role == "leaf":
-        kind = _overview_kind_for_row(entity, campaign_type) if str(entity["type"]) in {"pool", "analysis"} else ""
+        kind = _overview_kind_for_row(entity, project_type) if str(entity["type"]) in {"pool", "analysis"} else ""
         if kind == "Kinetic Trace Model":
             labels["leaf"] = "KTM"
             badge_class = "ktm"
@@ -888,18 +891,18 @@ def _render_lineage_sort_controls(sort_mode: str) -> str:
     """
 
 
-def _lineage_is_main_plasma(entity: sqlite3.Row, campaign_type: str | None) -> bool:
+def _lineage_is_main_plasma(entity: sqlite3.Row, project_type: str | None) -> bool:
     if str(entity["type"]) in {"simulation", "simulation_pool", "simulation_history_directory"}:
         return True
     if str(entity["type"]) in {"pool", "analysis"}:
-        return _overview_kind_for_row(entity, campaign_type) == "Main Plasma GX"
+        return _overview_kind_for_row(entity, project_type) == "Main Plasma GX"
     return False
 
 
-def _lineage_is_downstream_study(entity: sqlite3.Row, campaign_type: str | None) -> bool:
+def _lineage_is_downstream_study(entity: sqlite3.Row, project_type: str | None) -> bool:
     if str(entity["type"]) not in {"pool", "analysis"}:
         return False
-    return _overview_kind_for_row(entity, campaign_type) in {"Replay", "Kinetic Trace Model"}
+    return _overview_kind_for_row(entity, project_type) in {"Replay", "Kinetic Trace Model"}
 
 
 def _lineage_is_placeholder_source(entity: sqlite3.Row) -> bool:
@@ -909,9 +912,9 @@ def _lineage_is_placeholder_source(entity: sqlite3.Row) -> bool:
     return source == "figure_audit_input_path" or category == "metadata-curation"
 
 
-def _lineage_title(entity: sqlite3.Row, display_title: str, campaign_type: str | None) -> str:
+def _lineage_title(entity: sqlite3.Row, display_title: str, project_type: str | None) -> str:
     if str(entity["type"]) in {"pool", "analysis"}:
-        kind = _overview_kind_for_row(entity, campaign_type)
+        kind = _overview_kind_for_row(entity, project_type)
         if kind:
             return _overview_title_for_row(entity, display_title, kind)
     return display_title
@@ -1054,10 +1057,10 @@ def _lineage_parameter_signature(metadata: dict[str, object], keys: list[str]) -
     return {key: metadata[key] for key in keys if key in metadata and metadata[key] not in (None, "", [])}
 
 
-def _lineage_sort_key(entity: sqlite3.Row, campaign_type: str | None) -> tuple[str, str, str]:
+def _lineage_sort_key(entity: sqlite3.Row, project_type: str | None) -> tuple[str, str, str]:
     metadata = metadata_from_json(entity["metadata_json"])
     setup = _overview2_setup_label(entity, metadata)
-    display = _display_title_for_row(entity, campaign_type)
+    display = _display_title_for_row(entity, project_type)
     return (setup, str(entity["type"]), display.title)
 
 
@@ -1148,17 +1151,17 @@ class _Overview2Row:
         self.main_difference = main_difference
 
 
-def _main_plasma_input_rows(entities: list[sqlite3.Row], campaign_type: str | None) -> list[_Overview2Row]:
+def _main_plasma_input_rows(entities: list[sqlite3.Row], project_type: str | None) -> list[_Overview2Row]:
     candidates: list[tuple[sqlite3.Row, dict[str, object], str]] = []
     for entity in entities:
         metadata = metadata_from_json(entity["metadata_json"])
         kind = (
-            _overview_kind_for_row(entity, campaign_type)
+            _overview_kind_for_row(entity, project_type)
             if str(entity["type"]) in {"pool", "analysis"}
             else "Main Plasma GX" if str(entity["type"]) == "simulation" else ""
         )
         if str(entity["type"]) == "simulation" or kind == "Main Plasma GX":
-            display = _display_title_for_row(entity, campaign_type)
+            display = _display_title_for_row(entity, project_type)
             candidates.append((entity, metadata, display.title))
 
     ordered = sorted(candidates, key=lambda item: (_overview2_group_rank(item[1], item[0], item[2]), str(item[0]["name"])))
@@ -1446,19 +1449,19 @@ def _overview2_format(value: object) -> str:
     return str(value)
 
 
-def _render_campaign_info(status: CampaignStatus, profile_overview: dict[str, object]) -> str:
-    campaign_name = status.campaign.name if status.campaign else "Unspecified campaign"
-    headline = str(profile_overview.get("headline") or campaign_name)
+def _render_project_info(status: ProjectStatus, profile_overview: dict[str, object]) -> str:
+    project_name = status.project.name if status.project else "Unspecified project"
+    headline = str(profile_overview.get("headline") or project_name)
     summary = str(
         profile_overview.get("summary")
         or "Lite maps parent simulations, reusable data products, downstream analyses, and figures."
     )
     questions = _render_profile_list(profile_overview.get("questions"), empty="")
     return f"""
-    <main class="campaign-page">
+    <main class="project-page">
       <section class="overview-hero">
         <div>
-          <div class="eyebrow">Campaign Overview</div>
+          <div class="eyebrow">Project Overview</div>
           <h2>{_e(headline)}</h2>
           <p>{_e(summary)}</p>
           {questions}
@@ -1499,7 +1502,7 @@ def _render_physics_workflow(profile_overview: dict[str, object]) -> str:
     cards = "".join(f"<li>{_e(item)}</li>" for item in workflow if isinstance(item, str) and item)
     return f"""
     <section class="panel physics-workflow">
-      <div class="eyebrow">How To Use This Campaign Data</div>
+      <div class="eyebrow">How To Use This Project Data</div>
       <h2>Physics workflow</h2>
       <ol>{cards}</ol>
     </section>
@@ -1508,10 +1511,10 @@ def _render_physics_workflow(profile_overview: dict[str, object]) -> str:
 
 def _render_physics_object_list(
     entities: list[sqlite3.Row],
-    use_map: CampaignUseMap,
-    campaign_type: str | None,
+    use_map: ProjectUseMap,
+    project_type: str | None,
 ) -> str:
-    children_by_parent = _children_by_parent_uid(use_map, campaign_type)
+    children_by_parent = _children_by_parent_uid(use_map, project_type)
     nested_child_uids = {
         child.entity.uid
         for children in children_by_parent.values()
@@ -1520,17 +1523,17 @@ def _render_physics_object_list(
     rows = []
     for entity in entities:
         if str(entity["type"]) == "simulation":
-            row = _physics_overview_row(entity, campaign_type, level=0)
+            row = _physics_overview_row(entity, project_type, level=0)
             if row:
                 rows.append(row)
                 rows.extend(
-                    _physics_overview_object_row(child, campaign_type, level=1)
+                    _physics_overview_object_row(child, project_type, level=1)
                     for child in children_by_parent.get(str(entity["uid"]), [])
                 )
     for entity in entities:
         if str(entity["uid"]) in nested_child_uids or str(entity["type"]) not in {"pool", "analysis"}:
             continue
-        row = _physics_overview_row(entity, campaign_type, level=0)
+        row = _physics_overview_row(entity, project_type, level=0)
         if row:
             rows.append(row)
     if not rows:
@@ -1548,7 +1551,7 @@ def _render_physics_object_list(
 
 def _physics_overview_row(
     entity: sqlite3.Row,
-    campaign_type: str | None,
+    project_type: str | None,
     *,
     level: int,
 ) -> str:
@@ -1556,28 +1559,28 @@ def _physics_overview_row(
     if entity_type == "simulation":
         kind = "Main Plasma GX"
     elif entity_type in {"pool", "analysis"}:
-        kind = _overview_kind_for_row(entity, campaign_type)
+        kind = _overview_kind_for_row(entity, project_type)
         if not kind:
             return ""
     else:
         return ""
 
-    display = _display_title_for_row(entity, campaign_type)
+    display = _display_title_for_row(entity, project_type)
     title = _overview_title_for_row(entity, display.title, kind)
     return _physics_title_row(uid=str(entity["uid"]), title=title, level=level)
 
 
-def _physics_overview_object_row(obj: UseMapObject, campaign_type: str | None, *, level: int) -> str:
+def _physics_overview_object_row(obj: UseMapObject, project_type: str | None, *, level: int) -> str:
     kind = _overview_kind_for_object(
         entity_type=obj.entity.type,
         raw_name=obj.entity.name,
         metadata=obj.metadata,
         path=obj.path,
-        campaign_type=campaign_type,
+        project_type=project_type,
     )
     if not kind:
         return ""
-    display = _display_title(obj, campaign_type)
+    display = _display_title(obj, project_type)
     title = _overview_title_for_row_from_type(display.title, kind)
     return _physics_title_row(uid=obj.entity.uid, title=title, level=level)
 
@@ -1592,13 +1595,13 @@ def _physics_title_row(*, uid: str, title: str, level: int) -> str:
     """
 
 
-def _overview_kind_for_row(entity: sqlite3.Row, campaign_type: str | None) -> str:
+def _overview_kind_for_row(entity: sqlite3.Row, project_type: str | None) -> str:
     return _overview_kind_for_object(
         entity_type=str(entity["type"]),
         raw_name=str(entity["name"]),
         metadata=metadata_from_json(entity["metadata_json"]),
         path=str(entity["path"] or ""),
-        campaign_type=campaign_type,
+        project_type=project_type,
     )
 
 
@@ -1608,10 +1611,10 @@ def _overview_kind_for_object(
     raw_name: str,
     metadata: dict[str, object],
     path: str,
-    campaign_type: str | None,
+    project_type: str | None,
 ) -> str:
     label = display_group_for_object(
-        campaign_type=campaign_type,
+        project_type=project_type,
         entity_type=entity_type,
         raw_name=raw_name,
         metadata=metadata,
@@ -1644,7 +1647,7 @@ def _overview_title_for_row_from_type(display_title: str, kind: str) -> str:
     return display_title
 
 
-def _children_by_parent_uid(use_map: CampaignUseMap, campaign_type: str | None) -> dict[str, list[UseMapObject]]:
+def _children_by_parent_uid(use_map: ProjectUseMap, project_type: str | None) -> dict[str, list[UseMapObject]]:
     children_by_parent: dict[str, list[UseMapObject]] = {}
     seen_by_parent: dict[str, set[str]] = {}
     for history in use_map.histories:
@@ -1657,7 +1660,7 @@ def _children_by_parent_uid(use_map: CampaignUseMap, campaign_type: str | None) 
                 raw_name=obj.entity.name,
                 metadata=obj.metadata,
                 path=obj.path,
-                campaign_type=campaign_type,
+                project_type=project_type,
             )
         ]
         if not children:
@@ -1673,8 +1676,8 @@ def _children_by_parent_uid(use_map: CampaignUseMap, campaign_type: str | None) 
     return children_by_parent
 
 
-def _render_standalone_simulations(use_map: CampaignUseMap, campaign_type: str | None) -> str:
-    simulations = "".join(_render_standalone_simulation(obj, campaign_type) for obj in use_map.standalone_simulations)
+def _render_standalone_simulations(use_map: ProjectUseMap, project_type: str | None) -> str:
+    simulations = "".join(_render_standalone_simulation(obj, project_type) for obj in use_map.standalone_simulations)
     if not simulations:
         simulations = '<p class="muted">No main-plasma simulations without saved histories are recorded yet.</p>'
     return f"""
@@ -1690,15 +1693,15 @@ def _render_standalone_simulations(use_map: CampaignUseMap, campaign_type: str |
     """
 
 
-def _render_standalone_simulation(obj: UseMapObject, campaign_type: str | None) -> str:
-    display = _display_title(obj, campaign_type)
+def _render_standalone_simulation(obj: UseMapObject, project_type: str | None) -> str:
+    display = _display_title(obj, project_type)
     metadata = _render_metadata_chips(obj.metadata)
     raw = _render_raw_name_hint(obj, display.title)
     subtitle = f'<p class="simulation-subtitle">{_e(display.subtitle)}</p>' if display.subtitle else ""
     return f"""
     <article class="standalone-simulation-card">
       <div>
-        <h3>{_object_link(obj, campaign_type)}</h3>
+        <h3>{_object_link(obj, project_type)}</h3>
         {subtitle}
         <div class="history-meta">{metadata}</div>
         {raw}
@@ -1711,8 +1714,8 @@ def _render_standalone_simulation(obj: UseMapObject, campaign_type: str | None) 
     """
 
 
-def _render_data_product_map(use_map: CampaignUseMap, campaign_type: str | None) -> str:
-    histories = "".join(_render_history_map(history, campaign_type) for history in use_map.histories)
+def _render_data_product_map(use_map: ProjectUseMap, project_type: str | None) -> str:
+    histories = "".join(_render_history_map(history, project_type) for history in use_map.histories)
     if not histories:
         histories = '<p class="muted">No reusable data products with downstream users are recorded yet.</p>'
     return f"""
@@ -1728,11 +1731,11 @@ def _render_data_product_map(use_map: CampaignUseMap, campaign_type: str | None)
     """
 
 
-def _render_history_map(history: HistoryMap, campaign_type: str | None) -> str:
-    history_link = _object_link(history.history, campaign_type)
-    parent_links = _render_object_link_list(history.parents, campaign_type, empty="No parent simulation recorded.")
+def _render_history_map(history: HistoryMap, project_type: str | None) -> str:
+    history_link = _object_link(history.history, project_type)
+    parent_links = _render_object_link_list(history.parents, project_type, empty="No parent simulation recorded.")
     metadata = _render_metadata_chips(history.history.metadata)
-    users = "".join(_render_history_use_group(group, campaign_type) for group in history.use_groups)
+    users = "".join(_render_history_use_group(group, project_type) for group in history.use_groups)
     if not users:
         users = '<p class="muted compact">No downstream study recorded.</p>'
     return f"""
@@ -1752,9 +1755,9 @@ def _render_history_map(history: HistoryMap, campaign_type: str | None) -> str:
     """
 
 
-def _render_history_use_group(group: HistoryUseGroup, campaign_type: str | None) -> str:
-    label = _semantic_group_label(group, campaign_type)
-    objects = "".join(_render_downstream_object(obj, campaign_type) for obj in group.objects)
+def _render_history_use_group(group: HistoryUseGroup, project_type: str | None) -> str:
+    label = _semantic_group_label(group, project_type)
+    objects = "".join(_render_downstream_object(obj, project_type) for obj in group.objects)
     return f"""
     <section class="use-group">
       <h4>{_e(label)}</h4>
@@ -1763,21 +1766,21 @@ def _render_history_use_group(group: HistoryUseGroup, campaign_type: str | None)
     """
 
 
-def _render_downstream_object(obj: UseMapObject, campaign_type: str | None) -> str:
-    display = _display_title(obj, campaign_type)
+def _render_downstream_object(obj: UseMapObject, project_type: str | None) -> str:
+    display = _display_title(obj, project_type)
     label = display.subtitle or object_summary_label(obj)
     details = f'<span>{_e(label)}</span>' if label else ""
     raw = _render_raw_name_hint(obj, display.title)
     return f"""
     <article class="use-object">
-      {_object_link(obj, campaign_type)}
+      {_object_link(obj, project_type)}
       {details}
       {raw}
     </article>
     """
 
 
-def _render_comparison_map(use_map: CampaignUseMap, campaign_type: str | None) -> str:
+def _render_comparison_map(use_map: ProjectUseMap, project_type: str | None) -> str:
     rows = []
     for history in use_map.histories:
         downstream_count = sum(len(group.objects) for group in history.use_groups)
@@ -1787,9 +1790,9 @@ def _render_comparison_map(use_map: CampaignUseMap, campaign_type: str | None) -
         rows.append(
             f"""
               <tr>
-              <td>{_object_link(history.history, campaign_type)}</td>
+              <td>{_object_link(history.history, project_type)}</td>
               <td>{downstream_count}</td>
-              <td>{_e(_semantic_group_labels(history.use_groups, campaign_type))}</td>
+              <td>{_e(_semantic_group_labels(history.use_groups, project_type))}</td>
             </tr>
             """
         )
@@ -1809,7 +1812,7 @@ def _render_comparison_map(use_map: CampaignUseMap, campaign_type: str | None) -
     """
 
 
-def _render_review_queue(status: CampaignStatus) -> str:
+def _render_review_queue(status: ProjectStatus) -> str:
     attention = "".join(_render_attention_row(item) for item in status.attention if item.count)
     if not attention:
         attention = '<p class="muted">No warnings, todos, missing receipts, or disconnected objects are recorded.</p>'
@@ -1818,14 +1821,14 @@ def _render_review_queue(status: CampaignStatus) -> str:
       <div class="eyebrow">Curation</div>
       <h2>Metadata that still needs attention</h2>
       <p class="panel-help">
-        These items do not block the physics map, but they tell us where the campaign record is incomplete.
+        These items do not block the physics map, but they tell us where the project record is incomplete.
       </p>
       <div class="review-list">{attention}</div>
     </section>
     """
 
 
-def _render_contents_summary(status: CampaignStatus) -> str:
+def _render_contents_summary(status: ProjectStatus) -> str:
     return f"""
     <section class="panel">
       <h2>Registered Objects</h2>
@@ -1836,7 +1839,7 @@ def _render_contents_summary(status: CampaignStatus) -> str:
     """
 
 
-def _render_status_summary(status: CampaignStatus) -> str:
+def _render_status_summary(status: ProjectStatus) -> str:
     return f"""
     <section class="panel">
       <h2>Status Summary</h2>
@@ -1852,22 +1855,22 @@ def _render_status_summary(status: CampaignStatus) -> str:
     """
 
 
-def _object_link(obj: UseMapObject, campaign_type: str | None) -> str:
-    display = _display_title(obj, campaign_type)
+def _object_link(obj: UseMapObject, project_type: str | None) -> str:
+    display = _display_title(obj, project_type)
     href = "/?" + urlencode({"entity": obj.entity.uid})
     return f'<a href="{href}">{_e(display.title)}</a>'
 
 
-def _render_object_link_list(objects: list[UseMapObject], campaign_type: str | None, *, empty: str) -> str:
+def _render_object_link_list(objects: list[UseMapObject], project_type: str | None, *, empty: str) -> str:
     if not objects:
         return f'<p class="muted compact">{_e(empty)}</p>'
-    links = " · ".join(_object_link(obj, campaign_type) for obj in objects)
+    links = " · ".join(_object_link(obj, project_type) for obj in objects)
     return f'<p class="entity-ref-list">{links}</p>'
 
 
-def _display_title(obj: UseMapObject, campaign_type: str | None):
+def _display_title(obj: UseMapObject, project_type: str | None):
     return display_title_for_object(
-        campaign_type=campaign_type,
+        project_type=project_type,
         entity_type=obj.entity.type,
         raw_name=obj.entity.name,
         metadata=obj.metadata,
@@ -1875,9 +1878,9 @@ def _display_title(obj: UseMapObject, campaign_type: str | None):
     )
 
 
-def _display_title_for_row(row: sqlite3.Row, campaign_type: str | None):
+def _display_title_for_row(row: sqlite3.Row, project_type: str | None):
     return display_title_for_object(
-        campaign_type=campaign_type,
+        project_type=project_type,
         entity_type=str(row["type"]),
         raw_name=str(row["name"]),
         metadata=metadata_from_json(row["metadata_json"]),
@@ -1885,12 +1888,12 @@ def _display_title_for_row(row: sqlite3.Row, campaign_type: str | None):
     )
 
 
-def _semantic_group_label(group: HistoryUseGroup, campaign_type: str | None) -> str:
+def _semantic_group_label(group: HistoryUseGroup, project_type: str | None) -> str:
     if not group.objects:
         return group.label
     first = group.objects[0]
     return display_group_for_object(
-        campaign_type=campaign_type,
+        project_type=project_type,
         entity_type=first.entity.type,
         raw_name=first.entity.name,
         metadata=first.metadata,
@@ -1898,8 +1901,8 @@ def _semantic_group_label(group: HistoryUseGroup, campaign_type: str | None) -> 
     )
 
 
-def _semantic_group_labels(groups: list[HistoryUseGroup], campaign_type: str | None) -> str:
-    return ", ".join(dict.fromkeys(_semantic_group_label(group, campaign_type) for group in groups))
+def _semantic_group_labels(groups: list[HistoryUseGroup], project_type: str | None) -> str:
+    return ", ".join(dict.fromkeys(_semantic_group_label(group, project_type) for group in groups))
 
 
 def _render_raw_name_hint(obj: UseMapObject, display_title: str) -> str:
@@ -1961,7 +1964,7 @@ def _render_entity_refs(entities: list[EntityRef]) -> str:
     return f'<p class="entity-ref-list"><span>Examples:</span> {" · ".join(links)}</p>'
 
 
-def _render_recent_notes(status: CampaignStatus) -> str:
+def _render_recent_notes(status: ProjectStatus) -> str:
     if not status.recent_notes:
         return '<p class="muted compact">No recent warning or todo notes.</p>'
     rows = []
@@ -1992,7 +1995,7 @@ def _render_entity_nav(
     entities: list[sqlite3.Row],
     selected_uid: str,
     selected_type: str,
-    campaign_type: str | None,
+    project_type: str | None,
 ) -> str:
     groups: dict[str, list[sqlite3.Row]] = {}
     for entity in entities:
@@ -2004,7 +2007,7 @@ def _render_entity_nav(
             href = "/?" + urlencode({"entity": entity["uid"]})
             active = " active" if entity["uid"] == selected_uid else ""
             source_label = _entity_source_label(entity)
-            display = _display_title_for_row(entity, campaign_type)
+            display = _display_title_for_row(entity, project_type)
             raw_name = ""
             if display.title != entity["name"]:
                 raw_name = f'<span class="entity-raw-name">{_e(entity["name"])}</span>'
@@ -2049,9 +2052,9 @@ def _entity_source_label(entity: sqlite3.Row) -> str:
     return ""
 
 
-def _render_entity_header(entity: sqlite3.Row, campaign_type: str | None) -> str:
+def _render_entity_header(entity: sqlite3.Row, project_type: str | None) -> str:
     path = entity["path"] or ""
-    display = _display_title_for_row(entity, campaign_type)
+    display = _display_title_for_row(entity, project_type)
     raw_name = ""
     if display.title != entity["name"]:
         raw_name = f'<div class="raw-title-row"><span>raw name</span><code>{_e(entity["name"])}</code></div>'
@@ -2292,7 +2295,7 @@ def _table(headers: list[str], rows: list[str]) -> str:
     return f'<div class="table-wrapper"><table><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
 
 
-def _empty_state(db_path: Path, status: CampaignStatus) -> str:
+def _empty_state(db_path: Path, status: ProjectStatus) -> str:
     return f"""
     {_render_topbar(db_path, "lineage")}
     <main class="empty">
@@ -2894,7 +2897,7 @@ h4 {
 }
 
 .overview-page,
-.campaign-page {
+.project-page {
   padding: 16px 24px 24px;
   display: flex;
   flex-direction: column;
@@ -3640,7 +3643,7 @@ h4 {
   margin-bottom: 0;
 }
 
-.campaign-health {
+.project-health {
   margin: 16px 24px 0;
   background: var(--gui-surface);
   border: 1px solid var(--gui-border);
@@ -3649,7 +3652,7 @@ h4 {
   box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
 }
 
-.campaign-health-header {
+.project-health-header {
   display: flex;
   justify-content: space-between;
   gap: 16px;
@@ -3659,12 +3662,12 @@ h4 {
   margin-bottom: 10px;
 }
 
-.campaign-health-header h2 {
+.project-health-header h2 {
   font-size: 18px;
   margin-bottom: 0;
 }
 
-.campaign-total {
+.project-total {
   border: 1px solid var(--gui-border-active);
   background: var(--gui-surface-active);
   color: var(--gui-accent);

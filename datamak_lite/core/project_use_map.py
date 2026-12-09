@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from .campaign_status import EntityRef
+from .project_status import EntityRef
 from .repository import LiteRepository
 
 
@@ -29,13 +29,13 @@ class HistoryMap:
 
 
 @dataclass(frozen=True)
-class CampaignUseMap:
+class ProjectUseMap:
     histories: list[HistoryMap]
     standalone_simulations: list[UseMapObject]
     standalone_downstream: list[UseMapObject]
 
 
-def build_campaign_use_map(repo: LiteRepository, *, limit_histories: int = 10, limit_objects: int = 12) -> CampaignUseMap:
+def build_project_use_map(repo: LiteRepository, *, limit_histories: int = 10, limit_objects: int = 12) -> ProjectUseMap:
     histories = [_object_from_row(row) for row in _history_rows(repo)]
     history_maps: list[HistoryMap] = []
     for history in histories:
@@ -83,7 +83,7 @@ def build_campaign_use_map(repo: LiteRepository, *, limit_histories: int = 10, l
             (limit_objects,),
         ).fetchall()
     ]
-    return CampaignUseMap(
+    return ProjectUseMap(
         histories=history_maps[:limit_histories],
         standalone_simulations=standalone_simulations,
         standalone_downstream=standalone_downstream,

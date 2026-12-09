@@ -14,17 +14,17 @@ def seed(repo: LiteRepository) -> str:
     """Insert a small generic dependency graph.
 
     This seed data is intentionally domain-neutral.  It demonstrates how Lite
-    links a campaign, a simulation, a produced dataset, an analysis, and a
+    links a project, a simulation, a produced dataset, an analysis, and a
     figure without encoding a specific machine, physics model, or project.
     """
 
     repo.upsert_entity(
         uid="campaign_demo",
-        type="campaign",
-        name="Demo simulation campaign",
+        type="project",
+        name="Demo simulation project",
         status="active",
         scientific_status="candidate",
-        description="Domain-neutral campaign used to demonstrate Datamak Lite dependency tracking.",
+        description="Domain-neutral project used to demonstrate Datamak Lite dependency tracking.",
         metadata={},
     )
 

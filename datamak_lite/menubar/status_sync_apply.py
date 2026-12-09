@@ -1,4 +1,4 @@
-"""Preview and apply status observations for existing campaign runs only."""
+"""Preview and apply status observations for existing project runs only."""
 from __future__ import annotations
 
 import json
@@ -44,15 +44,15 @@ class _WritableRepository(LiteRepository):
         self.conn.row_factory = sqlite3.Row
 
 
-def _campaign_runs(repo: LiteRepository, campaign_uid: str, source: str) -> dict[str, sqlite3.Row]:
-    campaign = repo.conn.execute(
-        "SELECT 1 FROM entity WHERE uid = ? AND type = 'campaign'", (campaign_uid,)
+def _project_runs(repo: LiteRepository, project_uid: str, source: str) -> dict[str, sqlite3.Row]:
+    project = repo.conn.execute(
+        "SELECT 1 FROM entity WHERE uid = ? AND type = ?", (project_uid, repo.project_entity_type)
     ).fetchone()
-    if campaign is None:
+    if project is None:
         return {}
     types = PBS_ENTITY_TYPES if source == "polaris" else RUN_TYPES
     return {
-        row["uid"]: row for row in repo.list_entities(campaign_uid=campaign_uid)
+        row["uid"]: row for row in repo.list_entities(project_uid=project_uid)
         if row["type"] in types
     }
 
@@ -264,7 +264,7 @@ def preview_status_sync(
     matched = _scoped_matches(plan, observations)
     changes, records = [], []
     with ReadOnlyRepository(plan.database) as repo:
-        rows = _campaign_runs(repo, plan.campaign_uid, plan.source)
+        rows = _project_runs(repo, plan.project_uid, plan.source)
         for uid, (case, remote) in sorted(matched.items()):
             row = rows.get(uid)
             if not _eligible_row(row, case) or (metadata := _metadata(row)) is None:
@@ -299,7 +299,7 @@ def preview_status_sync(
         **({"unverified": unverified} if plan.source != "database" else {}),
         "recordable": len(records),
         "changes": changes,
-        "preview": {"campaign_uid": plan.campaign_uid, "database": str(plan.database),
+        "preview": {"project_uid": plan.project_uid, "database": str(plan.database),
                     "source": plan.source, "records": records}
         if records else None,
     }
@@ -309,10 +309,10 @@ def apply_status_sync(
     plan: StatusSyncPlan, preview: dict[str, Any], *, config_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Apply a preview when exact source identity, membership and row version still agree."""
-    if preview.get("campaign_uid") != plan.campaign_uid or preview.get("database") != str(plan.database):
-        raise ValueError("The status preview belongs to a different campaign database.")
+    if preview.get("project_uid") != plan.project_uid or preview.get("database") != str(plan.database):
+        raise ValueError("The status preview belongs to a different project database.")
     if preview.get("source", "database") != plan.source:
-        raise ValueError("Check the campaign again to get a preview from this status source.")
+        raise ValueError("Check the project again to get a preview from this status source.")
     records = preview.get("records")
     if not isinstance(records, list) or any(not isinstance(item, dict) for item in records):
         raise ValueError("The status preview has invalid records.")
@@ -321,13 +321,13 @@ def apply_status_sync(
     now = datetime.now(timezone.utc)
     changes = []
     recorded = 0
-    # Open an existing file only. Hold the write lock while checking campaign
+    # Open an existing file only. Hold the write lock while checking project
     # membership and comparing each row with its original preview.
     with _WritableRepository(plan.database) as repo, repo.conn as conn:
         conn.execute("BEGIN IMMEDIATE")
-        current_plan = resolve_plan(plan.campaign_uid, config_dir, repository=repo, source=plan.source)
+        current_plan = resolve_plan(plan.project_uid, config_dir, repository=repo, source=plan.source)
         matches = _scoped_matches(current_plan, observations)
-        rows = _campaign_runs(repo, plan.campaign_uid, plan.source)
+        rows = _project_runs(repo, plan.project_uid, plan.source)
         for item in records:
             uid = item.get("uid")
             if not isinstance(uid, str) or uid_counts[uid] != 1 or uid not in matches:

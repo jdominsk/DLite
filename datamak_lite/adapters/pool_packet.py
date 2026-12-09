@@ -5,14 +5,16 @@ import re
 from pathlib import Path
 from typing import Any
 
+from datamak_lite.core.packet import PACKET_SCHEMA_VERSION
+
 
 def build_pool_packet(
     pool_root: str | Path,
     *,
     uid: str | None = None,
     name: str | None = None,
-    campaign_uid: str | None = None,
-    campaign_name: str | None = None,
+    project_uid: str | None = None,
+    project_name: str | None = None,
     uses_dataset_uid: str | None = None,
     dataset_name: str | None = None,
     dataset_path: str | None = None,
@@ -45,7 +47,7 @@ def build_pool_packet(
     }
 
     packet: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": PACKET_SCHEMA_VERSION,
         "root_uid": pool_uid,
         "entities": [
             {
@@ -72,15 +74,15 @@ def build_pool_packet(
         ],
     }
 
-    if campaign_uid:
+    if project_uid:
         packet["entities"].append(
             {
-                "uid": campaign_uid,
-                "type": "campaign",
-                "name": campaign_name or campaign_uid,
+                "uid": project_uid,
+                "type": "project",
+                "name": project_name or project_uid,
                 "status": "active",
                 "scientific_status": "candidate",
-                "description": "Campaign containing this pool.",
+                "description": "Project containing this pool.",
                 "metadata": {},
             }
         )
@@ -88,7 +90,7 @@ def build_pool_packet(
             {
                 "source_uid": pool_uid,
                 "relation_type": "member_of",
-                "target_uid": campaign_uid,
+                "target_uid": project_uid,
             }
         )
 

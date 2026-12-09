@@ -3,7 +3,7 @@
 Every new generated scientific figure should leave metadata that Datamak Lite
 can import.
 
-This is a campaign-operational requirement.  A figure without metadata is only
+This is a project-operational requirement.  A figure without metadata is only
 an image; Lite cannot reliably answer what produced it, what data it used, or
 whether it is superseded or suspect.
 
@@ -63,7 +63,7 @@ audit JSON next to the figure:
 The current Lite bridge can import this with:
 
 ```bash
-python3 -m datamak_lite.cli import-figure-audits CAMPAIGN.sqlite \
+python3 -m datamak_lite.cli import-figure-audits PROJECT.sqlite \
   Paper/figure \
   Presentations/Ongoing_work/figure
 ```

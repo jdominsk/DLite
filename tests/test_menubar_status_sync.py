@@ -17,34 +17,34 @@ from datamak_lite.menubar.status_sync_plan import StatusSyncPlan, resolve_plan
 
 
 class MenuBarStatusSyncTest(unittest.TestCase):
-    campaign = "campaign_a"
+    project = "project_a"
     pool_path = "/pscratch/sd/t/test/gx/pool.sqlite"
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.config = Path(tmp.name) / "config"
-        self.db = Path(tmp.name).resolve() / "campaign.sqlite"
+        self.db = Path(tmp.name).resolve() / "project.sqlite"
         self.now = datetime.now(timezone.utc).replace(microsecond=0)
         self.old = self.now - timedelta(hours=2)
         save_user_index({
             "schema_version": 1,
-            "campaigns": [{"uid": self.campaign, "database": str(self.db)}],
+            "projects": [{"uid": self.project, "database": str(self.db)}],
         }, self.config)
         with LiteRepository(self.db) as repo:
-            for campaign in (self.campaign, "campaign_b"):
-                repo.upsert_entity(uid=campaign, type="campaign", name=campaign)
+            for project in (self.project, "project_b"):
+                repo.upsert_entity(uid=project, type="project", name=project)
             repo.upsert_entity(uid="pool", type="pool", name="GX pool", path=self.pool_path,
                                metadata={"code": "GX"})
-            for campaign in (self.campaign, "campaign_b"):
-                repo.add_relation(source_uid="pool", relation_type="member_of", target_uid=campaign)
-            for case, campaign in (("case_a", self.campaign), ("case_a2", self.campaign), ("case_b", "campaign_b")):
+            for project in (self.project, "project_b"):
+                repo.add_relation(source_uid="pool", relation_type="member_of", target_uid=project)
+            for case, project in (("case_a", self.project), ("case_a2", self.project), ("case_b", "project_b")):
                 repo.upsert_entity(
                     uid=case, type="simulation", name=f"GX {case}", status="PENDING",
                     scientific_status="validated", path=f"/pscratch/sd/t/test/gx/{case}",
                     description="Original case description", metadata={"case_id": case, "origin": "workflow"},
                 )
-                for parent in ("pool", campaign):
+                for parent in ("pool", project):
                     repo.add_relation(source_uid=case, relation_type="member_of", target_uid=parent)
             repo.add_artifact(entity_uid="case_a", kind="history", path="outputs/history.nc")
             repo.add_relation(source_uid="case_a2", relation_type="restarts_from", target_uid="case_a")
@@ -63,7 +63,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
         }
 
     def plan(self) -> StatusSyncPlan:
-        return resolve_plan(self.campaign, self.config)
+        return resolve_plan(self.project, self.config)
 
     def test_preview_and_apply_preserve_provenance_and_scope(self) -> None:
         plan = self.plan()
@@ -140,14 +140,14 @@ class MenuBarStatusSyncTest(unittest.TestCase):
         result = preview_status_sync(self.plan(), [self.remote(status_at=status_at)])
         self.assertIsNone(result["preview"])
 
-    def test_folder_check_uses_active_campaign_paths_and_saves_only_reviewed_changes(self) -> None:
+    def test_folder_check_uses_active_project_paths_and_saves_only_reviewed_changes(self) -> None:
         with LiteRepository(self.db) as repo, repo.conn as conn:
             # A case can be checked without a registered remote pool database.
             conn.execute("DELETE FROM relation WHERE target_entity_id = ?", (repo.get_entity("pool")["id"],))
             conn.execute("UPDATE entity SET path = ? WHERE uid = 'case_a2'", (str(Path(self.pool_path).parent),))
             repo.add_artifact(entity_uid="case_a", kind="stdout_log", path="run.log")
         self.assertFalse(self.plan().pools)
-        plan = resolve_plan(self.campaign, self.config, source="folders")
+        plan = resolve_plan(self.project, self.config, source="folders")
         self.assertEqual(["case_a"], [case.uid for case in plan.folders])
         directory = plan.folders[0].run_dir
         remote = {"run_dir": directory, "status": "SUCCESS", "observed_at": self.now.isoformat(),
@@ -157,7 +157,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
             "datamak_lite.menubar.status_sync.subprocess.run",
             return_value=SimpleNamespace(returncode=0, stdout=json.dumps(response)),
         ) as ssh:
-            result = run(SimpleNamespace(action="check", campaign_uid=self.campaign,
+            result = run(SimpleNamespace(action="check", project_uid=self.project,
                                          config_dir=self.config, source="folders"))
         self.assertEqual("folders", result["source"])
         self.assertEqual((1, 1, 1), (result["checked"], result["recordable"], result["unverified"]))
@@ -166,7 +166,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
         with LiteRepository(self.db) as repo:
             self.assertEqual("PENDING", repo.get_entity("case_a")["status"])
         with patch("datamak_lite.menubar.status_sync.json.load", return_value=result):
-            applied = run(SimpleNamespace(action="apply", campaign_uid=self.campaign,
+            applied = run(SimpleNamespace(action="apply", project_uid=self.project,
                                           config_dir=self.config, source="database"))
         self.assertEqual(("folders", 1), (applied["source"], applied["applied"]))
         with LiteRepository(self.db) as repo:
@@ -197,7 +197,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
             "datamak_lite.menubar.status_sync.subprocess.run",
             return_value=SimpleNamespace(returncode=0, stdout=json.dumps(response)),
         ):
-            result = run(SimpleNamespace(action="refresh", campaign_uid=self.campaign,
+            result = run(SimpleNamespace(action="refresh", project_uid=self.project,
                                          config_dir=self.config, source="folders"))
         self.assertEqual((1, 1, 1), (result["applied"], result["recorded"], result["unverified"]))
         self.assertEqual(["case_a"], [change["uid"] for change in result["changes"]])
@@ -214,7 +214,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
         started = claimed + timedelta(seconds=3)
         manifest = self.config / "pool_manifest.json"
         manifest.write_text(json.dumps({
-            "schema_version": 1, "campaign_uid": self.campaign, "pool_uid": "pool", "remote_root": pool_root,
+            "schema_version": 1, "project_uid": self.project, "pool_uid": "pool", "remote_root": pool_root,
             "cases": [{"case_id": "case_a", "run_dir": directory, "stdout_log": stdout, "stderr_log": stderr}],
         }), encoding="utf-8")
         with LiteRepository(self.db) as repo, repo.conn as conn:
@@ -222,7 +222,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
             conn.execute("UPDATE entity SET status = 'RUNNING', metadata_json = ? WHERE uid = 'case_a'", (
                 json.dumps({"case_id": "case_a", "started_at": claimed.isoformat()}),
             ))
-        plan = resolve_plan(self.campaign, self.config, source="folders")
+        plan = resolve_plan(self.project, self.config, source="folders")
         self.assertEqual((stdout, stderr), (plan.folders[0].stdout_log, plan.folders[0].stderr_log))
         observation = {"run_dir": directory, "status": "INTERRUPTED", "started_at": started.isoformat(),
                        "status_at": (self.now - timedelta(minutes=5)).isoformat(), "observed_at": self.now.isoformat(),
@@ -235,7 +235,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
             "datamak_lite.menubar.status_sync.subprocess.run",
             return_value=SimpleNamespace(returncode=0, stdout=json.dumps(response)),
         ):
-            result = run(SimpleNamespace(action="refresh", campaign_uid=self.campaign,
+            result = run(SimpleNamespace(action="refresh", project_uid=self.project,
                                          config_dir=self.config, source="folders"))
         self.assertEqual(["case_a"], [change["uid"] for change in result["changes"]])
         with LiteRepository(self.db) as repo:
@@ -254,7 +254,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
                 metadata = {"machine": "polaris", "scheduler": scheduler}
                 conn.execute("UPDATE entity SET status = 'running_from_pbs', metadata_json = ? WHERE uid = ?",
                              (json.dumps(metadata), uid))
-            repo.add_relation(source_uid="case_b", relation_type="member_of", target_uid=self.campaign)
+            repo.add_relation(source_uid="case_b", relation_type="member_of", target_uid=self.project)
         end = (self.old - timedelta(minutes=15)).isoformat()
         reply = {"observations": [{"job_id": current, "job_state": "F", "status": "SUCCESS", "exit_code": 0,
                                   "status_at": end, "observed_at": self.now.isoformat()}], "checked": 2, "skipped": 1}
@@ -262,7 +262,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
             "datamak_lite.menubar.status_sync.subprocess.run",
             return_value=SimpleNamespace(returncode=0, stdout=json.dumps(reply)),
         ) as ssh:
-            result = run(SimpleNamespace(action="refresh", campaign_uid=self.campaign,
+            result = run(SimpleNamespace(action="refresh", project_uid=self.project,
                                          config_dir=self.config, source="polaris"))
         self.assertEqual((1, 2), (result["applied"], result["unverified"]))
         self.assertNotIn(previous, ssh.call_args.kwargs["input"])

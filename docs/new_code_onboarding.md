@@ -3,7 +3,7 @@
 ## What Datamak Lite Is
 
 Datamak Lite is a lightweight provenance and monitoring layer for scientific
-simulation campaigns.  It is not tied to any specific code, facility, machine,
+simulation projects.  It is not tied to any specific code, facility, machine,
 or research domain.
 
 It tracks:
@@ -17,7 +17,7 @@ It tracks:
 - operational status and scientific status.
 
 The core idea is simple: every important object leaves a small metadata packet
-next to it, and these packets can be imported into a central SQLite campaign
+next to it, and these packets can be imported into a central SQLite project
 registry.
 
 ```text
@@ -50,7 +50,7 @@ PNG/PDF files.
 Use the generic Datamak Lite concepts.
 
 Entity:
-An object worth tracking, such as a campaign, simulation, pool, dataset,
+An object worth tracking, such as a project, simulation, pool, dataset,
 restart file, analysis, figure, or paper result.
 
 Relation:
@@ -145,14 +145,14 @@ import.  Absolute paths and remote-looking paths are preserved.
 From the `Datamak_lite` checkout:
 
 ```bash
-python3 -m datamak_lite.cli import-packet CAMPAIGN.sqlite \
+python3 -m datamak_lite.cli import-packet PROJECT.sqlite \
   /path/to/run/datamak_lite.json
 ```
 
 For a remote sidecar:
 
 ```bash
-python3 -m datamak_lite.cli sync-packet CAMPAIGN.sqlite \
+python3 -m datamak_lite.cli sync-packet PROJECT.sqlite \
   user@host:/remote/path/to/run/datamak_lite.json \
   --report
 ```
@@ -160,7 +160,7 @@ python3 -m datamak_lite.cli sync-packet CAMPAIGN.sqlite \
 Render a report:
 
 ```bash
-python3 -m datamak_lite.cli report CAMPAIGN.sqlite --entity ROOT_UID
+python3 -m datamak_lite.cli report PROJECT.sqlite --entity ROOT_UID
 ```
 
 ## How To Design A New Code Adapter
@@ -172,7 +172,7 @@ Recommended command shape:
 
 ```bash
 python3 -m datamak_lite.cli create-MYCODE-packet RUN_OR_POOL_ROOT \
-  --campaign-uid CAMPAIGN_UID \
+  --project-uid PROJECT_UID \
   --note "Why this run exists."
 ```
 
@@ -195,7 +195,7 @@ A code-specific adapter should accept:
 - `RUN_OR_POOL_ROOT`;
 - `--uid` for a stable entity id override;
 - `--name` for a human-readable name;
-- `--campaign-uid`;
+- `--project-uid`;
 - relation arguments, for example `--uses-dataset-uid`, `--uses-input-uid`, or
   `--restart-from-uid`;
 - `--status`;
@@ -287,13 +287,13 @@ This section can later become the top-level quickstart.
 2. Import it:
 
    ```bash
-   python3 -m datamak_lite.cli import-packet campaign.sqlite path/to/datamak_lite.json
+   python3 -m datamak_lite.cli import-packet project.sqlite path/to/datamak_lite.json
    ```
 
 3. Render a report:
 
    ```bash
-   python3 -m datamak_lite.cli report campaign.sqlite --entity ROOT_UID
+   python3 -m datamak_lite.cli report project.sqlite --entity ROOT_UID
    ```
 
 4. Repeat for related runs and analyses.

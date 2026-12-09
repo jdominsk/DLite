@@ -19,8 +19,8 @@ short, explicit, and executable.
 ## Generic Tool Boundary
 
 The Lite tool, tests, and generic documentation must not hard-code a specific
-campaign, code, machine, path, or research context.  Those details belong in
-sidecar packets, imported registries, and user-maintained campaign databases.
+project, code, machine, path, or research context.  Those details belong in
+sidecar packets, imported registries, and user-maintained project databases.
 
 Adapters may know how to read a particular external registry format, but they
 must translate it into the generic Lite vocabulary.
@@ -35,21 +35,21 @@ Use three layers:
    run_or_pool_or_analysis_root/datamak_lite.json
    ```
 
-2. A campaign profile that centralizes campaign-specific source locations:
+2. A project profile that centralizes project-specific source locations:
 
    ```text
-   path/to/campaign_profile.json
+   path/to/project_profile.json
    ```
 
-3. A central SQLite campaign registry:
+3. A central SQLite project registry:
 
    ```text
-   path/to/campaign.sqlite
+   path/to/project.sqlite
    ```
 
 The sidecar is the durable provenance receipt.  The profile says where Lite
 should look for packets, registries, inventories, and figure audits.  The
-SQLite database is the queryable campaign view.  If they disagree, prefer the
+SQLite database is the queryable project view.  If they disagree, prefer the
 sidecar plus the actual run directory, then re-import through the profile.
 
 ## Agent Responsibilities
@@ -95,7 +95,7 @@ For a generic pool, use:
 ```bash
 python3 -m datamak_lite.cli create-pool-marker POOL_ROOT
 python3 -m datamak_lite.cli create-pool-packet POOL_ROOT \
-  --campaign-uid CAMPAIGN_UID \
+  --project-uid PROJECT_UID \
   --uses-dataset-uid DATASET_UID \
   --dataset-path /path/to/input_or_history_dataset \
   --note "Why this pool was prepared."
@@ -108,7 +108,7 @@ agents to use the `datamak` skill before modifying it.
 If the packet should immediately update the local registry, add:
 
 ```bash
-  --import-db /path/to/campaign.sqlite \
+  --import-db /path/to/project.sqlite \
   --report
 ```
 
@@ -121,14 +121,14 @@ produce the same generic packet shape.
 For the normal centralized workflow, use:
 
 ```bash
-python3 -m datamak_lite.cli refresh-campaign /path/to/campaign_profile.json
+python3 -m datamak_lite.cli refresh-project /path/to/project_profile.json
 ```
 
 Use `--dry-run` before changing the DB when you need to check what the profile
 will touch:
 
 ```bash
-python3 -m datamak_lite.cli refresh-campaign /path/to/campaign_profile.json --dry-run
+python3 -m datamak_lite.cli refresh-project /path/to/project_profile.json --dry-run
 ```
 
 If the user explicitly asks for a direct local registry update, or if the
@@ -136,14 +136,14 @@ workflow already includes import, use:
 
 ```bash
 python3 -m datamak_lite.cli validate-packet /local/path/datamak_lite.json
-python3 -m datamak_lite.cli import-packet CAMPAIGN.sqlite \
+python3 -m datamak_lite.cli import-packet PROJECT.sqlite \
   /local/path/datamak_lite.json
 ```
 
 For a remote packet:
 
 ```bash
-python3 -m datamak_lite.cli sync-packet CAMPAIGN.sqlite \
+python3 -m datamak_lite.cli sync-packet PROJECT.sqlite \
   user@host:/remote/path/datamak_lite.json \
   --report
 ```
@@ -213,7 +213,7 @@ Scientific status examples:
 - `paper-used`
 
 Do not mark a result as `reference` unless the user has made that decision or
-it is already clearly encoded in campaign notes.
+it is already clearly encoded in project notes.
 
 ## Remote Data Rule
 
@@ -234,17 +234,17 @@ Not allowed by default:
 - large copied figure-generation caches;
 - raw outputs when compact summaries are sufficient.
 
-## Bulk Campaign Import
+## Bulk Project Import
 
-When a campaign already has a curated local registry, import that before doing
+When a project already has a curated local registry, import that before doing
 any broad folder scan.  Curated registries usually contain better relations,
 notes, and status than raw directories.
 
 Generic registry import:
 
 ```bash
-python3 -m datamak_lite.cli import-campaign-registry CAMPAIGN.sqlite \
-  path/to/campaign_registry.db \
+python3 -m datamak_lite.cli import-project-registry PROJECT.sqlite \
+  path/to/project_registry.db \
   --report
 ```
 
@@ -252,7 +252,7 @@ If important remote folders are still missing, import a shallow inventory as
 candidate entities:
 
 ```bash
-python3 -m datamak_lite.cli import-folder-inventory CAMPAIGN.sqlite \
+python3 -m datamak_lite.cli import-folder-inventory PROJECT.sqlite \
   path/to/folder_inventory.txt
 ```
 
@@ -264,12 +264,12 @@ imports.
 
 Many plotting scripts already write legacy audit JSON files next to figures.
 These are not full Lite sidecars yet, but they should be imported so figures
-become visible in the campaign graph.
+become visible in the project graph.
 
 Use:
 
 ```bash
-python3 -m datamak_lite.cli import-figure-audits CAMPAIGN.sqlite \
+python3 -m datamak_lite.cli import-figure-audits PROJECT.sqlite \
   path/to/figure_directory \
   --report
 ```
@@ -288,7 +288,7 @@ diagnostic test.  Diffusion spectra should normally use `2 Re[D(ky)]`.
 After importing a packet, run or show the equivalent of:
 
 ```bash
-python3 -m datamak_lite.cli report CAMPAIGN.sqlite --entity ROOT_UID
+python3 -m datamak_lite.cli report PROJECT.sqlite --entity ROOT_UID
 ```
 
 The report should answer:

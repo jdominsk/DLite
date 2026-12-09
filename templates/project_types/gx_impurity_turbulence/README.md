@@ -1,14 +1,14 @@
-# GX/GX-R/KTM Impurity-Turbulence Campaign Type
+# GX/GX-R/KTM Impurity-Turbulence Project Type
 
-This campaign type is a reusable Datamak Lite template for studies where a
+This project type is a reusable Datamak Lite template for studies where a
 main-plasma turbulence simulation is reused to study impurity dynamics.
 
-It is intentionally domain-specific, but not campaign-specific.  It can be
+It is intentionally domain-specific, but not project-specific.  It can be
 reused for different tokamaks, shots, equilibria, or plasma regimes.
 
 ## Scope
 
-Use this campaign type when the campaign has one or more of these workflows:
+Use this project type when the project has one or more of these workflows:
 
 - GX or GX-like main-plasma simulations generating turbulence;
 - saved turbulent field histories used as reusable data products;
@@ -18,7 +18,7 @@ Use this campaign type when the campaign has one or more of these workflows:
 - comparisons between nonlinear, quasi-linear, reduced, no-vE, no-parallel, or
   no-drift models on the same parent turbulence.
 
-Do not use this template for every Lite campaign.  Lite core remains
+Do not use this template for every Lite project.  Lite core remains
 code-agnostic; this template is a reusable domain layer.
 
 ## Files
@@ -26,14 +26,14 @@ code-agnostic; this template is a reusable domain layer.
 - `title_rules.md`: semantic display-title rules for the GUI and agents.
 - `metadata_keys.json`: recommended metadata keys and controlled vocabulary.
 
-## Campaign Profile Usage
+## Project Profile Usage
 
-A campaign can reference this template in its profile:
+A project can reference this template in its profile:
 
 ```json
 {
-  "campaign_type": "gx_impurity_turbulence",
-  "campaign_type_template": "../../Datamak_lite/templates/campaign_types/gx_impurity_turbulence",
+  "project_type": "gx_impurity_turbulence",
+  "project_type_template": "../../Datamak_lite/templates/project_types/gx_impurity_turbulence",
   "display_title_rules": "local_title_rules.md"
 }
 ```

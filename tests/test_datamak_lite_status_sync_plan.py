@@ -12,32 +12,32 @@ class StatusSyncPlanTests(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.config = Path(temp.name)
-        self.database = self.config / 'campaign.sqlite'
+        self.database = self.config / 'project.sqlite'
         self.pool_path = '/pscratch/example/pool'
         self.repo = LiteRepository(self.database)
         self.addCleanup(self.repo.close)
         for uid in ('selected', 'other'):
-            self.repo.upsert_entity(uid=uid, type='campaign', name=uid)
+            self.repo.upsert_entity(uid=uid, type='project', name=uid)
         save_user_index({
             'schema_version': 1,
-            'campaigns': [{'uid': 'selected', 'database': str(self.database), 'campaign_type': 'gx_replay'}],
+            'projects': [{'uid': 'selected', 'database': str(self.database), 'project_type': 'gx_replay'}],
         }, self.config)
         self.repo.upsert_entity(uid='pool', type='pool', name='GX pool', path=self.pool_path)
         self.repo.add_artifact(entity_uid='pool', kind='pool_database', path=self.pool_path + '/runs.sqlite')
         self.repo.add_relation(source_uid='pool', relation_type='member_of', target_uid='selected')
 
-    def add_run(self, uid, path, *, case_id=None, campaign='selected', link=True):
+    def add_run(self, uid, path, *, case_id=None, project='selected', link=True):
         metadata = {'case_id': case_id} if case_id is not None else {}
         self.repo.upsert_entity(uid=uid, type='simulation', name='Same display name', path=path,
                                 status='PENDING', metadata=metadata)
-        self.repo.add_relation(source_uid=uid, relation_type='member_of', target_uid=campaign)
+        self.repo.add_relation(source_uid=uid, relation_type='member_of', target_uid=project)
         if link:
             self.repo.add_relation(source_uid=uid, relation_type='member_of', target_uid='pool')
 
-    def test_exact_case_evidence_and_direct_campaign_scope(self):
+    def test_exact_case_evidence_and_direct_project_scope(self):
         self.add_run('by_case_id', self.pool_path, case_id='worker-id')
         self.add_run('by_run_dir', self.pool_path + '/runs/directory')
-        self.add_run('other_case', self.pool_path, case_id='worker-id', campaign='other')
+        self.add_run('other_case', self.pool_path, case_id='worker-id', project='other')
         self.add_run('directory_without_provenance', self.pool_path + '/runs/guessed', link=False)
 
         plan = resolve_plan('selected', self.config, repository=self.repo)

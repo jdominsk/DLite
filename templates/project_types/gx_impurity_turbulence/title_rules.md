@@ -1,12 +1,12 @@
-# Display Title Rules: GX/GX-R/KTM Impurity-Turbulence Campaign
+# Display Title Rules: GX/GX-R/KTM Impurity-Turbulence Project
 
-These rules are a reusable template for Datamak Lite campaigns studying
+These rules are a reusable template for Datamak Lite projects studying
 impurity dynamics in turbulent plasma fields.  They are not tied to a specific
 shot, tokamak, or workspace.
 
 ## General Rule
 
-Use semantic titles in campaign overviews:
+Use semantic titles in project overviews:
 
 ```text
 [Physics role]: [species/model] in [parent turbulence] -- [main distinguishing parameter]

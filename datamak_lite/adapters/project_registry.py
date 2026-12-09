@@ -9,21 +9,21 @@ from typing import Any
 from datamak_lite.core.repository import LiteRepository
 
 
-DEFAULT_CAMPAIGN_UID = "campaign_default"
-DEFAULT_CAMPAIGN_NAME = "Default campaign"
+DEFAULT_PROJECT_UID = "campaign_default"
+DEFAULT_PROJECT_NAME = "Default project"
 
 
-def import_campaign_registry(
+def import_project_registry(
     repo: LiteRepository,
     registry_db: str | Path,
     *,
-    campaign_uid: str = DEFAULT_CAMPAIGN_UID,
-    campaign_name: str = DEFAULT_CAMPAIGN_NAME,
+    project_uid: str = DEFAULT_PROJECT_UID,
+    project_name: str = DEFAULT_PROJECT_NAME,
 ) -> dict[str, int]:
-    """Import a campaign-level SQLite registry into Datamak Lite.
+    """Import a project-level SQLite registry into Datamak Lite.
 
-    The source registry must provide the campaign, campaign_job, and
-    campaign_event tables used by the lightweight Datamak-style registry
+    The source registry must provide the project, project_job, and
+    project_event tables used by the lightweight Datamak-style registry
     pattern.  Domain-specific meaning remains in row metadata, not in Lite.
     """
 
@@ -32,21 +32,21 @@ def import_campaign_registry(
     source.row_factory = sqlite3.Row
 
     repo.upsert_entity(
-        uid=campaign_uid,
-        type="campaign",
-        name=campaign_name,
+        uid=project_uid,
+        type="project",
+        name=project_name,
         status="active",
         scientific_status="candidate",
-        description="Imported campaign view from an external SQLite registry.",
+        description="Imported project view from an external SQLite registry.",
         metadata={"source_registry": str(registry_db.resolve())},
     )
 
-    counts = {"campaigns": 0, "histories": 0, "jobs": 0, "relations": 0}
+    counts = {"projects": 0, "histories": 0, "jobs": 0, "relations": 0}
     for row in source.execute("SELECT * FROM campaign ORDER BY campaign_key"):
-        _import_campaign_row(repo, row, campaign_uid, counts)
+        _import_project_row(repo, row, project_uid, counts)
 
     for row in source.execute("SELECT * FROM campaign_job ORDER BY campaign_key, id"):
-        _import_job_row(repo, row, campaign_uid, counts)
+        _import_job_row(repo, row, project_uid, counts)
 
     for row in source.execute("SELECT * FROM campaign_event ORDER BY campaign_key, id"):
         _import_event_row(repo, row)
@@ -54,9 +54,9 @@ def import_campaign_registry(
     return counts
 
 
-def _import_campaign_row(repo: LiteRepository, row: sqlite3.Row, campaign_uid: str, counts: dict[str, int]) -> None:
+def _import_project_row(repo: LiteRepository, row: sqlite3.Row, project_uid: str, counts: dict[str, int]) -> None:
     key = str(row["campaign_key"])
-    uid = _campaign_uid(key)
+    uid = _project_uid(key)
     metadata = _load_json(row["metadata_json"])
     metadata.update(
         {
@@ -76,13 +76,13 @@ def _import_campaign_row(repo: LiteRepository, row: sqlite3.Row, campaign_uid: s
         description=row["purpose"] or "",
         metadata=metadata,
     )
-    counts["campaigns"] += 1
+    counts["projects"] += 1
 
-    repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=campaign_uid)
+    repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=project_uid)
     counts["relations"] += 1
 
-    _add_artifact_if_present(repo, uid, "remote_root", row["remote_path"], description="Remote campaign or pool root.")
-    _add_artifact_if_present(repo, uid, "local_root", row["local_path"], description="Local campaign preparation folder.")
+    _add_artifact_if_present(repo, uid, "remote_root", row["remote_path"], description="Remote project or pool root.")
+    _add_artifact_if_present(repo, uid, "local_root", row["local_path"], description="Local project preparation folder.")
     _add_artifact_if_present(repo, uid, "pool_db", row["pool_db_path"], format="sqlite", description="Datamak-style pool database.")
 
     if row["purpose"]:
@@ -93,14 +93,14 @@ def _import_campaign_row(repo: LiteRepository, row: sqlite3.Row, campaign_uid: s
         repo.add_metric(entity_uid=uid, name="source_window", value=None, unit=row["source_window"], context={})
 
     _add_metadata_metrics(repo, uid, metadata)
-    _import_source_history(repo, uid, row, campaign_uid, counts)
+    _import_source_history(repo, uid, row, project_uid, counts)
 
 
 def _import_source_history(
     repo: LiteRepository,
     entity_uid: str,
     row: sqlite3.Row,
-    campaign_uid: str,
+    project_uid: str,
     counts: dict[str, int],
 ) -> None:
     source_history = str(row["source_history"] or "").strip()
@@ -128,18 +128,18 @@ def _import_source_history(
             description="Input or history file referenced by imported registry.",
             metadata={"source_window": row["source_window"]},
         )
-        repo.add_relation(source_uid=history_uid, relation_type="member_of", target_uid=campaign_uid)
+        repo.add_relation(source_uid=history_uid, relation_type="member_of", target_uid=project_uid)
         repo.add_relation(source_uid=entity_uid, relation_type=relation_type, target_uid=history_uid)
         _add_artifact_if_present(repo, history_uid, "history_path", path, format=_guess_format(path), description="Referenced history file or pattern.")
         counts["histories"] += 1
         counts["relations"] += 2
 
 
-def _import_job_row(repo: LiteRepository, row: sqlite3.Row, campaign_uid: str, counts: dict[str, int]) -> None:
-    campaign_key = str(row["campaign_key"])
-    parent_uid = _campaign_uid(campaign_key)
+def _import_job_row(repo: LiteRepository, row: sqlite3.Row, project_uid: str, counts: dict[str, int]) -> None:
+    project_key = str(row["campaign_key"])
+    parent_uid = _project_uid(project_key)
     job_id = str(row["job_id"] or row["id"])
-    job_uid = _slug(f"job_{campaign_key}_{job_id}")
+    job_uid = _slug(f"job_{project_key}_{job_id}")
     metadata = {
         "scheduler": row["scheduler"],
         "job_id": row["job_id"],
@@ -160,7 +160,7 @@ def _import_job_row(repo: LiteRepository, row: sqlite3.Row, campaign_uid: str, c
         description=row["notes"] or "",
         metadata={k: v for k, v in metadata.items() if v not in (None, "")},
     )
-    repo.add_relation(source_uid=job_uid, relation_type="member_of", target_uid=campaign_uid)
+    repo.add_relation(source_uid=job_uid, relation_type="member_of", target_uid=project_uid)
     repo.add_relation(source_uid=parent_uid, relation_type="has_job", target_uid=job_uid)
     if row["notes"]:
         repo.add_note(entity_uid=job_uid, note_type="comment", markdown_text=row["notes"])
@@ -169,7 +169,7 @@ def _import_job_row(repo: LiteRepository, row: sqlite3.Row, campaign_uid: str, c
 
 
 def _import_event_row(repo: LiteRepository, row: sqlite3.Row) -> None:
-    parent_uid = _campaign_uid(str(row["campaign_key"]))
+    parent_uid = _project_uid(str(row["campaign_key"]))
     text = str(row["event"] or "")
     if row["event_time"]:
         text = f"{row['event_time']}: {text}"
@@ -265,7 +265,7 @@ def _history_name(path: str, source_window: str | None) -> str:
     return name
 
 
-def _campaign_uid(key: str) -> str:
+def _project_uid(key: str) -> str:
     return _slug(f"campaign_object_{key}")
 
 

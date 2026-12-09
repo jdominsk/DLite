@@ -21,7 +21,7 @@ def is_remote_packet_spec(packet: str) -> bool:
     """Return True for scp-style remote packet specs.
 
     Datamak Lite intentionally starts with the simple transport that is already
-    used in the campaign workflow:
+    used in the project workflow:
 
     ``user@host:/absolute/path/datamak_lite.json``
 

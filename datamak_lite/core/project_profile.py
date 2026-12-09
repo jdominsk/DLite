@@ -5,12 +5,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from datamak_lite.adapters.campaign_registry import import_campaign_registry
+from datamak_lite.adapters.project_registry import import_project_registry
 from datamak_lite.adapters.figure_audit import discover_figure_audit_files, import_figure_audits
 from datamak_lite.adapters.folder_inventory import import_folder_inventory, read_inventory_file
 
 from .db import init_db
 from .packet import import_packet
+from .project_metadata import normalize_project_fields
 from .repository import LiteRepository
 from .sync import PacketSyncError, PacketValidationError, sync_and_import_packet
 from .validate import has_errors, validate_packet
@@ -36,7 +37,7 @@ class RefreshSummary:
         return not self.errors
 
 
-def refresh_campaign(profile_path: str | Path, *, dry_run: bool = False) -> RefreshSummary:
+def refresh_project(profile_path: str | Path, *, dry_run: bool = False) -> RefreshSummary:
     profile_file = Path(profile_path).expanduser()
     profile = _load_profile(profile_file)
     base_dir = profile_file.parent
@@ -45,8 +46,8 @@ def refresh_campaign(profile_path: str | Path, *, dry_run: bool = False) -> Refr
     if version != PROFILE_SCHEMA_VERSION:
         raise ValueError(f"Unsupported profile schema_version={version!r}; expected {PROFILE_SCHEMA_VERSION}")
 
-    campaign_uid = _required(profile, "campaign_uid")
-    campaign_name = str(profile.get("campaign_name") or campaign_uid)
+    project_uid = _required(profile, "project_uid")
+    project_name = str(profile.get("project_name") or project_uid)
     db_path = _resolve_path(_required(profile, "database"), base_dir)
     summary = RefreshSummary(database=db_path)
 
@@ -57,17 +58,17 @@ def refresh_campaign(profile_path: str | Path, *, dry_run: bool = False) -> Refr
     init_db(db_path)
     with LiteRepository(db_path) as repo:
         repo.upsert_entity(
-            uid=campaign_uid,
-            type="campaign",
-            name=campaign_name,
+            uid=project_uid,
+            type="project",
+            name=project_name,
             status="active",
             scientific_status="candidate",
-            metadata={"source": "campaign_profile"},
+            metadata={"source": "project_profile"},
         )
 
         for registry in _path_list(profile, "registries", base_dir):
             try:
-                import_campaign_registry(repo, registry, campaign_uid=campaign_uid, campaign_name=campaign_name)
+                import_project_registry(repo, registry, project_uid=project_uid, project_name=project_name)
                 summary.registries += 1
             except Exception as exc:  # noqa: BLE001 - keep refresh robust and report every failed source.
                 summary.errors.append(f"Registry import failed for {registry}: {exc}")
@@ -77,7 +78,7 @@ def refresh_campaign(profile_path: str | Path, *, dry_run: bool = False) -> Refr
                 counts = import_folder_inventory(
                     repo,
                     read_inventory_file(inventory),
-                    campaign_uid=campaign_uid,
+                    project_uid=project_uid,
                     discovery_source=str(inventory),
                 )
                 summary.folder_inventories += counts["added"]
@@ -91,8 +92,8 @@ def refresh_campaign(profile_path: str | Path, *, dry_run: bool = False) -> Refr
                 counts = import_figure_audits(
                     repo,
                     audit_files,
-                    campaign_uid=campaign_uid,
-                    campaign_name=campaign_name,
+                    project_uid=project_uid,
+                    project_name=project_name,
                     create_source_entities=not bool(profile.get("no_figure_source_entities", False)),
                 )
                 summary.figure_audits = counts["figures"]
@@ -154,12 +155,12 @@ def _load_profile(profile_path: Path) -> dict[str, Any]:
     try:
         data = json.loads(profile_path.read_text())
     except FileNotFoundError as exc:
-        raise ValueError(f"Campaign profile does not exist: {profile_path}") from exc
+        raise ValueError(f"Project profile does not exist: {profile_path}") from exc
     except json.JSONDecodeError as exc:
-        raise ValueError(f"Invalid campaign profile JSON: {exc}") from exc
+        raise ValueError(f"Invalid project profile JSON: {exc}") from exc
     if not isinstance(data, dict):
-        raise ValueError("Campaign profile root must be a JSON object")
-    return data
+        raise ValueError("Project profile root must be a JSON object")
+    return normalize_project_fields(data)
 
 
 def _collect_dry_run_summary(profile: dict[str, Any], base_dir: Path, summary: RefreshSummary) -> None:
@@ -212,5 +213,5 @@ def _resolve_path(path: str, base_dir: Path) -> Path:
 def _required(profile: dict[str, Any], key: str) -> str:
     value = profile.get(key)
     if not isinstance(value, str) or not value:
-        raise ValueError(f"Campaign profile must define string field {key!r}")
+        raise ValueError(f"Project profile must define string field {key!r}")
     return value

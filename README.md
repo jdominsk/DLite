@@ -18,12 +18,12 @@ The repository now contains two related layers:
 - **Datamak**: the full workflow system, with CLI scripts and a Flask GUI for
   source ingestion, input generation, batch creation, remote execution, result
   syncing, and surrogate workflows.
-- **Datamak Lite**: a lightweight campaign-monitoring layer for simulation and
+- **Datamak Lite**: a lightweight project-monitoring layer for simulation and
   analysis work. It tracks how runs, pools, datasets, analyses, figures, and
   notes are connected without owning the full execution workflow.
 
 Datamak Lite is deliberately code-agnostic. Project-specific names, physics
-context, machine names, and campaign identifiers belong in sidecar metadata or
+context, machine names, and project identifiers belong in sidecar metadata or
 SQLite databases, not in the generic Lite code or documentation.
 
 ## Start Here
@@ -39,7 +39,7 @@ or another coding assistant and ask:
 > sessions.
 
 The [agent setup guide](agents/setup.md) starts with local Python and existing
-campaign records; it does not require an HPC allocation or the full Datamak
+project records; it runs without an HPC allocation or the full Datamak
 dependency stack. It includes a portable
 [Datamak Lite skill](skills/datamak-lite/SKILL.md) and the recommended
 "Use Datamak Lite first" instruction. The assistant should adapt paths to your
@@ -179,7 +179,7 @@ in workflow/database state.
 
 Lite stores five generic object types in SQLite:
 
-- `entity`: campaign, simulation, pool, dataset, restart, analysis, figure, or
+- `entity`: project, simulation, pool, dataset, restart, analysis, figure, or
   paper result.
 - `relation`: directed link such as `uses_input`, `restart_from`, `produces`,
   `analyzes`, `plots`, `compares_to`, or `supersedes`.
@@ -195,28 +195,28 @@ successfully while still being a candidate, superseded, or suspect result.
 Run these from this checkout:
 
 ```bash
-python3 -m datamak_lite.cli init campaign.sqlite
-python3 -m datamak_lite.cli seed-demo campaign.sqlite
-python3 -m datamak_lite.cli report campaign.sqlite --entity figure_demo_transport_summary
-python3 -m datamak_lite.cli serve campaign.sqlite
+python3 -m datamak_lite.cli init project.sqlite
+python3 -m datamak_lite.cli seed-demo project.sqlite
+python3 -m datamak_lite.cli report project.sqlite --entity figure_demo_transport_summary
+python3 -m datamak_lite.cli serve project.sqlite
 ```
 
-Refresh a full campaign view from one profile:
+Refresh a full project view from one profile:
 
 ```bash
-python3 -m datamak_lite.cli refresh-campaign path/to/campaign_profile.json
-python3 -m datamak_lite.cli refresh-campaign path/to/campaign_profile.json --dry-run
+python3 -m datamak_lite.cli refresh-project path/to/project_profile.json
+python3 -m datamak_lite.cli refresh-project path/to/project_profile.json --dry-run
 ```
 
-A campaign profile centralizes campaign-specific paths outside the generic Lite
-package. See `datamak_lite/examples/generic_campaign_profile.json` for the
+A project profile centralizes project-specific paths outside the generic Lite
+package. See `datamak_lite/examples/generic_project_profile.json` for the
 expected shape.
 
 Import a sidecar packet:
 
 ```bash
 python3 -m datamak_lite.cli validate-packet path/to/datamak_lite.json
-python3 -m datamak_lite.cli import-packet campaign.sqlite path/to/datamak_lite.json
+python3 -m datamak_lite.cli import-packet project.sqlite path/to/datamak_lite.json
 ```
 
 Create a generic pool sidecar:
@@ -224,7 +224,7 @@ Create a generic pool sidecar:
 ```bash
 python3 -m datamak_lite.cli create-pool-marker POOL_ROOT
 python3 -m datamak_lite.cli create-pool-packet POOL_ROOT \
-  --campaign-uid campaign_example \
+  --project-uid campaign_example \
   --uses-dataset-uid dataset_example_input \
   --dataset-path /path/to/input_dataset \
   --note "Why this pool was prepared."
@@ -247,45 +247,47 @@ python3 tools/datamak_hpc_acceptance.py run \
 The report is stored under `~/.datamak/hpc_acceptance/MACHINE_NAME/`, with a
 machine-specific profile at `~/.datamak/machine_profile_MACHINE_NAME.json`.
 
-Import an existing campaign registry or folder inventory:
+Import an existing project registry or folder inventory:
 
 ```bash
-python3 -m datamak_lite.cli import-campaign-registry campaign.sqlite path/to/campaign_registry.db
-python3 -m datamak_lite.cli import-folder-inventory campaign.sqlite path/to/folder_inventory.txt
+python3 -m datamak_lite.cli import-project-registry project.sqlite path/to/campaign_registry.db
+python3 -m datamak_lite.cli import-folder-inventory project.sqlite path/to/folder_inventory.txt
 ```
 
 Import figure audit metadata:
 
 ```bash
-python3 -m datamak_lite.cli import-figure-audits campaign.sqlite path/to/figure_directory
+python3 -m datamak_lite.cli import-figure-audits project.sqlite path/to/figure_directory
 ```
 
-## User-Level Campaign Index
+## User-Level Project Index
 
-Datamak Lite keeps campaign databases inside their project workspaces, but it
+Datamak Lite keeps project databases inside their project workspaces, but it
 can register their locations in a user-level index:
 
 ```text
-~/.datamak/campaigns.json
+~/.datamak/projects.json
 ```
 
 Set `DATAMAK_HOME` or pass `--config-dir` to use a different config directory.
-Register a campaign profile explicitly:
+Register a project profile explicitly:
 
 ```bash
-python3 -m datamak_lite.cli register-campaign path/to/campaign_profile.json --set-default
-python3 -m datamak_lite.cli list-campaigns
-python3 -m datamak_lite.cli resolve-campaign campaign_west57929 --field database
+python3 -m datamak_lite.cli register-project path/to/project_profile.json --set-default
+python3 -m datamak_lite.cli list-projects
+python3 -m datamak_lite.cli resolve-project campaign_west57929 --field database
 ```
 
-`refresh-campaign` updates this index automatically after a successful
+`refresh-project` updates this index automatically after a successful
 non-dry-run refresh. Use `--no-register` to suppress that side effect.
+Datamak Lite can read an older `campaigns.json` index until the first project
+registration writes `projects.json`.
 
 ## Literature Catalogue
 
 Datamak Lite can keep a shared paper/review metadata catalogue at
 `$DATAMAK_HOME/literature.sqlite` (default `~/.datamak/literature.sqlite`).
-Campaign databases remain in their project workspaces. The literature catalogue
+Datamak Lite databases remain in their project workspaces. The literature catalogue
 stores bibliographic identities and references to existing files; review notes,
 PDFs, claims, reports, and slides stay in their current folders.
 
@@ -344,8 +346,8 @@ The sidecar should contain compact metadata only: stable entity IDs, important
 paths, upstream/downstream relations, scalar metrics, and notes. It should not
 copy large simulation or analysis data.
 
-The central SQLite database is a queryable campaign view. If it becomes stale,
-it can be rebuilt by running `refresh-campaign` on the campaign profile.
+The central SQLite database is a queryable project view. If it becomes stale,
+it can be rebuilt by running `refresh-project` on the project profile.
 
 ## Remote Workflow Notes
 

@@ -1,4 +1,4 @@
-"""Check registered HPC campaigns and save verified run statuses."""
+"""Check registered HPC projects and save verified run statuses."""
 
 from __future__ import annotations
 
@@ -137,16 +137,16 @@ def run(args):
             run_uid = payload.get("run_uid")
             pool_uid = payload.get("pool_uid")
             if isinstance(pool_uid, str) and pool_uid and run_uid is None:
-                count = save_pool_review(args.campaign_uid, pool_uid, **options, config_dir=args.config_dir)
+                count = save_pool_review(args.project_uid, pool_uid, **options, config_dir=args.config_dir)
                 return {"state": "applied", "message": f"Dismissed {count} simulations.", "recorded": count}
             if not isinstance(run_uid, str) or not run_uid or pool_uid is not None:
                 raise ValueError("Select a simulation or a pool to review.")
-            save_run_review(args.campaign_uid, run_uid, **options, config_dir=args.config_dir)
+            save_run_review(args.project_uid, run_uid, **options, config_dir=args.config_dir)
             return {"state": "applied", "message": "Simulation review saved."}
         if args.action == "connection":
             return connection_status("polaris" if source == "polaris" else "perlmutter")
         if args.action in {"check", "refresh"}:
-            plan = resolve_plan(args.campaign_uid, args.config_dir, source=source)
+            plan = resolve_plan(args.project_uid, args.config_dir, source=source)
             if source == "folders" and not plan.folders:
                 return unavailable(
                     "No running or pending Perlmutter simulations have a uniquely identifiable directory or pool case.",
@@ -154,7 +154,7 @@ def run(args):
                 )
             if source == "database" and not plan.pools:
                 return unavailable(
-                    "This campaign has no Perlmutter GX pool runs with registered remote paths and exact run identifiers.",
+                    "This project has no Perlmutter GX pool runs with registered remote paths and exact run identifiers.",
                     source=source, skipped=plan.skipped,
                 )
             if source == "polaris" and not plan.pbs_jobs:
@@ -173,11 +173,11 @@ def run(args):
             if not isinstance(preview, dict):
                 raise ValueError("Missing preview")
         except ValueError:
-            return unavailable("Check the campaign again to get a new preview.")
+            return unavailable("Check the project again to get a new preview.")
         source = preview.get("source", "database")
         if source not in STATUS_SOURCES:
-            return unavailable("Check the campaign again to get a new preview.")
-        plan = resolve_plan(args.campaign_uid, args.config_dir, source=source)
+            return unavailable("Check the project again to get a new preview.")
+        plan = resolve_plan(args.project_uid, args.config_dir, source=source)
         return apply_status_sync(plan, preview, config_dir=args.config_dir)
     except (OSError, ValueError, LookupError, sqlite3.Error) as error:
         return unavailable(str(error), source=source)
@@ -185,13 +185,13 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--campaign-uid")
+    parser.add_argument("--project-uid", "--campaign-uid")
     parser.add_argument("--config-dir", type=Path)
     parser.add_argument("action", choices=("connection", "check", "refresh", "apply", "review"))
     parser.add_argument("--source", choices=STATUS_SOURCES, default="database")
     args = parser.parse_args()
-    if args.action != "connection" and not args.campaign_uid:
-        parser.error("--campaign-uid is required for status checks and updates")
+    if args.action != "connection" and not args.project_uid:
+        parser.error("--project-uid is required for status checks and updates")
     print(json.dumps(run(args)))
 
 

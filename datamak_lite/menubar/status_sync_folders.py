@@ -357,7 +357,7 @@ def _read_log_accounting(start, end, path_pairs, timeout):
 
 def _accounted_log_stops(candidates):
     # Cases launched together share one query. Keep a fixed budget for older,
-    # separate attempts so they do not stall checks for the entire campaign.
+    # separate attempts so they do not stall checks for the entire project.
     windows = defaultdict(list)
     for item in candidates:
         claim = item[2]

@@ -7,7 +7,7 @@ It helps track simulations, pools, restarts, reusable datasets, postprocessing
 analyses, figures, and live comments.
 
 The core must remain useful for any simulation or analysis code.  Project
-names, machine paths, research context, and campaign-specific conventions
+names, machine paths, research context, and project-specific conventions
 belong in metadata, not in generic Lite code or examples.
 
 ## Main Rule
@@ -27,11 +27,11 @@ sidecar import loop are usable.
 
 ## Maintenance Rule
 
-Lite is intended to be maintained by agents and humans during normal campaign
+Lite is intended to be maintained by agents and humans during normal project
 work.  A simulation, pool, analysis, or figure should not only be created; it
 should also leave metadata that Lite can import.
 
-Before preparing or updating campaign objects, read
+Before preparing or updating project objects, read
 `agents/maintenance_protocol.md`.  The default lightweight action is to create
 or update a `datamak_lite.json` sidecar next to the object.  Import into the
 central SQLite registry can happen immediately when requested, or later via
@@ -77,7 +77,7 @@ Adapters translate specific systems into the generic model.  Examples include:
 - a shallow folder inventory;
 - an external catalog export.
 
-Do not put code-, facility-, campaign-, or domain-specific assumptions into the
+Do not put code-, facility-, project-, or domain-specific assumptions into the
 core schema.  Put them in adapters or imported metadata.
 
 ## Source Layout
@@ -136,10 +136,10 @@ Store paths and compact metadata:
 For large outputs, prefer existing JSON/CSV summaries.  If a summary is
 missing, add an adapter command that can generate a small cache explicitly.
 
-## External Campaign Tools
+## External Project Tools
 
 Lite may later interoperate with tools such as DataFed, Globus, DOI archives,
-or ADIOS2/HPC Campaign `.ACA` files.  Agents should preserve those identifiers
+or ADIOS2/HPC Project `.ACA` files.  Agents should preserve those identifiers
 when they are known, but should not make the local Lite workflow depend on an
 external service.
 
@@ -147,7 +147,7 @@ Represent external systems as ordinary artifacts or metadata in the sidecar:
 
 - DataFed record or collection id;
 - Globus endpoint and path;
-- ADIOS2/HPC Campaign `.ACA` path;
+- ADIOS2/HPC Project `.ACA` path;
 - DOI or publication archive id;
 - external workflow-system run id.
 
@@ -219,7 +219,7 @@ sync/import workflow:
 
 ```bash
 python3 -m datamak_lite.cli sync-packet \
-  /path/to/local/campaign.sqlite \
+  /path/to/local/project.sqlite \
   user@host:/remote/run_or_pool_root/datamak_lite.json \
   --report
 ```
@@ -298,7 +298,7 @@ and core API must not depend on a particular GUI framework.
 
 Initial GUI target:
 
-- campaign overview;
+- project overview;
 - selected entity details;
 - upstream/downstream relation list;
 - notes panel;
@@ -310,7 +310,7 @@ for the first GUI test.
 Current first GUI command:
 
 ```bash
-python3 -m datamak_lite.cli serve /path/to/campaign.sqlite
+python3 -m datamak_lite.cli serve /path/to/project.sqlite
 ```
 
 The first GUI is read-only and dependency-free.  It reuses the Datamak visual
@@ -329,7 +329,7 @@ What produced this figure, and what upstream objects did it depend on?
 
 Minimal objects:
 
-1. One campaign.
+1. One project.
 2. One source simulation producing a reusable dataset.
 3. One pool using that dataset.
 4. One analysis of the pool output.
@@ -341,7 +341,7 @@ Minimal relations:
 - pool `uses_input` dataset;
 - analysis `analyzes` pool;
 - figure `plots` analysis;
-- all objects `member_of` campaign.
+- all objects `member_of` project.
 
 Minimal output:
 
@@ -384,7 +384,7 @@ For remote simulations:
 ## What To Avoid
 
 - Do not make a code-specific schema.
-- Do not hard-code campaign-specific paths in the core.
+- Do not hard-code project-specific paths in the core.
 - Do not make a GUI framework a dependency of the database layer.
 - Do not scan large binary outputs automatically during dashboard load.
 - Do not add automated job submission before the registry/report workflow is

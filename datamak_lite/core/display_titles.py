@@ -15,14 +15,14 @@ class DisplayTitle:
 
 def display_title_for_object(
     *,
-    campaign_type: str | None,
+    project_type: str | None,
     entity_type: str,
     raw_name: str,
     metadata: dict[str, Any],
     path: str = "",
 ) -> DisplayTitle:
-    if campaign_type == "gx_impurity_turbulence":
-        from datamak_lite.campaign_types.gx_impurity_turbulence import title_for_object
+    if project_type == "gx_impurity_turbulence":
+        from datamak_lite.project_types.gx_impurity_turbulence import title_for_object
 
         title = title_for_object(entity_type=entity_type, raw_name=raw_name, metadata=metadata, path=path)
         return DisplayTitle(
@@ -31,8 +31,8 @@ def display_title_for_object(
             tags=title.tags,
             confidence=title.confidence,
         )
-    if campaign_type == "xgc_west_edge_campaign":
-        from datamak_lite.campaign_types.xgc_west_edge_campaign import title_for_object
+    if project_type == "xgc_west_edge_project":
+        from datamak_lite.project_types.xgc_west_edge_project import title_for_object
 
         title = title_for_object(entity_type=entity_type, raw_name=raw_name, metadata=metadata, path=path)
         return DisplayTitle(
@@ -46,18 +46,18 @@ def display_title_for_object(
 
 def display_group_for_object(
     *,
-    campaign_type: str | None,
+    project_type: str | None,
     entity_type: str,
     raw_name: str,
     metadata: dict[str, Any],
     path: str = "",
 ) -> str:
-    if campaign_type == "gx_impurity_turbulence":
-        from datamak_lite.campaign_types.gx_impurity_turbulence import group_label_for_object
+    if project_type == "gx_impurity_turbulence":
+        from datamak_lite.project_types.gx_impurity_turbulence import group_label_for_object
 
         return group_label_for_object(entity_type=entity_type, raw_name=raw_name, metadata=metadata, path=path)
-    if campaign_type == "xgc_west_edge_campaign":
-        from datamak_lite.campaign_types.xgc_west_edge_campaign import group_label_for_object
+    if project_type == "xgc_west_edge_project":
+        from datamak_lite.project_types.xgc_west_edge_project import group_label_for_object
 
         return group_label_for_object(entity_type=entity_type, raw_name=raw_name, metadata=metadata, path=path)
     return entity_type.replace("_", " ").title()

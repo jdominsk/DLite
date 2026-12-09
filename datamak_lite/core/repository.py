@@ -5,7 +5,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .db import connect, init_db
+from .db import connect, init_db, migrate_project_entities, project_entity_type
+from .project_metadata import normalize_project_fields
 
 
 def _json(data: dict[str, Any] | None) -> str:
@@ -42,6 +43,11 @@ class LiteRepository:
         description: str = "",
         metadata: dict[str, Any] | None = None,
     ) -> int:
+        if type == "campaign":
+            type = "project"
+        if type in {"project", "project_group"}:
+            migrate_project_entities(self.conn)
+        metadata_json = _json(normalize_project_fields(metadata or {}))
         self.conn.execute(
             """
             INSERT INTO entity (
@@ -59,7 +65,7 @@ class LiteRepository:
                 metadata_json=excluded.metadata_json,
                 updated_at=datetime('now')
             """,
-            (uid, type, name, path, status, scientific_status, description, _json(metadata)),
+            (uid, type, name, path, status, scientific_status, description, metadata_json),
         )
         self.conn.commit()
         return int(self.get_entity(uid)["id"])
@@ -73,17 +79,21 @@ class LiteRepository:
             raise KeyError(f"Unknown entity: {uid_or_id}")
         return row
 
-    def list_entities(self, *, campaign_uid: str | None = None) -> list[sqlite3.Row]:
-        """List entities, optionally restricted to one campaign profile.
+    @property
+    def project_entity_type(self) -> str:
+        return project_entity_type(self.conn)
 
-        Campaign membership is intentionally direct rather than recursive.
+    def list_entities(self, *, project_uid: str | None = None) -> list[sqlite3.Row]:
+        """List entities, optionally restricted to one project profile.
+
+        Project membership is intentionally direct rather than recursive.
         ``member_of`` is also used for pool/case and analysis/figure
         containment, and mixed-shot pools may contain cases from more than
-        one campaign.  Direct membership lets a shared pool belong to both
-        campaigns while each case remains visible only in its true shot.
+        one project.  Direct membership lets a shared pool belong to both
+        projects while each case remains visible only in its true shot.
         """
 
-        if campaign_uid is None or not self.uses_campaign_scoping(campaign_uid):
+        if project_uid is None or not self.uses_project_scoping(project_uid):
             return list(self.conn.execute("SELECT * FROM entity ORDER BY type, name"))
         return list(
             self.conn.execute(
@@ -94,48 +104,48 @@ class LiteRepository:
                    OR EXISTS (
                        SELECT 1
                        FROM relation r
-                       JOIN entity campaign ON campaign.id = r.target_entity_id
+                       JOIN entity project ON project.id = r.target_entity_id
                        WHERE r.source_entity_id = e.id
                          AND r.relation_type = 'member_of'
-                         AND campaign.type = 'campaign'
-                         AND campaign.uid = ?
+                         AND project.type = ?
+                         AND project.uid = ?
                    )
                 ORDER BY e.type, e.name
                 """,
-                (campaign_uid, campaign_uid),
+                (project_uid, self.project_entity_type, project_uid),
             )
         )
 
-    def campaign_entity_ids(self, campaign_uid: str) -> set[int]:
-        return {int(row["id"]) for row in self.list_entities(campaign_uid=campaign_uid)}
+    def project_entity_ids(self, project_uid: str) -> set[int]:
+        return {int(row["id"]) for row in self.list_entities(project_uid=project_uid)}
 
-    def uses_campaign_scoping(self, campaign_uid: str) -> bool:
+    def uses_project_scoping(self, project_uid: str) -> bool:
         """Return whether a profile should be filtered inside its database.
 
-        Legacy Datamak Lite databases commonly contain one campaign and no
-        explicit campaign membership links.  Preserve their historical
-        all-objects view.  A multi-campaign database, or any database with
-        explicit direct membership for this campaign, uses filtered views.
+        Legacy Datamak Lite databases commonly contain one project and no
+        explicit project membership links.  Preserve their historical
+        all-objects view.  A multi-project database, or any database with
+        explicit direct membership for this project, uses filtered views.
         """
 
         explicit = self.conn.execute(
             """
             SELECT 1
             FROM relation r
-            JOIN entity campaign ON campaign.id=r.target_entity_id
+            JOIN entity project ON project.id=r.target_entity_id
             WHERE r.relation_type='member_of'
-              AND campaign.type='campaign'
-              AND campaign.uid=?
+              AND project.type=?
+              AND project.uid=?
             LIMIT 1
             """,
-            (campaign_uid,),
+            (self.project_entity_type, project_uid),
         ).fetchone()
         if explicit is not None:
             return True
-        campaign_count = self.conn.execute(
-            "SELECT COUNT(*) AS n FROM entity WHERE type='campaign'"
+        project_count = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM entity WHERE type=?", (self.project_entity_type,)
         ).fetchone()
-        return int(campaign_count["n"]) > 1
+        return int(project_count["n"]) > 1
 
     def add_relation(
         self,

@@ -1,2 +1,2 @@
-"""Read-only web UI for Datamak Lite campaign registries."""
+"""Read-only web UI for Datamak Lite project registries."""
 

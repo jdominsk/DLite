@@ -38,11 +38,7 @@ fi
 source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repo=$(cd "$source_dir/../.." && pwd -P)
 build_dir="$repo/tmp/datamak-menubar"
-canonical_lite="$repo/../../Tungsten_transport/Tungsten_turbulent_transport/Datamak_lite"
-if [[ "$role" == user && ! -f "$canonical_lite/datamak_lite/cli.py" ]]; then
-    canonical_lite="$repo"
-fi
-lite_root=${DATAMAK_LITE_ROOT:-$canonical_lite}
+lite_root=${DATAMAK_LITE_ROOT:-$repo}
 if [[ ! -f "$lite_root/datamak_lite/cli.py" ]]; then
     printf 'Could not find a Datamak Lite checkout at %s\n' "$lite_root" >&2
     printf '%s\n' 'Set DATAMAK_LITE_ROOT to the Datamak Lite checkout.' >&2
@@ -91,6 +87,11 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
     -o "$contents/MacOS/DatamakMenuBar"
 /bin/cp "$source_dir/snapshot.py" "$contents/Resources/snapshot.py"
 /bin/cp "$source_dir/Datamak.icns" "$contents/Resources/Datamak.icns"
+# Keep the helpers paired with their metadata reader even when a User build
+# already points to a separate checkout with an older registry interface.
+/usr/bin/tar -C "$repo" --exclude='__pycache__' -cf - \
+    datamak_lite/__init__.py datamak_lite/core schema/datamak_lite_schema.sql \
+    | /usr/bin/tar -C "$contents/Resources" -xf -
 if ! "$demo"; then
     /bin/cp "$source_dir/remote_quota.py" "$source_dir/status_sync.py" "$source_dir/run_review.py" \
         "$source_dir/status_sync_plan.py" "$source_dir/status_sync_apply.py" \

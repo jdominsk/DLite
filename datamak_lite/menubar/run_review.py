@@ -11,25 +11,25 @@ if __package__:
     from .snapshot import (POOL_TYPES, RUN_TYPES, has_recorded_activity, linked_pool_runs, pool_review_version,
                            recorded_job_id, review_version, run_presentation, simulation_summary, stale_activity)
     from .status_sync_apply import _WritableRepository, _metadata
-    from .status_sync_plan import registered_campaign
+    from .status_sync_plan import registered_project
 else:
     from snapshot import (POOL_TYPES, RUN_TYPES, has_recorded_activity, linked_pool_runs, pool_review_version,
                           recorded_job_id, review_version, run_presentation, simulation_summary, stale_activity)
     from status_sync_apply import _WritableRepository, _metadata
-    from status_sync_plan import registered_campaign
+    from status_sync_plan import registered_project
 
 
 @contextmanager
-def _review_catalog(campaign_uid: str, database_path: str, config_dir: Path | None):
-    _, database = registered_campaign(campaign_uid, config_dir)
+def _review_catalog(project_uid: str, database_path: str, config_dir: Path | None):
+    _, database = registered_project(project_uid, config_dir)
     if Path(database_path).expanduser().resolve() != database:
-        raise ValueError("The campaign database changed. Refresh and try again.")
+        raise ValueError("The project database changed. Refresh and try again.")
     with _WritableRepository(database) as repo, repo.conn as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if registered_campaign(campaign_uid, config_dir)[1] != database:
-            raise ValueError("The campaign database changed. Refresh and try again.")
-        if repo.get_entity(campaign_uid)["type"] != "campaign":
-            raise ValueError("The selected campaign is unavailable.")
+        if registered_project(project_uid, config_dir)[1] != database:
+            raise ValueError("The project database changed. Refresh and try again.")
+        if repo.get_entity(project_uid)["type"] != repo.project_entity_type:
+            raise ValueError("The selected project is unavailable.")
         yield repo
 
 
@@ -61,15 +61,15 @@ def _save_decision(repo: _WritableRepository, row: sqlite3.Row, now: datetime, d
 
 
 def save_run_review(
-    campaign_uid: str, run_uid: str, database_path: str, version: str,
+    project_uid: str, run_uid: str, database_path: str, version: str,
     decision: str, note: str, *, config_dir: Path | None = None,
 ) -> None:
     if decision not in {"accepted_failure", "put_aside", "reopen"}:
         raise ValueError("Unknown simulation review decision.")
     if len(note) > 2000:
         raise ValueError("Keep the review note within 2,000 characters.")
-    with _review_catalog(campaign_uid, database_path, config_dir) as repo:
-        row = next((row for row in repo.list_entities(campaign_uid=campaign_uid)
+    with _review_catalog(project_uid, database_path, config_dir) as repo:
+        row = next((row for row in repo.list_entities(project_uid=project_uid)
                     if row["uid"] == run_uid and row["type"] in RUN_TYPES), None)
         if row is None or review_version(row) != version:
             raise ValueError("The simulation changed. Refresh and review its current status.")
@@ -77,18 +77,18 @@ def save_run_review(
 
 
 def save_pool_review(
-    campaign_uid: str, pool_uid: str, database_path: str, version: str,
+    project_uid: str, pool_uid: str, database_path: str, version: str,
     decision: str, note: str, *, config_dir: Path | None = None,
 ) -> int:
     if decision not in {"accepted_failure", "put_aside"}:
         raise ValueError("Choose a pool dismissal reason.")
     if len(note) > 2000:
         raise ValueError("Keep the review note within 2,000 characters.")
-    with _review_catalog(campaign_uid, database_path, config_dir) as repo:
-        rows = repo.list_entities(campaign_uid=campaign_uid)
+    with _review_catalog(project_uid, database_path, config_dir) as repo:
+        rows = repo.list_entities(project_uid=project_uid)
         pool = next((row for row in rows if row["uid"] == pool_uid and row["type"] in POOL_TYPES), None)
         if pool is None:
-            raise ValueError("The pool is unavailable in the selected campaign.")
+            raise ValueError("The pool is unavailable in the selected project.")
         runs = [row for row in rows if row["type"] in RUN_TYPES]
         members = linked_pool_runs(repo, runs, {pool["id"]}).get(pool["id"], [])
         now = datetime.now(timezone.utc)

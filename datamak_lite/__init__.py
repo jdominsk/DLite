@@ -1,4 +1,4 @@
-"""Lightweight, code-agnostic campaign registry for Datamak."""
+"""Lightweight, code-agnostic project registry for Datamak."""
 
 __all__ = ["__version__"]
 

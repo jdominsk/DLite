@@ -1,6 +1,6 @@
 ---
 name: datamak-lite
-description: Find and maintain simulation and analysis provenance with Datamak Lite, including literature catalogue lookup and registration, campaign discovery, run status, input/output and restart/history availability, figure lineage, source-code links, and compact metadata updates. Use for research-record lookup and maintenance, not scientific calculations or interpretation.
+description: Find and maintain simulation and analysis provenance with Datamak Lite, including literature catalogue lookup and registration, project discovery, run status, input/output and restart/history availability, figure lineage, source-code links, and compact metadata updates. Use for research-record lookup and maintenance, not scientific calculations or interpretation.
 ---
 
 # Datamak Lite
@@ -18,30 +18,30 @@ Run the CLI from that checkout with the selected interpreter. Read
 ## Find records before searching files
 
 Use Datamak Lite first for simulation provenance, status, produced files,
-restart/history availability, case lists, and diagnostic inputs when a campaign
+restart/history availability, case lists, and diagnostic inputs when a project
 database, registry, sidecar, or pool database exists.
 
 1. Check the explicitly named database/profile first. Otherwise discover the
-   campaign through `$DATAMAK_HOME/campaigns.json` or `~/.datamak/campaigns.json`:
+   project through `$DATAMAK_HOME/projects.json` or `~/.datamak/projects.json`:
 
    ```bash
-   python3 -m datamak_lite.cli list-campaigns
-   python3 -m datamak_lite.cli resolve-campaign CAMPAIGN_UID --field database
+   python3 -m datamak_lite.cli list-projects
+   python3 -m datamak_lite.cli resolve-project PROJECT_UID --field database
    ```
 
-2. Inspect the relevant campaign and entity records, including upstream
+2. Inspect the relevant project and entity records, including upstream
    relations, file paths, statuses, and notes:
 
    ```bash
-   python3 -m datamak_lite.cli campaign-status /path/to/campaign.sqlite
-   python3 -m datamak_lite.cli list /path/to/campaign.sqlite
-   python3 -m datamak_lite.cli report /path/to/campaign.sqlite --entity ENTITY_UID
+   python3 -m datamak_lite.cli project-status /path/to/project.sqlite
+   python3 -m datamak_lite.cli list /path/to/project.sqlite
+   python3 -m datamak_lite.cli report /path/to/project.sqlite --entity ENTITY_UID
    ```
 
 3. If records are missing or stale, say so and inspect only the necessary
    sidecars, inputs, summaries, logs, or source files. A recorded path or status
    is provenance evidence, not proof that a file still exists or a job is live.
-   Resolve ambiguous campaign or dataset mappings before changing records.
+   Resolve ambiguous project or dataset mappings before changing records.
 
 ## Complete the provenance loop
 
@@ -54,7 +54,7 @@ scientific status; do not declare a result scientifically validated because
 its run finished.
 
 When fallback investigation resolves a metadata gap, record the verified facts
-in the relevant sidecar and import them when campaign maintenance is authorized.
+in the relevant sidecar and import them when project maintenance is authorized.
 Preserve identifiers and existing relations. Ask before an ambiguous update;
 otherwise report unresolved gaps explicitly rather than leaving guessed data.
 
@@ -62,11 +62,11 @@ Use the maintained CLI instead of ad hoc production SQL writes:
 
 ```bash
 python3 -m datamak_lite.cli validate-packet /path/to/datamak_lite.json
-python3 -m datamak_lite.cli import-packet /path/to/campaign.sqlite /path/to/datamak_lite.json
-python3 -m datamak_lite.cli report /path/to/campaign.sqlite --entity ROOT_UID
+python3 -m datamak_lite.cli import-packet /path/to/project.sqlite /path/to/datamak_lite.json
+python3 -m datamak_lite.cli report /path/to/project.sqlite --entity ROOT_UID
 ```
 
-Use `refresh-campaign PROFILE` for an established profile workflow after
+Use `refresh-project PROFILE` for an established profile workflow after
 checking its sources; use `sync-packet` for an authorized small remote sidecar
 transfer. Report the packet path, the database updated, and remaining uncertainty.
 If write access or authorization is unavailable, provide the update to apply
@@ -86,7 +86,7 @@ instead of claiming it was recorded.
 
 Use the literature catalogue for “have I reviewed this paper?” and review/PDF
 location questions. It defaults to `$DATAMAK_HOME/literature.sqlite` or
-`~/.datamak/literature.sqlite`; campaign DB placement stays unchanged.
+`~/.datamak/literature.sqlite`; project DB placement stays unchanged.
 
 ```bash
 python3 -m datamak_lite.cli literature-reviews

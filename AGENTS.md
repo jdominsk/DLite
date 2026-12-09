@@ -63,16 +63,16 @@ existing simulation workflows.
   - `batch/check_launched_batches.py`
   - `batch/monitor_remote_runs.py`
 
-## Datamak Lite Campaign Discovery
+## Datamak Lite Project Discovery
 
-- Before broad filesystem searches for Lite campaign profiles or databases,
-  check `$DATAMAK_HOME/campaigns.json`, or `~/.datamak/campaigns.json` when
-  `DATAMAK_HOME` is unset.
+- Before broad filesystem searches for Lite project profiles or databases,
+  check `$DATAMAK_HOME/projects.json`, or `~/.datamak/projects.json` when
+  `DATAMAK_HOME` is unset. For older installations, the CLI can also read `campaigns.json`.
 - Use the Datamak Lite CLI when available:
-  - `python3 -m datamak_lite.cli list-campaigns`
-  - `python3 -m datamak_lite.cli resolve-campaign CAMPAIGN_UID --field database`
-  - `python3 -m datamak_lite.cli register-campaign path/to/campaign_profile.json --set-default`
-- Treat this registry as a machine-level locator only.  Keep campaign DBs and
+  - `python3 -m datamak_lite.cli list-projects`
+  - `python3 -m datamak_lite.cli resolve-project PROJECT_UID --field database`
+  - `python3 -m datamak_lite.cli register-project path/to/project_profile.json --set-default`
+- Treat this registry as a machine-level locator only.  Keep project DBs and
   profiles in their project workspaces.
 
 ## Datamak Lite Agent Integration

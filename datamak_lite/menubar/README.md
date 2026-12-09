@@ -11,15 +11,15 @@ On macOS 14 or later with Python 3.10 or later and the Xcode Command Line Tools,
 Hover over the Datamak icon for a status summary, then click it to open the panel. A ring marks changes since your last visit. A dot signals something to review. Use **Hide** to dismiss the panel and keep Datamak running. Right-click the icon to find **Quit Datamak Lite**. The app checks the local catalog every minute while it runs. Click the dashboard’s refresh icon or press **⌘R** to reload local records and fetch quotas for the supported machines shown in **Storage**.
 
 Click **Sync remote** at the top right to update simulation statuses across
-supported registered campaigns. Datamak first checks eligible Perlmutter run
+supported registered projects. Datamak first checks eligible Perlmutter run
 folders and Slurm, then remote Perlmutter GX pool databases and registered
 Polaris PBS jobs. The dashboard reloads the local catalog as each check saves
 verified observations, even while other checks are running. The sync summary
-counts individual checks. The **To review** tile counts campaigns with catalog issues or
-unresolved remote checks. Expand a campaign for results from each source
+counts individual checks. The **To review** tile counts projects with catalog issues or
+unresolved remote checks. Expand a project for results from each source
 and the **Connect…** button when SSH sign-in is needed.
 
-- **Campaigns** groups work under **Running**, **Pending**, **To review**, and **Completed**. The highlighted row states what needs review. Expand it to see simulations in the same scroll area, with status and simulation-type filters. In **To review**, the simulation list opens on **Needs review**. The row's **Check status** menu runs available checks. **Details** shows recorded counts, files, and check results.
+- **Projects** groups work under **Running**, **Pending**, **To review**, and **Completed**. The highlighted row states what needs review. Expand it to see simulations in the same scroll area, with status and simulation-type filters. In **To review**, the simulation list opens on **Needs review**. The row's **Check status** menu runs available checks. **Details** shows recorded counts, files, and check results.
 - **Storage** opens with each machine collapsed. Click **Filesystem** for quota details and remote runs or **Archives** for the archive records directly on that card. Measured archive volume can cover only part of the catalog.
 
 Click the refresh icon beside a machine in **Storage** to query its quota.
@@ -30,18 +30,18 @@ locally with its observation time and filesystem or project scope. Perlmutter
 refresh also checks HPSS quota by project. The archive row shows the highest
 reported HPSS percentage when several projects are available.
 
-Use `./datamak_lite/menubar/launch.sh --window` to see your registered campaigns in a standalone window, or `./datamak_lite/menubar/launch.sh --demo` to explore a sample scheduler mismatch and storage records. Use `--build-only` to build the app without opening it. From the workspace root, reopen the dashboard with `open "tmp/datamak-menubar/Datamak Lite Dashboard.app"` or double-click it in Finder.
+Use `./datamak_lite/menubar/launch.sh --window` to see your registered projects in a standalone window, or `./datamak_lite/menubar/launch.sh --demo` to explore a sample scheduler mismatch and storage records. Use `--build-only` to build the app without opening it. From the workspace root, reopen the dashboard with `open "tmp/datamak-menubar/Datamak Lite Dashboard.app"` or double-click it in Finder.
 
 Drag the grip at the bottom of the menu bar panel to change its height.
 
-The prototype uses the campaign registry under `$DATAMAK_HOME` or `~/.datamak`. `DATAMAK_LITE_ROOT` selects the Datamak Lite checkout and `DATAMAK_PYTHON` selects the Python interpreter. The app reads local metadata and flags recorded running or queued activity for review when its last observation is missing or older than 24 hours.
+The prototype uses the project registry under `$DATAMAK_HOME` or `~/.datamak`. `DATAMAK_LITE_ROOT` selects the Datamak Lite checkout and `DATAMAK_PYTHON` selects the Python interpreter. The app reads local metadata and flags recorded running or queued activity for review when its last observation is missing or older than 24 hours.
 
 ## Developer and User builds
 
 The launcher defaults to **Developer** for local work. Run
 `./datamak_lite/menubar/launch.sh --role user` to build the separate **Datamak Lite User** app.
 Add `--window` for a standalone User dashboard. The two builds use the same
-local campaign registry and archive flags.
+local project registry and archive flags.
 
 The User app checks `jdominsk/Datamak` for a newer published menu-bar source
 revision once a day while it runs. It builds an available update in a separate
@@ -74,33 +74,33 @@ To turn that file into an archive plan, stage it and `plan_gx_archive.py` from t
   --output gx-archive-plan.json
 ```
 
-For a campaign-specific plan, use `--datamak-db` and `--campaign-uid` with the database and UID from that campaign's registry entry. Review the plan's exact paths, file sizes, and issues. The dashboard ends at export. A compatible Perlmutter transfer worker and a separately reviewed Slurm submission are needed to send the complete directories to HPSS. Before submitting, confirm producer state, source stability, and HPSS capacity. An imported verification receipt provides the evidence to mark a run archived.
+For a project-specific plan, use `--datamak-db` and `--project-uid` with the database and UID from that project's registry entry. Review the plan's exact paths, file sizes, and issues. The dashboard ends at export. A compatible Perlmutter transfer worker and a separately reviewed Slurm submission are needed to send the complete directories to HPSS. Before submitting, confirm producer state, source stability, and HPSS capacity. An imported verification receipt provides the evidence to mark a run archived.
 
 ## Target
 
-The menu bar should answer two questions quickly. What changed since I last looked, and what needs my attention? Clicking an alert should take you to the affected campaign or storage location and show the evidence behind it.
+The menu bar should answer two questions quickly. What changed since I last looked, and what needs my attention? Clicking an alert should take you to the affected project or storage location and show the evidence behind it.
 
-### Campaigns and reconciliation
+### Projects and reconciliation
 
-Show running simulations, queued jobs, and cases ready for a worker at the campaign level. A campaign can share a pool with another campaign, so use direct campaign membership for case counts and list a shared allocation only once in the scheduler view. Show the source and observation time for each status.
+Show running simulations, queued jobs, and cases ready for a worker at the project level. A project can share a pool with another project, so use direct project membership for case counts and list a shared allocation only once in the scheduler view. Show the source and observation time for each status.
 
-A campaign appears under **Completed** when all its tracked work has a successful or explicitly dismissed outcome. Expand a simulation and choose **Dismiss…** to record a reviewed failure or an attempt you are putting aside. **Reopen** clears the dismissal. The dashboard shows successful and dismissed counts separately and preserves each simulation's original status. A current running or queued job remains active. A new job ID or fresh observation of active work restores an attempt to the active list.
+A project appears under **Completed** when all its tracked work has a successful or explicitly dismissed outcome. Expand a simulation and choose **Dismiss…** to record a reviewed failure or an attempt you are putting aside. **Reopen** clears the dismissal. The dashboard shows successful and dismissed counts separately and preserves each simulation's original status. A current running or queued job remains active. A new job ID or fresh observation of active work restores an attempt to the active list.
 
-Pools and individual simulations share the same list. A **Pool** badge identifies a row that shows the recorded scan goal and expands to its linked simulations. **Dismiss in pool…** shows the number of eligible simulations in the current campaign, including those hidden by filters. The action records the same reason for those members in one update. Current activity and successful outcomes retain their existing decisions.
+Pools and individual simulations share the same list. A **Pool** badge identifies a row that shows the recorded scan goal and expands to its linked simulations. **Dismiss in pool…** shows the number of eligible simulations in the current project, including those hidden by filters. The action records the same reason for those members in one update. Current activity and successful outcomes retain their existing decisions.
 
-For a Perlmutter GX campaign, choose **Check Perlmutter status** from the row's **Check status** menu. The check reuses the same SSH connection as quota refresh and reads the worker databases registered for that campaign. It skips cases it cannot match exactly and running claims it cannot confirm against Slurm. It uses the GX Python environment at `~/.conda/envs/gxenv/bin/python` on Perlmutter and transfers only status metadata.
+For a Perlmutter GX project, choose **Check Perlmutter status** from the row's **Check status** menu. The check reuses the same SSH connection as quota refresh and reads the worker databases registered for that project. It skips cases it cannot match exactly and running claims it cannot confirm against Slurm. It uses the GX Python environment at `~/.conda/envs/gxenv/bin/python` on Perlmutter and transfers only status metadata.
 
 Choose **Verify simulation folders** to check simulations recorded as running or pending independently of the worker databases. Datamak reads registered logs and checks live Slurm state when the recorded job ID and working directory both match. It can also verify an interrupted step from Slurm accounting when the case log names the step or when Slurm records both exact output paths and the times match the recorded attempt. Missing or inconclusive evidence counts as unverified.
 
-Both checks save verified observations to the local catalog and refresh the campaign when they finish. Open **Details** and expand the saved changes to see each old and new status. Hover over a change to see the evidence. The remote checks read metadata on Perlmutter and return only status metadata.
+Both checks save verified observations to the local catalog and refresh the project when they finish. Open **Details** and expand the saved changes to see each old and new status. Hover over a change to see the evidence. The remote checks read metadata on Perlmutter and return only status metadata.
 
-On **Campaigns**, **Polaris connected** indicates an SSH connection the app can reuse. Choose **Check Polaris status** from the row's **Check status** menu to refresh runs with a current PBS job ID. Datamak checks the active queue and retained job history, then saves verified statuses automatically. Missing or ambiguous jobs count as unverified.
+On **Projects**, **Polaris connected** indicates an SSH connection the app can reuse. Choose **Check Polaris status** from the row's **Check status** menu to refresh runs with a current PBS job ID. Datamak checks the active queue and retained job history, then saves verified statuses automatically. Missing or ambiguous jobs count as unverified.
 
 Extend the same interface to Aurora. Use read-only accounting lookups for tracked jobs that have left the queue and flag mismatches for review. A scheduler reports the allocation or job, and a pool reports individual cases.
 
 ### Storage and archive review
 
-Group storage by machine and filesystem, with account or project scope on each quota. Show measured on-disk usage, the applicable quota, and when they were checked. A campaign view should list known simulation directories by measured size and show whether each has a local copy or a recorded archive. Count a shared path once per filesystem and label partial size totals.
+Group storage by machine and filesystem, with account or project scope on each quota. Show measured on-disk usage, the applicable quota, and when they were checked. A project view should list known simulation directories by measured size and show whether each has a local copy or a recorded archive. Count a shared path once per filesystem and label partial size totals.
 
 Use Datamak `archived_in` relations and the associated receipts to show the archive destination, verification date, and coverage. A historical archive may cover outputs while omitting restarts. A verified GX directory revision should point to the receipt for that specific source snapshot.
 

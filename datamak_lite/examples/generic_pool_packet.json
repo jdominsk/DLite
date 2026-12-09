@@ -1,14 +1,14 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "root_uid": "pool_demo_replay",
   "entities": [
     {
       "uid": "campaign_demo",
-      "type": "campaign",
-      "name": "Demo simulation campaign",
+      "type": "project",
+      "name": "Demo simulation project",
       "status": "active",
       "scientific_status": "candidate",
-      "description": "Domain-neutral campaign used to demonstrate Datamak Lite.",
+      "description": "Domain-neutral project used to demonstrate Datamak Lite.",
       "metadata": {}
     },
     {

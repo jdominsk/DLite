@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .packet import SUPPORTED_SCHEMA_VERSION
+from .packet import SUPPORTED_SCHEMA_VERSIONS
 
 
 @dataclass(frozen=True)
@@ -40,11 +40,11 @@ def validate_packet_data(packet: dict[str, Any]) -> list[PacketIssue]:
     issues: list[PacketIssue] = []
 
     version = packet.get("schema_version")
-    if version != SUPPORTED_SCHEMA_VERSION:
+    if version not in SUPPORTED_SCHEMA_VERSIONS:
         issues.append(
             PacketIssue(
                 "error",
-                f"Unsupported schema_version={version!r}; expected {SUPPORTED_SCHEMA_VERSION}.",
+                f"Unsupported schema_version={version!r}; expected one of {SUPPORTED_SCHEMA_VERSIONS}.",
                 "$.schema_version",
             )
         )

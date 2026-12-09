@@ -9,8 +9,8 @@ from typing import Any
 from datamak_lite.core.repository import LiteRepository
 
 
-DEFAULT_CAMPAIGN_UID = "campaign_default"
-DEFAULT_CAMPAIGN_NAME = "Default campaign"
+DEFAULT_PROJECT_UID = "campaign_default"
+DEFAULT_PROJECT_NAME = "Default project"
 
 
 def discover_figure_audit_files(roots: Iterable[str | Path]) -> list[Path]:
@@ -30,13 +30,13 @@ def import_figure_audits(
     repo: LiteRepository,
     audit_files: Iterable[str | Path],
     *,
-    campaign_uid: str = DEFAULT_CAMPAIGN_UID,
-    campaign_name: str = DEFAULT_CAMPAIGN_NAME,
+    project_uid: str = DEFAULT_PROJECT_UID,
+    project_name: str = DEFAULT_PROJECT_NAME,
     create_source_entities: bool = True,
 ) -> dict[str, int]:
     """Import legacy figure audit JSON files as Lite figure entities.
 
-    The existing campaign already has many audit JSON files written by plotting
+    The existing project already has many audit JSON files written by plotting
     scripts.  They are not Datamak Lite packets yet, so this importer maps them
     conservatively:
 
@@ -47,12 +47,12 @@ def import_figure_audits(
     """
 
     repo.upsert_entity(
-        uid=campaign_uid,
-        type="campaign",
-        name=campaign_name,
+        uid=project_uid,
+        type="project",
+        name=project_name,
         status="active",
         scientific_status="candidate",
-        description="Campaign root used for imported figure audit metadata.",
+        description="Project root used for imported figure audit metadata.",
     )
 
     counts = {
@@ -81,7 +81,7 @@ def import_figure_audits(
             repo,
             audit_path,
             data,
-            campaign_uid=campaign_uid,
+            project_uid=project_uid,
             create_source_entities=create_source_entities,
         )
         for key, value in imported.items():
@@ -94,7 +94,7 @@ def _import_one_audit(
     audit_path: Path,
     data: dict[str, Any],
     *,
-    campaign_uid: str,
+    project_uid: str,
     create_source_entities: bool,
 ) -> dict[str, int]:
     counts = {
@@ -133,7 +133,7 @@ def _import_one_audit(
         description="Figure imported from a legacy audit JSON sidecar.",
         metadata=metadata,
     )
-    repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=campaign_uid)
+    repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=project_uid)
     counts["relations"] += 1
     repo.add_artifact(
         entity_uid=uid,
@@ -186,7 +186,7 @@ def _import_one_audit(
                 description="Auto-created source object from a figure audit input path.",
                 metadata={"source": "figure_audit_input_path"},
             )
-            repo.add_relation(source_uid=source_uid, relation_type="member_of", target_uid=campaign_uid)
+            repo.add_relation(source_uid=source_uid, relation_type="member_of", target_uid=project_uid)
             repo.add_relation(
                 source_uid=uid,
                 relation_type="plots",

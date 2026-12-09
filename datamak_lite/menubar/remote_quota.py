@@ -126,7 +126,7 @@ def connection_status(machine: str) -> dict:
         return {**response, "state": "unavailable", "message": f"Could not check the {label} SSH connection."}
     if options is not None:
         return {**response, "state": "connected", "message": f"Connected to {label}."}
-    return {**response, "state": "connect_required", "message": f"Connect to {label} to refresh campaign status."}
+    return {**response, "state": "connect_required", "message": f"Connect to {label} to refresh project status."}
 
 
 def connection_error(machine: str, stderr: str) -> tuple[str, str]:

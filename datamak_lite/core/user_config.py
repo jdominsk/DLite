@@ -6,10 +6,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .project_metadata import normalize_project_fields
+
 
 USER_CONFIG_SCHEMA_VERSION = 1
 DATAMAK_HOME_ENV = "DATAMAK_HOME"
-INDEX_FILENAME = "campaigns.json"
+INDEX_FILENAME = "projects.json"
 
 
 def default_config_dir() -> Path:
@@ -27,22 +29,28 @@ def user_index_path(config_dir: str | Path | None = None) -> Path:
 def load_user_index(config_dir: str | Path | None = None) -> dict[str, Any]:
     path = user_index_path(config_dir)
     if not path.exists():
-        return {"schema_version": USER_CONFIG_SCHEMA_VERSION, "campaigns": []}
+        path = path.with_name("campaigns.json")
+    if not path.exists():
+        return {"schema_version": USER_CONFIG_SCHEMA_VERSION, "projects": []}
     try:
         data = json.loads(path.read_text())
     except json.JSONDecodeError as exc:
-        raise ValueError(f"Invalid Datamak user campaign index: {path}: {exc}") from exc
+        raise ValueError(f"Invalid Datamak user project index: {path}: {exc}") from exc
     if not isinstance(data, dict):
-        raise ValueError(f"Datamak user campaign index root must be an object: {path}")
+        raise ValueError(f"Datamak user project index root must be an object: {path}")
     version = data.get("schema_version")
     if version != USER_CONFIG_SCHEMA_VERSION:
         raise ValueError(
-            f"Unsupported Datamak user campaign index schema_version={version!r}; "
+            f"Unsupported Datamak user project index schema_version={version!r}; "
             f"expected {USER_CONFIG_SCHEMA_VERSION}: {path}"
         )
-    campaigns = data.get("campaigns", [])
-    if not isinstance(campaigns, list):
-        raise ValueError(f"Datamak user campaign index field 'campaigns' must be a list: {path}")
+    legacy_projects = data.pop("campaigns", [])
+    projects = data.get("projects", legacy_projects)
+    if not isinstance(projects, list):
+        raise ValueError(f"Datamak user project index field 'projects' must be a list: {path}")
+    if "default_campaign_uid" in data:
+        data.setdefault("default_project_uid", data.pop("default_campaign_uid"))
+    data["projects"] = [normalize_project_fields(item) if isinstance(item, dict) else item for item in projects]
     return data
 
 
@@ -56,13 +64,13 @@ def save_user_index(index: dict[str, Any], config_dir: str | Path | None = None)
     return path
 
 
-def list_registered_campaigns(config_dir: str | Path | None = None) -> list[dict[str, Any]]:
+def list_registered_projects(config_dir: str | Path | None = None) -> list[dict[str, Any]]:
     index = load_user_index(config_dir)
-    campaigns = index.get("campaigns", [])
-    return sorted((dict(item) for item in campaigns), key=lambda item: (item.get("name", ""), item.get("uid", "")))
+    projects = index.get("projects", [])
+    return sorted((dict(item) for item in projects), key=lambda item: (item.get("name", ""), item.get("uid", "")))
 
 
-def register_campaign_profile(
+def register_project_profile(
     profile_path: str | Path,
     *,
     config_dir: str | Path | None = None,
@@ -70,22 +78,22 @@ def register_campaign_profile(
     set_default: bool = False,
     note: str = "",
 ) -> dict[str, Any]:
-    """Register one campaign profile in the machine-level Datamak index."""
+    """Register one project profile in the machine-level Datamak index."""
     profile_file = Path(profile_path).expanduser().resolve()
     profile = _load_profile(profile_file)
-    campaign_uid = _required_string(profile, "campaign_uid", profile_file)
-    campaign_name = str(profile.get("campaign_name") or campaign_uid)
+    project_uid = _required_string(profile, "project_uid", profile_file)
+    project_name = str(profile.get("project_name") or project_uid)
     now = _now_iso()
 
     index = load_user_index(config_dir)
-    campaigns = [item for item in index.get("campaigns", []) if isinstance(item, dict)]
-    existing = next((item for item in campaigns if item.get("uid") == campaign_uid), None)
+    projects = [item for item in index.get("projects", []) if isinstance(item, dict)]
+    existing = next((item for item in projects if item.get("uid") == project_uid), None)
     registered_at = str(existing.get("registered_at")) if existing and existing.get("registered_at") else now
 
     entry = {
-        "uid": campaign_uid,
-        "name": campaign_name,
-        "campaign_type": str(profile.get("campaign_type") or ""),
+        "uid": project_uid,
+        "name": project_name,
+        "project_type": str(profile.get("project_type") or ""),
         "profile": str(profile_file),
         "database": str(_resolve_profile_path(_required_string(profile, "database", profile_file), profile_file.parent)),
         "workspace": str(_resolve_workspace(profile_file, workspace)),
@@ -103,53 +111,53 @@ def register_campaign_profile(
         "registered_at": registered_at,
         "updated_at": now,
     }
-    campaigns = [item for item in campaigns if item.get("uid") != campaign_uid]
-    campaigns.append(entry)
+    projects = [item for item in projects if item.get("uid") != project_uid]
+    projects.append(entry)
     index["schema_version"] = USER_CONFIG_SCHEMA_VERSION
-    index["campaigns"] = sorted(campaigns, key=lambda item: (str(item.get("name", "")), str(item.get("uid", ""))))
-    if set_default or not index.get("default_campaign_uid"):
-        index["default_campaign_uid"] = campaign_uid
+    index["projects"] = sorted(projects, key=lambda item: (str(item.get("name", "")), str(item.get("uid", ""))))
+    if set_default or not index.get("default_project_uid"):
+        index["default_project_uid"] = project_uid
     save_user_index(index, config_dir)
     return entry
 
 
-def resolve_registered_campaign(
+def resolve_registered_project(
     selector: str | None = None,
     *,
     config_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Resolve a campaign by uid, name, profile stem, or the configured default."""
+    """Resolve a project by uid, name, profile stem, or the configured default."""
     index = load_user_index(config_dir)
-    campaigns = [item for item in index.get("campaigns", []) if isinstance(item, dict)]
-    if not campaigns:
-        raise ValueError(f"No Datamak campaigns are registered in {user_index_path(config_dir)}")
+    projects = [item for item in index.get("projects", []) if isinstance(item, dict)]
+    if not projects:
+        raise ValueError(f"No Datamak projects are registered in {user_index_path(config_dir)}")
 
-    key = selector or index.get("default_campaign_uid")
+    key = selector or index.get("default_project_uid")
     if not isinstance(key, str) or not key:
-        raise ValueError("No campaign selector was provided and no default campaign is configured")
+        raise ValueError("No project selector was provided and no default project is configured")
 
-    exact = [item for item in campaigns if item.get("uid") == key]
+    exact = [item for item in projects if item.get("uid") == key]
     if not exact:
-        exact = [item for item in campaigns if item.get("name") == key]
+        exact = [item for item in projects if item.get("name") == key]
     if not exact:
         exact = [
             item
-            for item in campaigns
+            for item in projects
             if Path(str(item.get("profile", ""))).stem == key
         ]
     if len(exact) == 1:
         return dict(exact[0])
     if len(exact) > 1:
         matches = ", ".join(str(item.get("uid")) for item in exact)
-        raise ValueError(f"Campaign selector {key!r} is ambiguous: {matches}")
-    raise ValueError(f"Campaign selector {key!r} was not found in {user_index_path(config_dir)}")
+        raise ValueError(f"Project selector {key!r} is ambiguous: {matches}")
+    raise ValueError(f"Project selector {key!r} was not found in {user_index_path(config_dir)}")
 
 
-def format_campaigns(campaigns: list[dict[str, Any]]) -> str:
-    if not campaigns:
-        return "No Datamak campaigns are registered.\n"
+def format_projects(projects: list[dict[str, Any]]) -> str:
+    if not projects:
+        return "No Datamak projects are registered.\n"
     lines = []
-    for item in campaigns:
+    for item in projects:
         uid = str(item.get("uid", ""))
         name = str(item.get("name", ""))
         profile = str(item.get("profile", ""))
@@ -168,18 +176,18 @@ def _load_profile(profile_file: Path) -> dict[str, Any]:
     try:
         data = json.loads(profile_file.read_text())
     except FileNotFoundError as exc:
-        raise ValueError(f"Campaign profile does not exist: {profile_file}") from exc
+        raise ValueError(f"Project profile does not exist: {profile_file}") from exc
     except json.JSONDecodeError as exc:
-        raise ValueError(f"Invalid campaign profile JSON: {profile_file}: {exc}") from exc
+        raise ValueError(f"Invalid project profile JSON: {profile_file}: {exc}") from exc
     if not isinstance(data, dict):
-        raise ValueError(f"Campaign profile root must be an object: {profile_file}")
-    return data
+        raise ValueError(f"Project profile root must be an object: {profile_file}")
+    return normalize_project_fields(data)
 
 
 def _required_string(profile: dict[str, Any], key: str, profile_file: Path) -> str:
     value = profile.get(key)
     if not isinstance(value, str) or not value:
-        raise ValueError(f"Campaign profile must define string field {key!r}: {profile_file}")
+        raise ValueError(f"Project profile must define string field {key!r}: {profile_file}")
     return value
 
 
@@ -191,7 +199,7 @@ def _string_list(profile: dict[str, Any], key: str, profile_file: Path) -> list[
         return [value]
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
         return value
-    raise ValueError(f"Campaign profile field {key!r} must be a string or list of strings: {profile_file}")
+    raise ValueError(f"Project profile field {key!r} must be a string or list of strings: {profile_file}")
 
 
 def _resolve_profile_path(path: str, base_dir: Path) -> Path:

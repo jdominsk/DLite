@@ -49,6 +49,9 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ### Datamak Lite app updates
 
+- [x] **Use Projects throughout Datamak Lite.** Rename the dashboard,
+  CLI, and new metadata formats. Preserve existing catalog IDs and direct
+  membership during migration, with tests for older SQLite and JSON records.
 - [ ] **Deliver GitHub source updates to User builds.**
   - **Role** Developer is the local launcher default. User is an explicit
     build role and uses its own app bundle. Update checks belong to the User app.

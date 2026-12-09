@@ -47,6 +47,20 @@ Datamak orchestrates a gyrokinetic workflow around a central SQLite database:
 
 ## 4) Data Architecture
 
+**Datamak Lite projects.** The Lite catalog uses the `project` entity type
+for registered projects and `member_of` relations for direct membership.
+Initializing or refreshing an older Lite catalog upgrades its `campaign`
+rows to `project` and its earlier umbrella `project` rows to `project_group`.
+The upgrade preserves IDs and relations. Older SQLite catalogs can be read
+before the upgrade.
+
+New Lite profiles use `project_uid`, `project_name`, and `project_type`.
+Registering a project writes `projects.json`. The reader accepts the older
+`campaigns.json` format when the new index is absent. Packet schema version
+2 uses `project` for registered projects. The importer still reads version 1
+sidecars and preserves the distinction between registered projects and
+umbrella groups.
+
 ### 4.1 Main database
 
 - File: `gyrokinetic_simulations.db` at repo root.

@@ -46,15 +46,15 @@ enum StatusSyncSource: String, CaseIterable, Decodable {
 
 struct StatusSyncTarget: Identifiable {
     struct ID: Hashable {
-        let campaignUID: String
+        let projectUID: String
         let source: StatusSyncSource
     }
 
-    let campaignUID: String
-    let campaignName: String
+    let projectUID: String
+    let projectName: String
     let source: StatusSyncSource
 
-    var id: ID { ID(campaignUID: campaignUID, source: source) }
+    var id: ID { ID(projectUID: projectUID, source: source) }
 }
 
 struct StatusSyncBatch {
@@ -135,26 +135,26 @@ final class StatusSyncStore: ObservableObject {
         self.onRecorded = onRecorded
     }
 
-    func refresh(campaignUID: String, source: StatusSyncSource = .database) {
-        guard batch?.isRunning != true, operations[campaignUID] == nil else { return }
-        startRefresh(campaignUID: campaignUID, source: source)
+    func refresh(projectUID: String, source: StatusSyncSource = .database) {
+        guard batch?.isRunning != true, operations[projectUID] == nil else { return }
+        startRefresh(projectUID: projectUID, source: source)
     }
 
-    func saveReview(campaignUID: String, databasePath: String, runUID: String,
+    func saveReview(projectUID: String, databasePath: String, runUID: String,
                     version: String, decision: String, note: String) {
-        saveReview(campaignUID: campaignUID, request: ReviewRequest(
+        saveReview(projectUID: projectUID, request: ReviewRequest(
             runUid: runUID, poolUid: nil, databasePath: databasePath, version: version,
             decision: decision, note: note))
     }
 
-    func dismissPool(campaignUID: String, databasePath: String, poolUID: String,
+    func dismissPool(projectUID: String, databasePath: String, poolUID: String,
                      version: String, decision: String, note: String) {
-        saveReview(campaignUID: campaignUID, request: ReviewRequest(
+        saveReview(projectUID: projectUID, request: ReviewRequest(
             runUid: nil, poolUid: poolUID, databasePath: databasePath, version: version,
             decision: decision, note: note))
     }
 
-    private func saveReview(campaignUID: String, request: ReviewRequest) {
+    private func saveReview(projectUID: String, request: ReviewRequest) {
         guard !isSavingReview else { return }
         isSavingReview = true
         reviewError = nil
@@ -167,7 +167,7 @@ final class StatusSyncStore: ObservableObject {
                 let encoder = JSONEncoder()
                 encoder.keyEncodingStrategy = .convertToSnakeCase
                 return try Self.run(StatusSyncResult.self, action: "review", source: .database,
-                                    campaignUID: campaignUID, script: script, python: python, liteRoot: liteRoot,
+                                    projectUID: projectUID, script: script, python: python, liteRoot: liteRoot,
                                     configDirectory: configDirectory, request: encoder.encode(request), timeout: 10)
             }
             DispatchQueue.main.async { [weak self] in
@@ -192,7 +192,7 @@ final class StatusSyncStore: ObservableObject {
     private func refreshNextTarget() {
         guard let batch, batch.isRunning else { return }
         let target = batch.targets[batch.completed]
-        startRefresh(campaignUID: target.campaignUID, source: target.source) { [weak self] result in
+        startRefresh(projectUID: target.projectUID, source: target.source) { [weak self] result in
             guard let self else { return }
             self.batch?.results[target.id] = result
             self.refreshNextTarget()
@@ -200,22 +200,22 @@ final class StatusSyncStore: ObservableObject {
     }
 
     private func startRefresh(
-        campaignUID: String, source: StatusSyncSource, completion: ((StatusSyncResult) -> Void)? = nil
+        projectUID: String, source: StatusSyncSource, completion: ((StatusSyncResult) -> Void)? = nil
     ) {
-        operations[campaignUID] = source
-        results[campaignUID]?[source] = nil
+        operations[projectUID] = source
+        results[projectUID]?[source] = nil
         let script = self.script
         let python = self.python
         let liteRoot = self.liteRoot
         let configDirectory = self.configDirectory
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let outcome = Result {
-                try Self.run(StatusSyncResult.self, action: "refresh", source: source, campaignUID: campaignUID,
+                try Self.run(StatusSyncResult.self, action: "refresh", source: source, projectUID: projectUID,
                              script: script, python: python, liteRoot: liteRoot, configDirectory: configDirectory)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.operations[campaignUID] = nil
+                self.operations[projectUID] = nil
                 let result: StatusSyncResult
                 switch outcome {
                 case .success(let response):
@@ -223,7 +223,7 @@ final class StatusSyncStore: ObservableObject {
                 case .failure(let error):
                     result = StatusSyncResult(error: error, source: source)
                 }
-                self.results[campaignUID, default: [:]][source] = result
+                self.results[projectUID, default: [:]][source] = result
                 if source == .polaris, result.state == "connect_required" {
                     self.polarisConnected = false
                 }
@@ -250,18 +250,18 @@ final class StatusSyncStore: ObservableObject {
         }
     }
 
-    func updateConnectionMessage(campaignUID: String, source: StatusSyncSource, message: String) {
-        if results[campaignUID]?[source]?.state == "connect_required" {
-            results[campaignUID]?[source]?.message = message
+    func updateConnectionMessage(projectUID: String, source: StatusSyncSource, message: String) {
+        if results[projectUID]?[source]?.state == "connect_required" {
+            results[projectUID]?[source]?.message = message
         }
-        let targetID = StatusSyncTarget.ID(campaignUID: campaignUID, source: source)
+        let targetID = StatusSyncTarget.ID(projectUID: projectUID, source: source)
         if batch?.results[targetID]?.state == "connect_required" {
             batch?.results[targetID]?.message = message
         }
     }
 
     private nonisolated static func run<Response: Decodable>(
-        _ response: Response.Type, action: String, source: StatusSyncSource, campaignUID: String? = nil,
+        _ response: Response.Type, action: String, source: StatusSyncSource, projectUID: String? = nil,
         script: URL?, python: String, liteRoot: String, configDirectory: String? = nil,
         request: Data? = nil, timeout: TimeInterval = 60
     ) throws -> Response {
@@ -269,8 +269,8 @@ final class StatusSyncStore: ObservableObject {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
         var arguments = ["-B", script.path]
-        if let campaignUID {
-            arguments += ["--campaign-uid", campaignUID]
+        if let projectUID {
+            arguments += ["--project-uid", projectUID]
         }
         if let configDirectory, !configDirectory.isEmpty {
             arguments += ["--config-dir", configDirectory]

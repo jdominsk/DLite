@@ -7,18 +7,18 @@ private typealias DashboardState<Value> = SwiftUI.State<Value>
 struct Snapshot: Decodable, Equatable {
     let generatedAt: String
     let mode: String
-    let campaigns: [CampaignSnapshot]
+    let projects: [ProjectSnapshot]
     let machines: [MachineSnapshot]
     let alerts: [SnapshotAlert]
     let hpcStatus: String
 
-    var runningCampaigns: Int { campaigns.filter { ($0.running ?? 0) > 0 }.count }
-    var pendingCampaigns: Int { campaigns.filter { ($0.pending ?? 0) > 0 }.count }
-    var completedCampaigns: Int { campaigns.filter { $0.state == "completed" }.count }
-    var hasAttention: Bool { !alerts.isEmpty || campaigns.contains { $0.needsReview } }
+    var runningProjects: Int { projects.filter { ($0.running ?? 0) > 0 }.count }
+    var pendingProjects: Int { projects.filter { ($0.pending ?? 0) > 0 }.count }
+    var completedProjects: Int { projects.filter { $0.state == "completed" }.count }
+    var hasAttention: Bool { !alerts.isEmpty || projects.contains { $0.needsReview } }
 }
 
-struct CampaignSnapshot: Decodable, Equatable, Identifiable {
+struct ProjectSnapshot: Decodable, Equatable, Identifiable {
     let uid: String
     let name: String
     let profilePath: String?
@@ -36,15 +36,15 @@ struct CampaignSnapshot: Decodable, Equatable, Identifiable {
     let countKind: String?
     let state: String
     let message: String?
-    let simulations: [CampaignSimulation]?
-    let simulationPools: [CampaignSimulation]?
-    let poolGroups: [CampaignPool]?
+    let simulations: [ProjectSimulation]?
+    let simulationPools: [ProjectSimulation]?
+    let poolGroups: [ProjectPool]?
 
     var id: String { uid }
     var needsReview: Bool { state == "attention" || state == "unavailable" || (attention ?? 0) > 0 }
 
     func needsReview(in alerts: [SnapshotAlert], statusChecks: [StatusSyncSource: StatusSyncResult]?) -> Bool {
-        needsReview || alerts.contains { $0.campaignUid == uid }
+        needsReview || alerts.contains { $0.projectUid == uid }
             || (state != "completed" && statusChecks?.contains { source, result in
                 supportsSyncSource(source) && result.needsReview
             } == true)
@@ -84,7 +84,7 @@ struct CampaignSnapshot: Decodable, Equatable, Identifiable {
     }
 }
 
-struct CampaignPool: Decodable, Equatable, Identifiable {
+struct ProjectPool: Decodable, Equatable, Identifiable {
     let uid: String
     let name: String
     let goal: String?
@@ -94,7 +94,7 @@ struct CampaignPool: Decodable, Equatable, Identifiable {
     var id: String { uid }
 }
 
-struct CampaignSimulation: Decodable, Equatable, Identifiable {
+struct ProjectSimulation: Decodable, Equatable, Identifiable {
     let uid: String
     let name: String
     let kind: String?
@@ -107,7 +107,7 @@ struct CampaignSimulation: Decodable, Equatable, Identifiable {
     let canReopen: Bool?
     let reviewNote: String?
     let poolGoal: String?
-    let details: CampaignSimulationDetails?
+    let details: ProjectSimulationDetails?
 
     var id: String { uid }
     var needsReview: Bool { state == "attention" || staleActivity == true }
@@ -130,10 +130,10 @@ struct CampaignSimulation: Decodable, Equatable, Identifiable {
     }
 }
 
-private enum CampaignSimulationRow: Identifiable {
-    case pool(CampaignPool, members: [CampaignSimulation], matching: [CampaignSimulation])
-    case poolRecord(CampaignSimulation)
-    case simulation(CampaignSimulation)
+private enum ProjectSimulationRow: Identifiable {
+    case pool(ProjectPool, members: [ProjectSimulation], matching: [ProjectSimulation])
+    case poolRecord(ProjectSimulation)
+    case simulation(ProjectSimulation)
 
     var id: String {
         switch self {
@@ -157,7 +157,7 @@ private enum CampaignSimulationRow: Identifiable {
     }
 }
 
-struct CampaignSimulationDetails: Decodable, Equatable {
+struct ProjectSimulationDetails: Decodable, Equatable {
     let machine: String?
     let runPath: String?
     let updatedAt: String?
@@ -166,11 +166,11 @@ struct CampaignSimulationDetails: Decodable, Equatable {
     let scientificStatus: String?
     let archivePath: String?
     let archiveState: String?
-    let files: [CampaignSimulationFile]?
+    let files: [ProjectSimulationFile]?
     let fileCount: Int?
 }
 
-struct CampaignSimulationFile: Decodable, Equatable, Identifiable {
+struct ProjectSimulationFile: Decodable, Equatable, Identifiable {
     let id: String
     let kind: String
     let path: String
@@ -221,7 +221,7 @@ struct SnapshotAlert: Decodable, Equatable, Identifiable {
     let id: String
     let title: String
     let detail: String
-    let campaignUid: String?
+    let projectUid: String?
 }
 
 struct Dashboard: View {
@@ -243,9 +243,9 @@ struct Dashboard: View {
     let presentation: Int
     let resizePanel: ((CGFloat) -> Void)?
 
-    @DashboardState private var tab: Tab = .campaigns
-    @DashboardState private var filter: CampaignFilter = .all
-    @DashboardState private var expandedCampaign: String?
+    @DashboardState private var tab: Tab = .projects
+    @DashboardState private var filter: ProjectFilter = .all
+    @DashboardState private var expandedProject: String?
     @DashboardState private var simulationKind: String?
     @DashboardState private var simulationFilter: SimulationFilter = .all
     @DashboardState private var expandedSimulation: String?
@@ -262,13 +262,13 @@ struct Dashboard: View {
     @DashboardState private var resizePointerY: CGFloat?
     @Environment(\.colorScheme) private var scheme
 
-    private enum Tab: String, CaseIterable { case campaigns = "Campaigns", storage = "Storage" }
+    private enum Tab: String, CaseIterable { case projects = "Projects", storage = "Storage" }
     private enum Detail: Hashable { case machine(String), archiveQueue, remoteSync }
     private enum SimulationFilter: String, CaseIterable {
         case all = "All statuses", review = "Needs review", active = "Active"
         case successful = "Successful", dismissed = "Dismissed", other = "Other recorded"
 
-        func includes(_ simulation: CampaignSimulation) -> Bool {
+        func includes(_ simulation: ProjectSimulation) -> Bool {
             switch self {
             case .all: true
             case .review: simulation.needsReview
@@ -279,16 +279,16 @@ struct Dashboard: View {
             }
         }
     }
-    private enum CampaignFilter {
+    private enum ProjectFilter {
         case all, running, pending, review, completed
 
         var listTitle: String {
             switch self {
-            case .all: "Registered campaigns"
-            case .running: "Campaigns with running work"
-            case .pending: "Campaigns with pending work"
-            case .review: "Campaigns to review"
-            case .completed: "Completed campaigns"
+            case .all: "Registered projects"
+            case .running: "Projects with running work"
+            case .pending: "Projects with pending work"
+            case .review: "Projects to review"
+            case .completed: "Completed projects"
             }
         }
 
@@ -394,7 +394,7 @@ struct Dashboard: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 15) {
                             switch tab {
-                            case .campaigns: campaignsView(snapshot)
+                            case .projects: projectsView(snapshot)
                             case .storage: storageView(snapshot)
                             }
                         }
@@ -410,7 +410,7 @@ struct Dashboard: View {
                         Image(systemName: "exclamationmark.circle")
                             .font(.title)
                             .foregroundStyle(amber)
-                        Text("Couldn’t load campaigns").font(.headline)
+                        Text("Couldn’t load projects").font(.headline)
                         Text(error).font(.callout).foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .textSelection(.enabled)
@@ -418,7 +418,7 @@ struct Dashboard: View {
                             .disabled(isRefreshing)
                     } else {
                         ProgressView().controlSize(.small)
-                        Text("Reading campaign records…").font(.callout).foregroundStyle(.secondary)
+                        Text("Reading project records…").font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 .padding(24)
@@ -430,7 +430,7 @@ struct Dashboard: View {
         .frame(minHeight: resizePanel == nil ? Self.defaultSize.height : nil, maxHeight: .infinity)
         .tint(accent)
         .onChange(of: presentation) { _, _ in
-            expandedCampaign = nil
+            expandedProject = nil
             expandedSimulation = nil
             expandedPool = nil
             reviewingPool = nil
@@ -467,7 +467,7 @@ struct Dashboard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Datamak Lite")
                     .font(.system(size: 21, weight: .semibold))
-                Text(isDemo ? "Example campaign data" : "Local campaign records")
+                Text(isDemo ? "Example project data" : "Local project records")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -500,10 +500,10 @@ struct Dashboard: View {
 
     private var remoteSyncButton: some View {
         let sources: [StatusSyncSource] = [.folders, .database, .polaris]
-        let campaigns = snapshot?.campaigns ?? []
+        let projects = snapshot?.projects ?? []
         let targets = sources.flatMap { source in
-            campaigns.filter { $0.supportsSyncSource(source) }.map { campaign in
-                StatusSyncTarget(campaignUID: campaign.uid, campaignName: campaign.name, source: source)
+            projects.filter { $0.supportsSyncSource(source) }.map { project in
+                StatusSyncTarget(projectUID: project.uid, projectName: project.name, source: source)
             }
         }
         return Button {
@@ -513,7 +513,7 @@ struct Dashboard: View {
         }
         .buttonStyle(.bordered)
         .disabled(targets.isEmpty || statusSync.batch?.isRunning == true || !statusSync.operations.isEmpty)
-        .help(targets.isEmpty ? "No registered campaigns support remote status sync" :
+        .help(targets.isEmpty ? "No registered projects support remote status sync" :
                 "Sync remote pool database and simulation statuses")
     }
 
@@ -556,7 +556,7 @@ struct Dashboard: View {
                 Spacer()
                 if let snapshot, !isDemo {
                     Text(snapshot.hpcStatus == "cached" ? "Recorded HPC status" : "HPC unchecked")
-                        .help("Campaign activity comes from Datamak records. This app checks the local registry.")
+                        .help("Project activity comes from Datamak records. This app checks the local registry.")
                     Text("·").accessibilityHidden(true)
                 }
                 Button("Hide", action: onHide)
@@ -596,44 +596,44 @@ struct Dashboard: View {
         }
     }
 
-    private func campaignsView(_ snapshot: Snapshot) -> some View {
+    private func projectsView(_ snapshot: Snapshot) -> some View {
         let alerts = snapshot.alerts
-        let campaigns = snapshot.campaigns
-        let campaignUIDs = Set(campaigns.map(\.uid))
+        let projects = snapshot.projects
+        let projectUIDs = Set(projects.map(\.uid))
         let standaloneAlerts = alerts.filter { alert in
-            guard let uid = alert.campaignUid else { return true }
-            return !campaignUIDs.contains(uid)
+            guard let uid = alert.projectUid else { return true }
+            return !projectUIDs.contains(uid)
         }
         let visibleAlerts = filter == .review ? standaloneAlerts : Array(standaloneAlerts.prefix(2))
-        let reviewCampaigns = Set(campaigns.filter { campaign in
-            campaign.needsReview(in: alerts, statusChecks: statusSync.results[campaign.uid])
+        let reviewProjects = Set(projects.filter { project in
+            project.needsReview(in: alerts, statusChecks: statusSync.results[project.uid])
         }.map(\.uid))
-        let visible = campaigns.filter { campaign in
+        let visible = projects.filter { project in
             switch filter {
             case .all: true
-            case .running: (campaign.running ?? 0) > 0
-            case .pending: (campaign.pending ?? 0) > 0
-            case .review: reviewCampaigns.contains(campaign.uid)
-            case .completed: campaign.state == "completed"
+            case .running: (project.running ?? 0) > 0
+            case .pending: (project.pending ?? 0) > 0
+            case .review: reviewProjects.contains(project.uid)
+            case .completed: project.state == "completed"
             }
         }
         return VStack(alignment: .leading, spacing: 13) {
             VStack(alignment: .leading, spacing: 6) {
-                sectionTitle("Campaign counts")
+                sectionTitle("Project counts")
                 HStack(spacing: 8) {
-                    counter("Running", snapshot.runningCampaigns, icon: "play.circle", color: accent, filter: .running)
-                    counter("Pending", snapshot.pendingCampaigns, icon: "clock", color: blue, filter: .pending)
-                    counter("To review", reviewCampaigns.count, icon: "exclamationmark.circle", color: amber, filter: .review)
-                    counter("Completed", snapshot.completedCampaigns, icon: "checkmark.circle", color: .secondary, filter: .completed)
+                    counter("Running", snapshot.runningProjects, icon: "play.circle", color: accent, filter: .running)
+                    counter("Pending", snapshot.pendingProjects, icon: "clock", color: blue, filter: .pending)
+                    counter("To review", reviewProjects.count, icon: "exclamationmark.circle", color: amber, filter: .review)
+                    counter("Completed", snapshot.completedProjects, icon: "checkmark.circle", color: .secondary, filter: .completed)
                 }
             }
             .accessibilityElement(children: .contain)
 
-            if !isDemo, statusSync.polarisConnected, campaigns.contains(where: \.supportsPolarisStatusSync) {
+            if !isDemo, statusSync.polarisConnected, projects.contains(where: \.supportsPolarisStatusSync) {
                 Label("Polaris connected", systemImage: "link")
                     .font(.caption)
                     .foregroundStyle(accent)
-                    .help("Expand a Polaris campaign to check its PBS status.")
+                    .help("Expand a Polaris project to check its PBS status.")
             }
 
             if !visibleAlerts.isEmpty && (filter == .all || filter == .review) {
@@ -672,15 +672,15 @@ struct Dashboard: View {
                     }
                 }
                 if visible.isEmpty {
-                    Text(campaigns.isEmpty ? "No Datamak Lite campaigns are registered." : "No campaigns in this view.")
+                    Text(projects.isEmpty ? "No Datamak Lite projects are registered." : "No projects in this view.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .padding(12)
                 } else {
                     VStack(spacing: 0) {
-                        ForEach(visible) { campaign in
-                            if campaign.id != visible.first?.id { rowDivider }
-                            campaignItem(campaign, alerts: alerts, needsReview: reviewCampaigns.contains(campaign.uid))
+                        ForEach(visible) { project in
+                            if project.id != visible.first?.id { rowDivider }
+                            projectItem(project, alerts: alerts, needsReview: reviewProjects.contains(project.uid))
                         }
                     }
                     .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
@@ -688,24 +688,24 @@ struct Dashboard: View {
             }
         }
         .task(id: presentation) {
-            if !isDemo, campaigns.contains(where: \.supportsPolarisStatusSync) {
+            if !isDemo, projects.contains(where: \.supportsPolarisStatusSync) {
                 statusSync.probePolarisConnection()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if !isDemo, campaigns.contains(where: \.supportsPolarisStatusSync) {
+            if !isDemo, projects.contains(where: \.supportsPolarisStatusSync) {
                 statusSync.probePolarisConnection()
             }
         }
     }
 
-    private func campaignItem(_ campaign: CampaignSnapshot, alerts: [SnapshotAlert], needsReview: Bool) -> some View {
-        let expanded = expandedCampaign == campaign.uid
-        let related = alerts.filter { $0.campaignUid == campaign.uid }
+    private func projectItem(_ project: ProjectSnapshot, alerts: [SnapshotAlert], needsReview: Bool) -> some View {
+        let expanded = expandedProject == project.uid
+        let related = alerts.filter { $0.projectUid == project.uid }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Button {
-                    expandedCampaign = expanded ? nil : campaign.uid
+                    expandedProject = expanded ? nil : project.uid
                     simulationKind = nil
                     simulationFilter = filter == .review ? .review : .all
                     expandedSimulation = nil
@@ -713,55 +713,55 @@ struct Dashboard: View {
                     reviewingPool = nil
                     reviewingSimulation = nil
                 } label: {
-                    campaignRow(campaign, alerts: related, expanded: expanded, needsReview: needsReview)
+                    projectRow(project, alerts: related, expanded: expanded, needsReview: needsReview)
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 if !isDemo {
-                    campaignCheckMenu(campaign)
+                    projectCheckMenu(project)
                 }
             }
             .background(needsReview ? attentionFill : .clear, in: RoundedRectangle(cornerRadius: 10))
             if expanded {
                 rowDivider
-                campaignDetails(campaign, alerts: related)
+                projectDetails(project, alerts: related)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 9)
-                    .background(expandedCampaignFill, in: RoundedRectangle(cornerRadius: 8))
+                    .background(expandedProjectFill, in: RoundedRectangle(cornerRadius: 8))
                     .padding(.horizontal, 4)
                     .padding(.vertical, 4)
             }
         }
     }
 
-    private func campaignDetails(_ campaign: CampaignSnapshot, alerts: [SnapshotAlert]) -> some View {
-        let results = statusSync.results[campaign.uid] ?? [:]
+    private func projectDetails(_ project: ProjectSnapshot, alerts: [SnapshotAlert]) -> some View {
+        let results = statusSync.results[project.uid] ?? [:]
         return VStack(alignment: .leading, spacing: 8) {
-            if let simulations = campaign.simulations {
-                campaignSimulations(simulations, campaign: campaign)
+            if let simulations = project.simulations {
+                projectSimulations(simulations, project: project)
             }
             DisclosureGroup("Details") {
                 VStack(alignment: .leading, spacing: 8) {
-                    detailLine("Running", campaign.running?.formatted() ?? "Unknown")
-                    detailLine("Pending", campaign.pending?.formatted() ?? "Unknown")
-                    if let successful = campaign.successful, let dismissed = campaign.dismissed {
+                    detailLine("Running", project.running?.formatted() ?? "Unknown")
+                    detailLine("Pending", project.pending?.formatted() ?? "Unknown")
+                    if let successful = project.successful, let dismissed = project.dismissed {
                         detailLine("Successful", successful.formatted())
                         detailLine("Dismissed", dismissed.formatted())
                     }
-                    if let count = campaign.attention, count > 0 { detailLine("Recorded issues", count.formatted()) }
-                    if let date = displayDate(campaign.updatedAt) { detailLine("Last record update", date) }
-                    if let date = displayDate(campaign.checkedAt) { detailLine("Last status observation", date) }
+                    if let count = project.attention, count > 0 { detailLine("Recorded issues", count.formatted()) }
+                    if let date = displayDate(project.updatedAt) { detailLine("Last record update", date) }
+                    if let date = displayDate(project.checkedAt) { detailLine("Last status observation", date) }
                     ForEach(alerts) { alert in
                         alertRow(alert)
                     }
                     ForEach(StatusSyncSource.allCases, id: \.self) { source in
                         if let result = results[source] {
-                            statusSyncResult(result, campaignUID: campaign.uid, source: source,
-                                             canConnect: !statusCheckRunning(campaign))
+                            statusSyncResult(result, projectUID: project.uid, source: source,
+                                             canConnect: !statusCheckRunning(project))
                         }
                     }
-                    if let path = campaign.databasePath { pathLine("Campaign database", path) }
-                    if let path = campaign.profilePath { pathLine("Campaign profile", path) }
+                    if let path = project.databasePath { pathLine("Project database", path) }
+                    if let path = project.profilePath { pathLine("Project profile", path) }
                 }
                 .padding(.top, 6)
             }
@@ -770,8 +770,8 @@ struct Dashboard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func campaignSimulations(_ simulations: [CampaignSimulation], campaign: CampaignSnapshot) -> some View {
-        let poolRecords = campaign.simulationPools ?? []
+    private func projectSimulations(_ simulations: [ProjectSimulation], project: ProjectSnapshot) -> some View {
+        let poolRecords = project.simulationPools ?? []
         let types = Set((simulations + poolRecords).map { $0.kind ?? "Unspecified" }).sorted()
         let selectedKind = simulationKind.flatMap { types.contains($0) ? $0 : nil }
         let matching = simulations.filter {
@@ -779,17 +779,17 @@ struct Dashboard: View {
         }
         let byUID = Dictionary(uniqueKeysWithValues: simulations.map { ($0.uid, $0) })
         let matchingUIDs = Set(matching.map(\.uid))
-        let pools = campaign.poolGroups ?? []
+        let pools = project.poolGroups ?? []
         let pooledUIDs = Set(pools.flatMap(\.memberUids))
-        let poolRows: [CampaignSimulationRow] = pools.compactMap { pool in
+        let poolRows: [ProjectSimulationRow] = pools.compactMap { pool in
             let members = pool.memberUids.compactMap { byUID[$0] }
             let visible = members.filter { matchingUIDs.contains($0.uid) }
             return visible.isEmpty ? nil : .pool(pool, members: members, matching: visible)
         }
         let recordRows = poolRecords.filter {
             (selectedKind == nil || ($0.kind ?? "Unspecified") == selectedKind) && simulationFilter.includes($0)
-        }.map(CampaignSimulationRow.poolRecord)
-        let individualRows = matching.filter { !pooledUIDs.contains($0.uid) }.map(CampaignSimulationRow.simulation)
+        }.map(ProjectSimulationRow.poolRecord)
+        let individualRows = matching.filter { !pooledUIDs.contains($0.uid) }.map(ProjectSimulationRow.simulation)
         let rows = (poolRows + recordRows + individualRows).sorted { lhs, rhs in
             (lhs.priority, lhs.name.lowercased(), lhs.id) < (rhs.priority, rhs.name.lowercased(), rhs.id)
         }
@@ -832,11 +832,11 @@ struct Dashboard: View {
                         Group {
                             switch row {
                             case .pool(let pool, let members, let visible):
-                                poolItem(pool, campaign: campaign, members: members, matching: visible)
+                                poolItem(pool, project: project, members: members, matching: visible)
                             case .poolRecord(let record):
                                 poolRecordItem(record)
                             case .simulation(let simulation):
-                                simulationItem(simulation, campaign: campaign)
+                                simulationItem(simulation, project: project)
                             }
                         }
                         .overlay(alignment: .top) {
@@ -854,8 +854,8 @@ struct Dashboard: View {
         }
     }
 
-    private func poolItem(_ pool: CampaignPool, campaign: CampaignSnapshot,
-                          members: [CampaignSimulation], matching: [CampaignSimulation]) -> some View {
+    private func poolItem(_ pool: ProjectPool, project: ProjectSnapshot,
+                          members: [ProjectSimulation], matching: [ProjectSimulation]) -> some View {
         let expanded = expandedPool == pool.uid
         let eligible = members.filter { $0.canDismiss == true }
         let needsReview = members.filter(\.needsReview).count
@@ -877,11 +877,11 @@ struct Dashboard: View {
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             if expanded {
                 rowDivider
-                if !isDemo, let database = campaign.databasePath, !eligible.isEmpty {
-                    poolReviewAction(pool, campaign: campaign, database: database,
+                if !isDemo, let database = project.databasePath, !eligible.isEmpty {
+                    poolReviewAction(pool, project: project, database: database,
                                      eligible: eligible, total: members.count)
                 }
-                simulationList(matching, campaign: campaign)
+                simulationList(matching, project: project)
                     .padding(.leading, 15)
                     .padding(.trailing, 5)
                     .padding(.bottom, 5)
@@ -889,7 +889,7 @@ struct Dashboard: View {
         }
     }
 
-    private func poolRecordItem(_ pool: CampaignSimulation) -> some View {
+    private func poolRecordItem(_ pool: ProjectSimulation) -> some View {
         let expanded = expandedPool == pool.uid
         return VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -924,7 +924,7 @@ struct Dashboard: View {
             .multilineTextAlignment(.leading)
             Spacer(minLength: 4)
             statusPill("idle", title: "Pool")
-            campaignChevron(expanded)
+            projectChevron(expanded)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -932,19 +932,19 @@ struct Dashboard: View {
     }
 
     @ViewBuilder
-    private func poolReviewAction(_ pool: CampaignPool, campaign: CampaignSnapshot, database: String,
-                                  eligible: [CampaignSimulation], total: Int) -> some View {
+    private func poolReviewAction(_ pool: ProjectPool, project: ProjectSnapshot, database: String,
+                                  eligible: [ProjectSimulation], total: Int) -> some View {
         if reviewingPool == pool.uid {
             let stale = eligible.filter { $0.staleActivity == true }.count
             VStack(alignment: .leading, spacing: 6) {
-                Text("Dismiss \(eligible.count.formatted()) of \(total.formatted()) pool simulations in this campaign, including eligible simulations hidden by filters.")
+                Text("Dismiss \(eligible.count.formatted()) of \(total.formatted()) pool simulations in this project, including eligible simulations hidden by filters.")
                     .font(.caption)
                 if stale > 0 {
                     Text("\(stale.formatted()) have stale recorded activity.")
                         .font(.caption).foregroundStyle(amber)
                 }
                 dismissalControls(cancel: { reviewingPool = nil }) { decision in
-                    statusSync.dismissPool(campaignUID: campaign.uid, databasePath: database, poolUID: pool.uid,
+                    statusSync.dismissPool(projectUID: project.uid, databasePath: database, poolUID: pool.uid,
                                            version: pool.reviewVersion, decision: decision, note: reviewNote)
                     reviewingPool = nil
                 }
@@ -962,10 +962,10 @@ struct Dashboard: View {
         }
     }
 
-    private func simulationList(_ simulations: [CampaignSimulation], campaign: CampaignSnapshot) -> some View {
+    private func simulationList(_ simulations: [ProjectSimulation], project: ProjectSnapshot) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(simulations) { simulation in
-                simulationItem(simulation, campaign: campaign)
+                simulationItem(simulation, project: project)
                     .overlay(alignment: .top) {
                         if simulation.id != simulations.first?.id { rowDivider }
                     }
@@ -974,7 +974,7 @@ struct Dashboard: View {
         .background(panelFill, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func simulationItem(_ simulation: CampaignSimulation, campaign: CampaignSnapshot) -> some View {
+    private func simulationItem(_ simulation: ProjectSimulation, project: ProjectSnapshot) -> some View {
         let expanded = expandedSimulation == simulation.uid
         return VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -988,14 +988,14 @@ struct Dashboard: View {
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             if expanded {
                 simulationDetails(simulation)
-                if !isDemo, let database = campaign.databasePath, let version = simulation.reviewVersion {
-                    simulationReviewActions(simulation, campaign: campaign, database: database, version: version)
+                if !isDemo, let database = project.databasePath, let version = simulation.reviewVersion {
+                    simulationReviewActions(simulation, project: project, database: database, version: version)
                 }
             }
         }
     }
 
-    private func simulationRow(_ simulation: CampaignSimulation, expanded: Bool) -> some View {
+    private func simulationRow(_ simulation: ProjectSimulation, expanded: Bool) -> some View {
         let recordedStatus = simulation.status.trimmingCharacters(in: .whitespacesAndNewlines)
         let usesRecordedStatus = simulation.state == "attention" || simulation.state == "other"
         let title: String? = if simulation.disposition != nil {
@@ -1027,7 +1027,7 @@ struct Dashboard: View {
                 .lineLimit(1)
                 .frame(maxWidth: 112, alignment: .trailing)
                 .help("Recorded status · \(recordedStatus.isEmpty ? "Unknown" : recordedStatus)")
-            campaignChevron(expanded)
+            projectChevron(expanded)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
@@ -1036,7 +1036,7 @@ struct Dashboard: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func simulationDetails(_ simulation: CampaignSimulation) -> some View {
+    private func simulationDetails(_ simulation: ProjectSimulation) -> some View {
         let details = simulation.details
         let status = simulation.status.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 7) {
@@ -1078,11 +1078,11 @@ struct Dashboard: View {
     }
 
     @ViewBuilder
-    private func simulationReviewActions(_ simulation: CampaignSimulation, campaign: CampaignSnapshot,
+    private func simulationReviewActions(_ simulation: ProjectSimulation, project: ProjectSnapshot,
                                          database: String, version: String) -> some View {
         if simulation.canReopen == true {
             Button("Reopen") {
-                statusSync.saveReview(campaignUID: campaign.uid, databasePath: database, runUID: simulation.uid,
+                statusSync.saveReview(projectUID: project.uid, databasePath: database, runUID: simulation.uid,
                                       version: version, decision: "reopen", note: "")
             }
             .disabled(statusSync.isSavingReview)
@@ -1096,7 +1096,7 @@ struct Dashboard: View {
                             .foregroundStyle(.secondary)
                     }
                     dismissalControls(cancel: { reviewingSimulation = nil }) { decision in
-                        statusSync.saveReview(campaignUID: campaign.uid, databasePath: database,
+                        statusSync.saveReview(projectUID: project.uid, databasePath: database,
                                               runUID: simulation.uid, version: version,
                                               decision: decision, note: reviewNote)
                     }
@@ -1245,15 +1245,15 @@ struct Dashboard: View {
                 ForEach(batch.targets) { target in
                     if let result = batch.results[target.id] {
                         VStack(alignment: .leading, spacing: 8) {
-                            sectionTitle(target.campaignName)
-                            statusSyncResult(result, campaignUID: target.campaignUID, source: target.source,
+                            sectionTitle(target.projectName)
+                            statusSyncResult(result, projectUID: target.projectUID, source: target.source,
                                              canConnect: !batch.isRunning)
                         }
                         .padding(12)
                         .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
-                    } else if statusSync.operations[target.campaignUID] == target.source {
+                    } else if statusSync.operations[target.projectUID] == target.source {
                         VStack(alignment: .leading, spacing: 8) {
-                            sectionTitle(target.campaignName)
+                            sectionTitle(target.projectName)
                             HStack(spacing: 7) {
                                 ProgressView().controlSize(.small).accessibilityHidden(true)
                                 Text(target.source.progressLabel).font(.caption)
@@ -1265,21 +1265,21 @@ struct Dashboard: View {
         }
     }
 
-    private func statusCheckRunning(_ campaign: CampaignSnapshot) -> Bool {
-        statusSync.operations[campaign.uid] != nil || statusSync.batch?.isRunning == true
+    private func statusCheckRunning(_ project: ProjectSnapshot) -> Bool {
+        statusSync.operations[project.uid] != nil || statusSync.batch?.isRunning == true
     }
 
     @ViewBuilder
-    private func campaignCheckMenu(_ campaign: CampaignSnapshot) -> some View {
-        let sources = StatusSyncSource.allCases.filter { campaign.supportsSyncSource($0) }
-        if statusSync.operations[campaign.uid] != nil {
+    private func projectCheckMenu(_ project: ProjectSnapshot) -> some View {
+        let sources = StatusSyncSource.allCases.filter { project.supportsSyncSource($0) }
+        if statusSync.operations[project.uid] != nil {
             ProgressView().controlSize(.small).padding(.trailing, 11)
-                .accessibilityLabel("Checking campaign status")
+                .accessibilityLabel("Checking project status")
         } else if !sources.isEmpty {
             Menu {
                 ForEach(sources, id: \.self) { source in
                     Button(source.actionTitle) {
-                        statusSync.refresh(campaignUID: campaign.uid, source: source)
+                        statusSync.refresh(projectUID: project.uid, source: source)
                     }
                 }
             } label: {
@@ -1290,13 +1290,13 @@ struct Dashboard: View {
             .fixedSize()
             .controlSize(.small)
             .padding(.trailing, 10)
-            .disabled(statusCheckRunning(campaign))
-            .help("Check campaign status")
-            .accessibilityLabel("Check status for \(campaign.name)")
+            .disabled(statusCheckRunning(project))
+            .help("Check project status")
+            .accessibilityLabel("Check status for \(project.name)")
         }
     }
 
-    private func statusSyncResult(_ result: StatusSyncResult, campaignUID: String, source: StatusSyncSource,
+    private func statusSyncResult(_ result: StatusSyncResult, projectUID: String, source: StatusSyncSource,
                                   canConnect: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1304,7 +1304,7 @@ struct Dashboard: View {
                 Spacer(minLength: 0)
                 if result.state == "connect_required" {
                     Button("Connect…") {
-                        connectForStatusSync(campaignUID: campaignUID, source: source, result: result)
+                        connectForStatusSync(projectUID: projectUID, source: source, result: result)
                     }
                     .disabled(!canConnect)
                     .help("Open Terminal to connect to \(source.machineName)")
@@ -1356,19 +1356,19 @@ struct Dashboard: View {
         return counts.isEmpty ? nil : counts.joined(separator: " · ")
     }
 
-    private func connectForStatusSync(campaignUID: String, source: StatusSyncSource, result: StatusSyncResult) {
+    private func connectForStatusSync(projectUID: String, source: StatusSyncSource, result: StatusSyncResult) {
         guard let login = remoteQuotas.openLogin(machineID: source.machineID, sshHost: result.sshHost,
                                                 connectArgs: result.connectArgs) else { return }
         let message = login.opened
             ? "Finish signing in, then retry the check."
             : "Open Terminal and run \(login.command), then retry the check."
         statusSync.updateConnectionMessage(
-            campaignUID: campaignUID, source: source,
+            projectUID: projectUID, source: source,
             message: source == .polaris ? message : "\(message) Renew your NERSC SSH certificate with sshproxy if needed."
         )
     }
 
-    private func counter(_ name: String, _ value: Int, icon: String, color: Color, filter target: CampaignFilter) -> some View {
+    private func counter(_ name: String, _ value: Int, icon: String, color: Color, filter target: ProjectFilter) -> some View {
         let selected = filter == target
         return Button {
             filter = selected ? .all : target
@@ -1392,12 +1392,12 @@ struct Dashboard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(name) campaigns")
+        .accessibilityLabel("\(name) projects")
         .accessibilityValue(value.formatted())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func campaignRow(_ campaign: CampaignSnapshot, alerts: [SnapshotAlert],
+    private func projectRow(_ project: ProjectSnapshot, alerts: [SnapshotAlert],
                              expanded: Bool, needsReview: Bool) -> some View {
         HStack(spacing: 8) {
             if needsReview {
@@ -1407,15 +1407,15 @@ struct Dashboard: View {
                     .accessibilityLabel("Needs attention")
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(campaign.name)
+                Text(project.name)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                Text(activity(campaign))
+                Text(activity(project))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if needsReview, let reason = campaignReviewSummary(campaign, alerts: alerts) {
+                if needsReview, let reason = projectReviewSummary(project, alerts: alerts) {
                     Text(reason)
                         .font(.system(size: 11))
                         .foregroundStyle(amber)
@@ -1424,35 +1424,35 @@ struct Dashboard: View {
                 }
             }
             Spacer(minLength: 4)
-            statusPill(displayedStatus(campaign))
-            campaignChevron(expanded)
+            statusPill(displayedStatus(project))
+            projectChevron(expanded)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
         .contentShape(Rectangle())
     }
 
-    private func campaignReviewSummary(_ campaign: CampaignSnapshot, alerts: [SnapshotAlert]) -> String? {
+    private func projectReviewSummary(_ project: ProjectSnapshot, alerts: [SnapshotAlert]) -> String? {
         var reasons: [String] = []
-        if let stale = campaign.stale, stale > 0 {
-            reasons.append("\(stale.formatted()) stale \(campaign.countKind ?? "records")")
+        if let stale = project.stale, stale > 0 {
+            reasons.append("\(stale.formatted()) stale \(project.countKind ?? "records")")
         }
-        if let count = campaign.attention, count > 0 {
+        if let count = project.attention, count > 0 {
             reasons.append("\(count.formatted()) to review")
         }
-        if let results = statusSync.results[campaign.uid] {
+        if let results = statusSync.results[project.uid] {
             for source in StatusSyncSource.allCases {
-                guard campaign.supportsSyncSource(source), let result = results[source], result.needsReview else { continue }
+                guard project.supportsSyncSource(source), let result = results[source], result.needsReview else { continue }
                 if result.state == "connect_required" {
                     reasons.append("\(source.machineName) sign-in needed")
-                } else if (campaign.stale ?? 0) == 0, let count = result.unverified ?? result.skipped, count > 0 {
+                } else if (project.stale ?? 0) == 0, let count = result.unverified ?? result.skipped, count > 0 {
                     reasons.append("\(source.machineName) · \(count.formatted()) unverified")
                 } else if reasons.isEmpty {
                     reasons.append("\(source.machineName) check needs review")
                 }
             }
         }
-        return reasons.isEmpty ? (alerts.first?.detail ?? campaign.message) : reasons.joined(separator: " · ")
+        return reasons.isEmpty ? (alerts.first?.detail ?? project.message) : reasons.joined(separator: " · ")
     }
 
     private func alertRow(_ alert: SnapshotAlert) -> some View {
@@ -1926,31 +1926,31 @@ struct Dashboard: View {
         }
     }
 
-    private func displayedStatus(_ campaign: CampaignSnapshot) -> String {
+    private func displayedStatus(_ project: ProjectSnapshot) -> String {
         switch filter {
-        case .running where (campaign.running ?? 0) > 0: "running"
-        case .pending where (campaign.pending ?? 0) > 0: "pending"
-        default: campaign.state
+        case .running where (project.running ?? 0) > 0: "running"
+        case .pending where (project.pending ?? 0) > 0: "pending"
+        default: project.state
         }
     }
 
-    private func activity(_ campaign: CampaignSnapshot) -> String {
+    private func activity(_ project: ProjectSnapshot) -> String {
         var counts: [String] = []
-        if filter != .pending, let running = campaign.running, running > 0 {
+        if filter != .pending, let running = project.running, running > 0 {
             counts.append("\(running.formatted()) running")
         }
-        if filter != .running, let pending = campaign.pending, pending > 0 {
+        if filter != .running, let pending = project.pending, pending > 0 {
             counts.append("\(pending.formatted()) pending")
         }
-        if let successful = campaign.successful, successful > 0 { counts.append("\(successful.formatted()) successful") }
-        if let dismissed = campaign.dismissed, dismissed > 0 { counts.append("\(dismissed.formatted()) dismissed") }
-        if campaign.successful == nil, campaign.state == "completed", let completed = campaign.completed, completed > 0 {
+        if let successful = project.successful, successful > 0 { counts.append("\(successful.formatted()) successful") }
+        if let dismissed = project.dismissed, dismissed > 0 { counts.append("\(dismissed.formatted()) dismissed") }
+        if project.successful == nil, project.state == "completed", let completed = project.completed, completed > 0 {
             counts.append("\(completed.formatted()) completed")
         }
-        let parts = filter.focusesActivity ? counts + campaign.machines : campaign.machines + counts
+        let parts = filter.focusesActivity ? counts + project.machines : project.machines + counts
         if parts.isEmpty {
-            if campaign.state == "unavailable" { return "Campaign records unavailable" }
-            if let completed = campaign.completed, completed > 0 { return "\(completed) completed" }
+            if project.state == "unavailable" { return "Project records unavailable" }
+            if let completed = project.completed, completed > 0 { return "\(completed) completed" }
             return "Activity unrecorded"
         }
         return parts.joined(separator: " · ")
@@ -1981,13 +1981,13 @@ struct Dashboard: View {
         scheme == .dark ? .white.opacity(0.055) : .black.opacity(0.035)
     }
 
-    private var expandedCampaignFill: Color {
+    private var expandedProjectFill: Color {
         scheme == .dark ? Color(red: 0.97, green: 0.94, blue: 0.87).opacity(0.11) :
             Color(red: 1, green: 0.99, blue: 0.96)
     }
 
     private var rowDivider: some View { Divider().padding(.horizontal, 11) }
-    private func campaignChevron(_ expanded: Bool) -> some View {
+    private func projectChevron(_ expanded: Bool) -> some View {
         Image(systemName: expanded ? "chevron.down" : "chevron.right")
             .font(.system(size: 9, weight: .semibold))
             .foregroundStyle(.tertiary)

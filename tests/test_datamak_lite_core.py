@@ -6,24 +6,24 @@ import json
 import sqlite3
 from pathlib import Path
 
-from datamak_lite.adapters.campaign_registry import import_campaign_registry
+from datamak_lite.adapters.project_registry import import_project_registry
 from datamak_lite.adapters.datamak_pool_marker import build_datamak_pool_marker, write_datamak_pool_marker
 from datamak_lite.adapters.figure_audit import discover_figure_audit_files, import_figure_audits
 from datamak_lite.adapters.folder_inventory import import_folder_inventory, read_inventory_file
 from datamak_lite.adapters.pool_packet import build_pool_packet, write_pool_packet
-from datamak_lite.core.campaign_profile import format_refresh_summary, refresh_campaign
-from datamak_lite.core.campaign_status import build_campaign_status, build_campaign_status_from_path
-from datamak_lite.core.campaign_use_map import build_campaign_use_map
-from datamak_lite.core.db import init_db
+from datamak_lite.core.project_profile import format_refresh_summary, refresh_project
+from datamak_lite.core.project_status import build_project_status, build_project_status_from_path
+from datamak_lite.core.project_use_map import build_project_use_map
+from datamak_lite.core.db import DEFAULT_SCHEMA, init_db
 from datamak_lite.core.display_titles import display_group_for_object, display_title_for_object
 from datamak_lite.core.packet import import_packet
 from datamak_lite.core.report import render_entity_report
 from datamak_lite.core.repository import LiteRepository
 from datamak_lite.core.sync import cached_packet_path, is_remote_packet_spec, sync_and_import_packet
 from datamak_lite.core.user_config import (
-    list_registered_campaigns,
-    register_campaign_profile,
-    resolve_registered_campaign,
+    list_registered_projects,
+    register_project_profile,
+    resolve_registered_project,
     user_index_path,
 )
 from datamak_lite.core.validate import has_errors, validate_packet_data
@@ -32,6 +32,66 @@ from datamak_lite.gui.app import _match_remote_job, _parse_scontrol_jobs, _resol
 
 
 class DatamakLiteCoreTest(unittest.TestCase):
+    def test_legacy_project_metadata_and_sqlite_upgrade_preserve_membership(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "shared.sqlite"
+            profile_path = root / "west.json"
+            profile_path.write_text(json.dumps({
+                "schema_version": 1, "campaign_uid": "campaign_west", "campaign_name": "WEST",
+                "campaign_type": "xgc_west_edge_campaign", "database": db_path.name,
+            }))
+            (root / "campaigns.json").write_text(json.dumps({
+                "schema_version": 1, "default_campaign_uid": "campaign_west",
+                "campaigns": [{"uid": "campaign_west", "name": "WEST", "profile": str(profile_path),
+                               "database": str(db_path), "campaign_type": "xgc_west_edge_campaign"}],
+            }))
+            with sqlite3.connect(db_path) as conn:
+                conn.executescript(DEFAULT_SCHEMA.read_text())
+                conn.executemany("INSERT INTO entity (id, uid, type, name) VALUES (?, ?, ?, ?)", [
+                    (1, "group", "project", "Umbrella project"), (2, "campaign_west", "campaign", "WEST"),
+                    (3, "campaign_other", "campaign", "Other"), (4, "west_run", "run", "WEST run"),
+                    (5, "other_run", "run", "Other run"),
+                ])
+                conn.executemany("INSERT INTO relation (source_entity_id, relation_type, target_entity_id) VALUES (?, 'member_of', ?)", [
+                    (2, 1), (4, 2), (5, 3),
+                ])
+
+            self.assertEqual(resolve_registered_project(config_dir=root)["project_type"], "xgc_west_edge_project")
+            before = build_project_status_from_path(profile_path)
+            self.assertEqual(before.counts_by_type, {"project": 1, "run": 1})
+            self.assertFalse((root / "projects.json").exists())
+            register_project_profile(profile_path, config_dir=root)
+            index = json.loads((root / "projects.json").read_text())
+            self.assertEqual(index["default_project_uid"], "campaign_west")
+            self.assertEqual(index["projects"][0]["project_type"], "xgc_west_edge_project")
+            self.assertNotIn("campaigns", index)
+
+            init_db(db_path)
+            init_db(db_path)
+            with LiteRepository(db_path) as repo:
+                self.assertEqual(tuple(repo.get_entity("group")[key] for key in ("id", "type")), (1, "project_group"))
+                self.assertEqual(tuple(repo.get_entity("campaign_west")[key] for key in ("id", "type")), (2, "project"))
+                self.assertEqual({row["uid"] for row in repo.list_entities(project_uid="campaign_west")},
+                                 {"campaign_west", "west_run"})
+                self.assertEqual(repo.conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(build_project_status_from_path(profile_path), before)
+
+    def test_legacy_sidecar_distinguishes_registered_project_from_umbrella_group(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            packet = root / "datamak_lite.json"
+            packet.write_text(json.dumps({
+                "schema_version": 1, "root_uid": "group",
+                "entities": [{"uid": "group", "type": "project", "name": "Umbrella project"},
+                             {"uid": "campaign_west", "type": "campaign", "name": "WEST"}],
+                "relations": [{"source_uid": "campaign_west", "relation_type": "member_of", "target_uid": "group"}],
+            }))
+            with LiteRepository(root / "project.sqlite") as repo:
+                import_packet(repo, packet)
+                self.assertEqual(repo.get_entity("group")["type"], "project_group")
+                self.assertEqual(repo.get_entity("campaign_west")["type"], "project")
+
     def test_seed_graph_and_render_figure_report(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "datamak_lite.sqlite"
@@ -145,7 +205,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
             "/scratch/project/example_pool/datamak_lite.json"
         )
         with tempfile.TemporaryDirectory() as tmp:
-            db_path = Path(tmp) / "campaign.sqlite"
+            db_path = Path(tmp) / "project.sqlite"
             init_db(db_path)
             with LiteRepository(db_path) as repo:
                 root_uid, local_packet = sync_and_import_packet(repo, remote_packet, dry_run=True)
@@ -171,8 +231,8 @@ class DatamakLiteCoreTest(unittest.TestCase):
             packet = build_pool_packet(
                 root,
                 uid="pool_test",
-                campaign_uid="campaign_demo",
-                campaign_name="Demo campaign",
+                project_uid="campaign_demo",
+                project_name="Demo project",
                 uses_dataset_uid="dataset_test",
                 dataset_path=dataset_path,
                 relation_type="uses_input",
@@ -250,12 +310,12 @@ class DatamakLiteCoreTest(unittest.TestCase):
             self.assertIn("Artifacts", html)
             self.assertIn("Metrics", html)
 
-    def test_campaign_status_reports_attention_items(self) -> None:
+    def test_project_status_reports_attention_items(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "datamak_lite.sqlite"
             init_db(db_path)
             with LiteRepository(db_path) as repo:
-                repo.upsert_entity(uid="campaign_test", type="campaign", name="Test campaign", status="active")
+                repo.upsert_entity(uid="project_test", type="project", name="Test project", status="active")
                 repo.upsert_entity(uid="pool_without_marker", type="pool", name="Pool without marker", status="prepared")
                 repo.upsert_entity(uid="pool_with_marker", type="pool", name="Pool with marker", status="prepared")
                 repo.upsert_entity(uid="figure_warning", type="figure", name="Figure with warning")
@@ -266,11 +326,11 @@ class DatamakLiteCoreTest(unittest.TestCase):
                     metadata={"discovery_source": "folder_inventory"},
                 )
                 repo.add_artifact(entity_uid="pool_with_marker", kind="datamak_pool_marker", path=str(Path(tmp) / "marker.json"))
-                repo.add_relation(source_uid="pool_with_marker", relation_type="member_of", target_uid="campaign_test")
+                repo.add_relation(source_uid="pool_with_marker", relation_type="member_of", target_uid="project_test")
                 repo.add_note(entity_uid="figure_warning", note_type="warning", markdown_text="Needs a plotting audit.")
                 repo.add_note(entity_uid="pool_without_marker", note_type="todo", markdown_text="Add Datamak pool marker.")
 
-                status = build_campaign_status(repo)
+                status = build_project_status(repo)
 
             attention = {item.key: item for item in status.attention}
             self.assertEqual(status.entity_total, 5)
@@ -282,55 +342,55 @@ class DatamakLiteCoreTest(unittest.TestCase):
             self.assertEqual(attention["discovered_candidates"].count, 1)
             self.assertEqual(len(status.recent_notes), 2)
 
-    def test_campaign_status_accepts_profile_path(self) -> None:
+    def test_project_status_accepts_profile_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            db_path = root / "campaign.sqlite"
+            db_path = root / "project.sqlite"
             init_db(db_path)
             with LiteRepository(db_path) as repo:
-                repo.upsert_entity(uid="campaign_profile", type="campaign", name="Profile campaign")
+                repo.upsert_entity(uid="project_profile", type="project", name="Profile project")
             profile = root / "profile.json"
-            profile.write_text(json.dumps({"schema_version": 1, "campaign_uid": "campaign_profile", "database": "campaign.sqlite"}))
+            profile.write_text(json.dumps({"schema_version": 1, "project_uid": "project_profile", "database": "project.sqlite"}))
 
-            status = build_campaign_status_from_path(profile)
+            status = build_project_status_from_path(profile)
 
-            self.assertEqual(status.campaign.uid, "campaign_profile")
+            self.assertEqual(status.project.uid, "project_profile")
 
-    def test_shared_database_profiles_filter_objects_by_direct_campaign_membership(self) -> None:
+    def test_shared_database_profiles_filter_objects_by_direct_project_membership(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             db_path = root / "shared.sqlite"
             init_db(db_path)
             with LiteRepository(db_path) as repo:
-                repo.upsert_entity(uid="campaign_a", type="campaign", name="WEST A", status="active")
-                repo.upsert_entity(uid="campaign_b", type="campaign", name="WEST B", status="active")
+                repo.upsert_entity(uid="project_a", type="project", name="WEST A", status="active")
+                repo.upsert_entity(uid="project_b", type="project", name="WEST B", status="active")
                 repo.upsert_entity(uid="shared_pool", type="pool", name="Shared physical pool")
                 repo.upsert_entity(uid="case_a", type="simulation", name="Shot A case")
                 repo.upsert_entity(uid="case_b", type="simulation", name="Shot B case")
-                repo.add_relation(source_uid="shared_pool", relation_type="member_of", target_uid="campaign_a")
-                repo.add_relation(source_uid="shared_pool", relation_type="member_of", target_uid="campaign_b")
+                repo.add_relation(source_uid="shared_pool", relation_type="member_of", target_uid="project_a")
+                repo.add_relation(source_uid="shared_pool", relation_type="member_of", target_uid="project_b")
                 repo.add_relation(source_uid="case_a", relation_type="member_of", target_uid="shared_pool")
                 repo.add_relation(source_uid="case_b", relation_type="member_of", target_uid="shared_pool")
-                repo.add_relation(source_uid="case_a", relation_type="member_of", target_uid="campaign_a")
-                repo.add_relation(source_uid="case_b", relation_type="member_of", target_uid="campaign_b")
+                repo.add_relation(source_uid="case_a", relation_type="member_of", target_uid="project_a")
+                repo.add_relation(source_uid="case_b", relation_type="member_of", target_uid="project_b")
 
-            profile_a = root / "campaign_a.json"
+            profile_a = root / "project_a.json"
             profile_a.write_text(
-                json.dumps({"schema_version": 1, "campaign_uid": "campaign_a", "database": "shared.sqlite"})
+                json.dumps({"schema_version": 1, "project_uid": "project_a", "database": "shared.sqlite"})
             )
 
             html = render_index(profile_a, view="objects")
-            status = build_campaign_status_from_path(profile_a)
+            status = build_project_status_from_path(profile_a)
 
             self.assertIn("WEST A", html)
             self.assertIn("Shared physical pool", html)
             self.assertIn("Shot A case", html)
             self.assertNotIn("WEST B", html)
             self.assertNotIn("Shot B case", html)
-            self.assertEqual(status.campaign.uid, "campaign_a")
+            self.assertEqual(status.project.uid, "project_a")
             self.assertEqual(status.entity_total, 3)
 
-    def test_packet_import_accepts_declared_external_campaign_target(self) -> None:
+    def test_packet_import_accepts_declared_external_project_target(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             db_path = root / "shared.sqlite"
@@ -343,7 +403,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
                     {
                         "source_uid": "remote_case",
                         "relation_type": "member_of",
-                        "target_uid": "campaign_test",
+                        "target_uid": "project_test",
                         "metadata": {"external_target": True},
                     }
                 ],
@@ -353,27 +413,27 @@ class DatamakLiteCoreTest(unittest.TestCase):
 
             init_db(db_path)
             with LiteRepository(db_path) as repo:
-                repo.upsert_entity(uid="campaign_test", type="campaign", name="Test campaign")
+                repo.upsert_entity(uid="project_test", type="project", name="Test project")
                 import_packet(repo, packet_path)
-                scoped = repo.list_entities(campaign_uid="campaign_test")
+                scoped = repo.list_entities(project_uid="project_test")
 
-            self.assertEqual([row["uid"] for row in scoped], ["campaign_test", "remote_case"])
+            self.assertEqual([row["uid"] for row in scoped], ["project_test", "remote_case"])
 
 
-    def test_user_campaign_registry_registers_and_resolves_profiles(self) -> None:
+    def test_user_project_registry_registers_and_resolves_profiles(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             workspace = root / "workspace"
-            profile_dir = workspace / ".datamak_lite" / "campaigns"
+            profile_dir = workspace / ".datamak_lite" / "projects"
             profile_dir.mkdir(parents=True)
             profile = profile_dir / "west57929.json"
             profile.write_text(
                 json.dumps(
                     {
                         "schema_version": 1,
-                        "campaign_uid": "campaign_west57929",
-                        "campaign_name": "WEST 57929 XGC campaign",
-                        "campaign_type": "xgc_west_edge_campaign",
+                        "project_uid": "project_west57929",
+                        "project_name": "WEST 57929 XGC project",
+                        "project_type": "xgc_west_edge_project",
                         "database": "../west57929.sqlite",
                         "packet_roots": ["../packets"],
                         "source_catalogs": ["../../simulations_on_polaris.json"],
@@ -383,51 +443,51 @@ class DatamakLiteCoreTest(unittest.TestCase):
             )
             config_dir = root / "home_datamak"
 
-            entry = register_campaign_profile(profile, config_dir=config_dir, set_default=True)
-            repeated = register_campaign_profile(profile, config_dir=config_dir)
-            campaigns = list_registered_campaigns(config_dir=config_dir)
-            resolved_by_uid = resolve_registered_campaign("campaign_west57929", config_dir=config_dir)
-            resolved_default = resolve_registered_campaign(config_dir=config_dir)
+            entry = register_project_profile(profile, config_dir=config_dir, set_default=True)
+            repeated = register_project_profile(profile, config_dir=config_dir)
+            projects = list_registered_projects(config_dir=config_dir)
+            resolved_by_uid = resolve_registered_project("project_west57929", config_dir=config_dir)
+            resolved_default = resolve_registered_project(config_dir=config_dir)
 
-            self.assertEqual(user_index_path(config_dir), config_dir / "campaigns.json")
-            self.assertEqual(len(campaigns), 1)
-            self.assertEqual(entry["uid"], "campaign_west57929")
+            self.assertEqual(user_index_path(config_dir), config_dir / "projects.json")
+            self.assertEqual(len(projects), 1)
+            self.assertEqual(entry["uid"], "project_west57929")
             self.assertEqual(repeated["registered_at"], entry["registered_at"])
             self.assertEqual(Path(entry["workspace"]), workspace.resolve())
             self.assertEqual(Path(entry["database"]), (workspace / ".datamak_lite" / "west57929.sqlite").resolve())
             self.assertEqual(Path(entry["packet_roots"][0]), (workspace / ".datamak_lite" / "packets").resolve())
             self.assertEqual(resolved_by_uid["profile"], str(profile.resolve()))
-            self.assertEqual(resolved_default["uid"], "campaign_west57929")
+            self.assertEqual(resolved_default["uid"], "project_west57929")
 
-    def test_gui_index_renders_campaign_health(self) -> None:
+    def test_gui_index_renders_project_health(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "datamak_lite.sqlite"
             init_db(db_path)
             with LiteRepository(db_path) as repo:
-                repo.upsert_entity(uid="campaign_test", type="campaign", name="Test campaign", status="active")
+                repo.upsert_entity(uid="project_test", type="project", name="Test project", status="active")
                 repo.upsert_entity(uid="pool_without_marker", type="pool", name="Pool without marker", status="prepared")
                 repo.add_note(entity_uid="pool_without_marker", note_type="todo", markdown_text="Create marker.")
 
             html = render_index(db_path)
-            campaign_html = render_index(db_path, view="campaign")
+            project_html = render_index(db_path, view="project")
 
-            self.assertIn("Campaign", html)
+            self.assertIn("Project", html)
             self.assertIn("Simulations", html)
-            self.assertLess(html.index(">Campaign<"), html.index(">Simulations<"))
+            self.assertLess(html.index(">Project<"), html.index(">Simulations<"))
             self.assertNotIn(">Overview<", html)
             self.assertNotIn("Overview 2", html)
-            self.assertNotIn("Campaign Overview", html)
+            self.assertNotIn("Project Overview", html)
             self.assertNotIn("Physics workflow", html)
-            self.assertIn("Campaign Overview", campaign_html)
-            self.assertIn("Physics workflow", campaign_html)
+            self.assertIn("Project Overview", project_html)
+            self.assertIn("Physics workflow", project_html)
             self.assertNotIn("Metadata that still needs attention", html)
             self.assertNotIn("Registered Objects", html)
             self.assertNotIn("Status Summary", html)
-            self.assertIn("Metadata that still needs attention", campaign_html)
-            self.assertIn("Registered Objects", campaign_html)
-            self.assertIn("Status Summary", campaign_html)
-            self.assertIn("Pools missing Datamak receipt", campaign_html)
-            self.assertIn("Pool without marker", campaign_html)
+            self.assertIn("Metadata that still needs attention", project_html)
+            self.assertIn("Registered Objects", project_html)
+            self.assertIn("Status Summary", project_html)
+            self.assertIn("Pools missing Datamak receipt", project_html)
+            self.assertIn("Pool without marker", project_html)
             self.assertNotIn("Inputs Used By This Object", html)
             self.assertNotIn("Objects That Use This", html)
 
@@ -437,7 +497,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
             db_path = root / "datamak_lite.sqlite"
             init_db(db_path)
             with LiteRepository(db_path) as repo:
-                repo.upsert_entity(uid="campaign_test", type="campaign", name="Test campaign", status="active")
+                repo.upsert_entity(uid="project_test", type="project", name="Test project", status="active")
                 repo.upsert_entity(
                     uid="sim_parent",
                     type="simulation",
@@ -465,28 +525,28 @@ class DatamakLiteCoreTest(unittest.TestCase):
                 repo.add_relation(source_uid="sim_parent", relation_type="produces", target_uid="history_parent")
                 repo.add_relation(source_uid="pool_downstream", relation_type="uses_history", target_uid="history_parent")
 
-                use_map = build_campaign_use_map(repo)
+                use_map = build_project_use_map(repo)
 
             profile = root / "profile.json"
             profile.write_text(
                 json.dumps(
                     {
                         "schema_version": 1,
-                        "campaign_uid": "campaign_test",
+                        "project_uid": "project_test",
                         "database": "datamak_lite.sqlite",
                         "overview": {"headline": "Domain-specific headline"},
                     }
                 )
             )
             html = render_index(profile)
-            campaign_html = render_index(profile, view="campaign")
+            project_html = render_index(profile, view="project")
 
             self.assertEqual(len(use_map.histories), 1)
             self.assertEqual(use_map.histories[0].history.entity.uid, "history_parent")
             self.assertEqual(use_map.histories[0].parents[0].entity.uid, "sim_parent")
             self.assertEqual(use_map.histories[0].use_groups[0].objects[0].entity.uid, "pool_downstream")
             self.assertEqual(use_map.standalone_simulations[0].entity.uid, "sim_no_history")
-            self.assertIn("Domain-specific headline", campaign_html)
+            self.assertIn("Domain-specific headline", project_html)
             self.assertIn("Simulations", html)
             self.assertIn("Important simulation without saved history", html)
             self.assertIn("Parent simulation", html)
@@ -494,9 +554,9 @@ class DatamakLiteCoreTest(unittest.TestCase):
             self.assertIn("Downstream pool", html)
             self.assertIn("lineage-role-leaf", html)
 
-    def test_gx_impurity_campaign_type_generates_semantic_titles(self) -> None:
+    def test_gx_impurity_project_type_generates_semantic_titles(self) -> None:
         history_title = display_title_for_object(
-            campaign_type="gx_impurity_turbulence",
+            project_type="gx_impurity_turbulence",
             entity_type="history_file",
             raw_name="kinetic_e_de_wmatched_t600_t700_stride1_step.step_fields_0005.nc",
             metadata={
@@ -506,7 +566,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
             },
         )
         replay_title = display_title_for_object(
-            campaign_type="gx_impurity_turbulence",
+            project_type="gx_impurity_turbulence",
             entity_type="pool",
             raw_name="z_scan_step_replay_kinetic_e_wmatched_stride_scan",
             metadata={
@@ -518,13 +578,13 @@ class DatamakLiteCoreTest(unittest.TestCase):
             },
         )
         tracer_title = display_title_for_object(
-            campaign_type="gx_impurity_turbulence",
+            project_type="gx_impurity_turbulence",
             entity_type="analysis",
             raw_name="tracer_phase_factor_kinetic_e_skip2",
             metadata={"category": "tracer-diagnostic", "skip_saved_steps": 2},
         )
         ktm_title = display_title_for_object(
-            campaign_type="gx_impurity_turbulence",
+            project_type="gx_impurity_turbulence",
             entity_type="analysis",
             raw_name="ktm_kinetic_e_phi_argon_neon_miller_jacobian_20260513",
             metadata={"category": "ktm-field-response"},
@@ -541,7 +601,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
         self.assertEqual(
             "KTM / field-only models",
             display_group_for_object(
-                campaign_type="gx_impurity_turbulence",
+                project_type="gx_impurity_turbulence",
                 entity_type="analysis",
                 raw_name="ktm_kinetic_e_phi_argon_neon_miller_jacobian_20260513",
                 metadata={"category": "ktm-field-response"},
@@ -550,7 +610,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
         self.assertEqual(
             "GX-R replay",
             display_group_for_object(
-                campaign_type="gx_impurity_turbulence",
+                project_type="gx_impurity_turbulence",
                 entity_type="pool",
                 raw_name="z_scan_step_replay_kinetic_e_wmatched_stride_scan",
                 metadata={"category": "gx-r-replay-transport-scan"},
@@ -563,7 +623,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
             db_path = root / "datamak_lite.sqlite"
             init_db(db_path)
             with LiteRepository(db_path) as repo:
-                repo.upsert_entity(uid="campaign_test", type="campaign", name="Test campaign", status="active")
+                repo.upsert_entity(uid="project_test", type="project", name="Test project", status="active")
                 repo.upsert_entity(
                     uid="sim_ke",
                     type="simulation",
@@ -610,8 +670,8 @@ class DatamakLiteCoreTest(unittest.TestCase):
                 json.dumps(
                     {
                         "schema_version": 1,
-                        "campaign_uid": "campaign_test",
-                        "campaign_type": "gx_impurity_turbulence",
+                        "project_uid": "project_test",
+                        "project_type": "gx_impurity_turbulence",
                         "database": "datamak_lite.sqlite",
                     }
                 )
@@ -648,7 +708,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
                 "fixed_dt": False,
             }
             with LiteRepository(db_path) as repo:
-                repo.upsert_entity(uid="campaign_test", type="campaign", name="Test campaign", status="active")
+                repo.upsert_entity(uid="project_test", type="project", name="Test project", status="active")
                 repo.upsert_entity(uid="sim_parent", type="simulation", name="Parent t0 simulation", metadata=base_metadata)
                 repo.upsert_entity(uid="sim_cont", type="simulation", name="Same-parameter continuation", metadata=base_metadata)
                 branch_metadata = dict(base_metadata)
@@ -715,7 +775,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
             db_path = Path(tmp) / "datamak_lite.sqlite"
             init_db(db_path)
             with LiteRepository(db_path) as repo:
-                repo.upsert_entity(uid="campaign_test", type="campaign", name="Test campaign", status="active")
+                repo.upsert_entity(uid="project_test", type="project", name="Test project", status="active")
                 repo.upsert_entity(
                     uid="sim_old_root_20200101",
                     type="simulation",
@@ -756,7 +816,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
             db_path = Path(tmp) / "datamak_lite.sqlite"
             init_db(db_path)
             with LiteRepository(db_path) as repo:
-                repo.upsert_entity(uid="campaign_test", type="campaign", name="Test campaign", status="active")
+                repo.upsert_entity(uid="project_test", type="project", name="Test project", status="active")
                 repo.upsert_entity(
                     uid="sim_remote",
                     type="simulation",
@@ -791,7 +851,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
             db_path = root / "datamak_lite.sqlite"
             init_db(db_path)
             with LiteRepository(db_path) as repo:
-                repo.upsert_entity(uid="campaign_test", type="campaign", name="Test campaign", status="active")
+                repo.upsert_entity(uid="project_test", type="project", name="Test project", status="active")
                 repo.upsert_entity(
                     uid="sim_normal_w",
                     type="pool",
@@ -851,8 +911,8 @@ class DatamakLiteCoreTest(unittest.TestCase):
                 json.dumps(
                     {
                         "schema_version": 1,
-                        "campaign_uid": "campaign_test",
-                        "campaign_type": "gx_impurity_turbulence",
+                        "project_uid": "project_test",
+                        "project_type": "gx_impurity_turbulence",
                         "database": "datamak_lite.sqlite",
                     }
                 )
@@ -893,7 +953,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
             self.assertIn(f"/artifact?id={artifact_id}", html)
             self.assertEqual(_resolve_existing_artifact_path(str(figure_path), db_path), figure_path.resolve())
 
-    def test_import_campaign_registry_links_histories_and_jobs(self) -> None:
+    def test_import_project_registry_links_histories_and_jobs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             registry = Path(tmp) / "simulation_registry.db"
             source = sqlite3.connect(registry)
@@ -970,13 +1030,13 @@ class DatamakLiteCoreTest(unittest.TestCase):
             db_path = Path(tmp) / "lite.sqlite"
             init_db(db_path)
             with LiteRepository(db_path) as repo:
-                counts = import_campaign_registry(repo, registry)
+                counts = import_project_registry(repo, registry)
                 report = render_entity_report(repo, "campaign_object_test_replay")
 
                 entity_count = repo.conn.execute("SELECT COUNT(*) AS n FROM entity").fetchone()["n"]
                 relation_count = repo.conn.execute("SELECT COUNT(*) AS n FROM relation").fetchone()["n"]
 
-            self.assertEqual(counts["campaigns"], 1)
+            self.assertEqual(counts["projects"], 1)
             self.assertEqual(counts["histories"], 1)
             self.assertEqual(counts["jobs"], 1)
             self.assertGreaterEqual(entity_count, 4)
@@ -989,8 +1049,8 @@ class DatamakLiteCoreTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "lite.sqlite"
             inventory = Path(tmp) / "inventory.txt"
-            existing_path = "/example/campaign/existing_pool"
-            new_path = "/example/campaign/new_analysis"
+            existing_path = "/example/project/existing_pool"
+            new_path = "/example/project/new_analysis"
             inventory.write_text(f"{existing_path}\n{new_path}\n")
 
             init_db(db_path)
@@ -1005,8 +1065,8 @@ class DatamakLiteCoreTest(unittest.TestCase):
                 )
                 repo.upsert_entity(
                     uid="campaign_default",
-                    type="campaign",
-                    name="Default campaign",
+                    type="project",
+                    name="Default project",
                     status="active",
                     scientific_status="candidate",
                 )
@@ -1097,7 +1157,7 @@ class DatamakLiteCoreTest(unittest.TestCase):
             self.assertEqual(counts["source_entities"], 0)
             self.assertEqual(source_count, 0)
 
-    def test_refresh_campaign_profile_imports_configured_sources(self) -> None:
+    def test_refresh_project_profile_imports_configured_sources(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             packets = root / "packets"
@@ -1107,8 +1167,8 @@ class DatamakLiteCoreTest(unittest.TestCase):
             packet = build_pool_packet(
                 packet_dir,
                 uid="pool_profile_test",
-                campaign_uid="campaign_profile_test",
-                campaign_name="Profile test campaign",
+                project_uid="project_profile_test",
+                project_name="Profile test project",
                 note="Profile refresh packet.",
             )
             write_pool_packet(packet, packet_dir)
@@ -1130,14 +1190,14 @@ class DatamakLiteCoreTest(unittest.TestCase):
                 )
             )
 
-            profile = root / "campaign_profile.json"
+            profile = root / "project_profile.json"
             profile.write_text(
                 json.dumps(
                     {
                         "schema_version": 1,
-                        "campaign_uid": "campaign_profile_test",
-                        "campaign_name": "Profile test campaign",
-                        "database": "campaign.sqlite",
+                        "project_uid": "project_profile_test",
+                        "project_name": "Profile test project",
+                        "database": "project.sqlite",
                         "packet_roots": ["packets"],
                         "folder_inventories": ["inventory.txt"],
                         "figure_audit_roots": ["figures"],
@@ -1145,8 +1205,8 @@ class DatamakLiteCoreTest(unittest.TestCase):
                 )
             )
 
-            dry_summary = refresh_campaign(profile, dry_run=True)
-            summary = refresh_campaign(profile)
+            dry_summary = refresh_project(profile, dry_run=True)
+            summary = refresh_project(profile)
             text = format_refresh_summary(summary)
 
             self.assertEqual(dry_summary.packets, 1)
@@ -1158,8 +1218,8 @@ class DatamakLiteCoreTest(unittest.TestCase):
             self.assertEqual(summary.figure_audits, 1)
             self.assertIn("pool_profile_test", text)
 
-            with LiteRepository(root / "campaign.sqlite") as repo:
-                report = render_entity_report(repo, "campaign_profile_test")
+            with LiteRepository(root / "project.sqlite") as repo:
+                report = render_entity_report(repo, "project_profile_test")
 
             self.assertIn("pool_profile_test", report)
             self.assertIn("summary", report.lower())

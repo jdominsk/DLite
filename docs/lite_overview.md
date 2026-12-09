@@ -1,7 +1,7 @@
 # Datamak Lite Overview
 
-Datamak Lite is a lightweight campaign-monitoring layer for simulation and
-analysis work.  It is designed for campaigns where runs, restarts, reusable
+Datamak Lite is a lightweight project-monitoring layer for simulation and
+analysis work.  It is designed for projects where runs, restarts, reusable
 datasets, pools, postprocessing analyses, figures, slides, and decisions are
 connected in a graph rather than a simple chronological logbook.
 
@@ -9,10 +9,10 @@ The design is code-agnostic.  Any project-specific code name, machine name,
 path convention, or research context should be stored in metadata imported into
 Lite, not in the generic tool.
 
-Lite can still ship reusable campaign-type templates.  A template is an opt-in
+Lite can still ship reusable project-type templates.  A template is an opt-in
 domain layer, not a core assumption.  For example, a project may define a
-campaign type with recommended metadata keys, semantic title rules, and overview
-grouping conventions.  A campaign profile can reference that template and then
+project type with recommended metadata keys, semantic title rules, and overview
+grouping conventions.  A project profile can reference that template and then
 override it locally.
 
 ## What Lite Tracks
@@ -20,7 +20,7 @@ override it locally.
 Lite tracks five generic concepts:
 
 - `entity`: a simulation, pool, dataset, restart, analysis, figure, slide,
-  paper result, or campaign.
+  paper result, or project.
 - `relation`: a directed connection such as `uses_input`, `uses_history`,
   `restart_from`, `produces`, `plots`, `compares_to`, or `supersedes`.
 - `artifact`: a concrete file or directory path attached to an entity.
@@ -49,9 +49,9 @@ the GUI.
 This gives two layers:
 
 - the sidecar is the local provenance receipt next to the object;
-- the campaign profile is the list of sidecar roots, registries, inventories,
+- the project profile is the list of sidecar roots, registries, inventories,
   and figure audit roots to refresh;
-- the SQLite database is the queryable campaign view.
+- the SQLite database is the queryable project view.
 
 If the central database is stale, it can be rebuilt by importing sidecars and
 curated registries through the profile.
@@ -69,17 +69,17 @@ Lite should not require a project to use Datamak for execution.  A hand-written
 sidecar, a code-specific adapter, or an external registry import can all feed
 the same Lite database.
 
-## Relationship With External Campaign Tools
+## Relationship With External Project Tools
 
-Large campaign-data systems are complementary to Lite.  Lite starts as a local,
-human-readable campaign graph and decision record, while external systems may
+Large project-data systems are complementary to Lite.  Lite starts as a local,
+human-readable project graph and decision record, while external systems may
 own data federation, transfer, long-term cataloging, and archive publication.
 
 Useful external concepts include:
 
 - DataFed records or collections;
 - Globus endpoint/path references;
-- ADIOS2/HPC Campaign `.ACA` archives;
+- ADIOS2/HPC Project `.ACA` archives;
 - DOIs or publication archive identifiers;
 - external workflow-system run IDs.
 
@@ -92,26 +92,26 @@ The first practical workflow is:
 
 1. Prepare a simulation, pool, analysis, or figure.
 2. Write or update `datamak_lite.json` next to it.
-3. Keep the campaign profile pointed at the relevant packet roots, registries,
+3. Keep the project profile pointed at the relevant packet roots, registries,
    inventories, and figure audit roots.
-4. Run `refresh-campaign`.
+4. Run `refresh-project`.
 5. Inspect the report or GUI.
 6. Add notes or relation fixes while the decision is still fresh.
 
-For a campaign profile:
+For a project profile:
 
 ```bash
-python3 -m datamak_lite.cli refresh-campaign /path/to/campaign_profile.json
-python3 -m datamak_lite.cli refresh-campaign /path/to/campaign_profile.json --dry-run
+python3 -m datamak_lite.cli refresh-project /path/to/project_profile.json
+python3 -m datamak_lite.cli refresh-project /path/to/project_profile.json --dry-run
 ```
 
-If the campaign belongs to a reusable domain pattern, point the profile to a
-campaign-type template:
+If the project belongs to a reusable domain pattern, point the profile to a
+project-type template:
 
 ```json
 {
-  "campaign_type": "my_domain_pattern",
-  "campaign_type_template": "path/to/template",
+  "project_type": "my_domain_pattern",
+  "project_type_template": "path/to/template",
   "display_title_rules": "local_title_rules.md"
 }
 ```
@@ -123,11 +123,11 @@ For a generic pool:
 
 ```bash
 python3 -m datamak_lite.cli create-pool-packet POOL_ROOT \
-  --campaign-uid campaign_example \
+  --project-uid project_example \
   --uses-dataset-uid dataset_example_input \
   --dataset-path /path/to/input_dataset \
   --note "Why this pool was prepared." \
-  --import-db /path/to/campaign.sqlite \
+  --import-db /path/to/project.sqlite \
   --report
 ```
 
@@ -141,7 +141,7 @@ For a remote sidecar:
 
 ```bash
 python3 -m datamak_lite.cli sync-packet \
-  /path/to/campaign.sqlite \
+  /path/to/project.sqlite \
   user@host:/remote/run/datamak_lite.json \
   --report
 ```
@@ -155,7 +155,7 @@ can import those legacy audit files as a bridge toward native figure sidecars:
 
 ```bash
 python3 -m datamak_lite.cli import-figure-audits \
-  /path/to/campaign.sqlite \
+  /path/to/project.sqlite \
   path/to/figure_directory \
   --report
 ```
@@ -178,9 +178,9 @@ because diffusion spectra should normally use `2 Re[D(ky)]`.
   <https://ornl.github.io/DataFed/system/introduction.html>
 - DataFed system overview:
   <https://ornl.github.io/DataFed/system/overview.html>
-- ADIOS2/HPC Campaign Management:
-  <https://adios2.readthedocs.io/en/latest/advanced/campaign_management.html>
-- HPC Campaign documentation:
-  <https://hpc-campaign.readthedocs.io>
+- ADIOS2/HPC Project Management:
+  <https://adios2.readthedocs.io/en/latest/advanced/project_management.html>
+- HPC Project documentation:
+  <https://hpc-project.readthedocs.io>
 - DataFed GitHub:
   <https://github.com/ORNL/DataFed>

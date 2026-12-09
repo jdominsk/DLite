@@ -10,13 +10,13 @@ def import_folder_inventory(
     repo: LiteRepository,
     paths: list[str],
     *,
-    campaign_uid: str = "campaign_default",
+    project_uid: str = "campaign_default",
     discovery_source: str = "folder_inventory",
 ) -> dict[str, int]:
     """Import a shallow folder inventory as candidate entities.
 
     This is intentionally weaker than curated sidecar or registry import.  It is
-    useful to make missing campaign roots visible without pretending that their
+    useful to make missing project roots visible without pretending that their
     full provenance is known.
     """
 
@@ -38,10 +38,10 @@ def import_folder_inventory(
             path=path,
             status="unknown",
             scientific_status="candidate",
-            description="Auto-discovered campaign folder. Detailed provenance has not been imported yet.",
+            description="Auto-discovered project folder. Detailed provenance has not been imported yet.",
             metadata={"discovery_source": discovery_source},
         )
-        repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=campaign_uid)
+        repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=project_uid)
         repo.add_artifact(
             entity_uid=uid,
             kind="discovered_root",

@@ -142,7 +142,7 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     private var pendingQuotaRefresh = false
     private var pendingStatusSyncRefresh = false
     private var seenSnapshot: Snapshot?
-    private var changedCampaignNames: [String] = []
+    private var changedProjectNames: [String] = []
 
     var opensWindow: Bool {
         reader.isDemo || Bundle.main.object(forInfoDictionaryKey: "DatamakDashboardWindow") as? Bool == true
@@ -278,7 +278,7 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     func popoverDidClose(_ notification: Notification) {
         seenSnapshot = state.snapshot
         state.hasChanges = false
-        changedCampaignNames = []
+        changedProjectNames = []
         updateStatusItem()
     }
 
@@ -405,11 +405,11 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         case .success(let snapshot):
             let previous = seenSnapshot ?? snapshot
             seenSnapshot = previous
-            let before = campaignContent(previous)
-            let after = campaignContent(snapshot)
-            changedCampaignNames = after.filter { !before.contains($0) }.map(\.name)
-            changedCampaignNames += before.filter { old in !after.contains { $0.uid == old.uid } }.map(\.name)
-            state.hasChanges = !changedCampaignNames.isEmpty
+            let before = projectContent(previous)
+            let after = projectContent(snapshot)
+            changedProjectNames = after.filter { !before.contains($0) }.map(\.name)
+            changedProjectNames += before.filter { old in !after.contains { $0.uid == old.uid } }.map(\.name)
+            state.hasChanges = !changedProjectNames.isEmpty
                 || machineContent(previous) != machineContent(snapshot)
                 || previous.alerts != snapshot.alerts
                 || previous.hpcStatus != snapshot.hpcStatus
@@ -432,12 +432,12 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         }
     }
 
-    private func campaignContent(_ snapshot: Snapshot) -> [CampaignSnapshot] {
-        snapshot.campaigns.map { campaign in
-            var campaign = campaign
-            campaign.updatedAt = nil
-            campaign.checkedAt = nil
-            return campaign
+    private func projectContent(_ snapshot: Snapshot) -> [ProjectSnapshot] {
+        snapshot.projects.map { project in
+            var project = project
+            project.updatedAt = nil
+            project.checkedAt = nil
+            return project
         }
     }
 
@@ -459,15 +459,15 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         if state.error != nil {
             tooltip.append("Local refresh failed. Open Datamak for details.")
         } else if let snapshot = state.snapshot {
-            tooltip.append("Recorded campaigns · \(snapshot.runningCampaigns) running · \(snapshot.pendingCampaigns) pending")
+            tooltip.append("Recorded projects · \(snapshot.runningProjects) running · \(snapshot.pendingProjects) pending")
             if snapshot.hasAttention {
-                tooltip.append(snapshot.alerts.first?.title ?? "Some campaigns need review.")
+                tooltip.append(snapshot.alerts.first?.title ?? "Some projects need review.")
             }
         } else {
-            tooltip.append("Reading local campaign data…")
+            tooltip.append("Reading local project data…")
         }
         if state.hasChanges {
-            let names = changedCampaignNames.prefix(2).joined(separator: ", ")
+            let names = changedProjectNames.prefix(2).joined(separator: ", ")
             tooltip.append(names.isEmpty ? "Datamak records changed" : "Updated: \(names)")
         }
         if updateReady {
