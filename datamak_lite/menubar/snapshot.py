@@ -20,6 +20,18 @@ from datamak_lite.core.user_config import load_user_index
 
 RUN_TYPES = {"run", "simulation", "simulation_segment"}
 POOL_TYPES = {"pool", "simulation_pool"}
+CATALOG_CATEGORIES = {
+    "figure": "Figures", "analysis": "Analyses", "analysis_run": "Analyses",
+    "analysis_pool": "Analyses", "diagnostic_run": "Analyses",
+    "presentation": "Slides & presentations", "slides": "Slides & presentations", "slide": "Slides & presentations",
+    "paper": "Papers & documents", "manuscript": "Papers & documents", "document": "Papers & documents",
+    "input": "Inputs", "gx_input": "Inputs", "equilibrium": "Inputs", "geometry_file": "Inputs", "profile": "Inputs",
+    "dataset": "Datasets & restarts", "history_file": "Datasets & restarts", "restart_file": "Datasets & restarts",
+    "simulation_history_directory": "Datasets & restarts", "gx_step_history_collection": "Datasets & restarts",
+    "step_history_dataset": "Datasets & restarts", "gx_r_step_history": "Datasets & restarts",
+    "pool": "Pools", "simulation_pool": "Pools",
+}
+RESULT_CATEGORIES = {"Figures", "Analyses", "Slides & presentations", "Papers & documents"}
 MACHINE_NAMES = {"perlmutter": "Perlmutter", "polaris": "Polaris", "aurora": "Aurora", "frontier": "Frontier"}
 RUN_STATES = {
     "running": {"running", "running_from_pbs", "r"},
@@ -300,10 +312,14 @@ def simulation_details(
     if scientific_status.casefold() in {"", "candidate", "unknown", "not_evaluated"}:
         scientific_status = None
     files, file_count = recorded_simulation_files(repo, row["id"])
+    updated_at = utc_stamp(row["updated_at"], sqlite=True)
+    remote_status = record(metadata.get(STATUS_SYNC_OBSERVATION))
     return {
         "machine": MACHINE_NAMES.get(machine),
         "run_path": run_path,
-        "updated_at": utc_stamp(row["updated_at"], sqlite=True),
+        "updated_at": updated_at,
+        "touched_at": latest([updated_at, utc_stamp(row["created_at"], sqlite=True),
+                              utc_stamp(remote_status.get("status_at"), sqlite=True)]),
         "observed_at": observation(metadata, status=row["status"]),
         "job_id": recorded_job_id(metadata, row["status"]),
         "scientific_status": scientific_status,
@@ -314,6 +330,53 @@ def simulation_details(
     }
 
 
+def catalog_objects(repo: ReadOnlyRepository, rows: dict[int, sqlite3.Row]) -> tuple[dict[int, dict], dict[int, set[int]]]:
+    excluded = RUN_TYPES | {repo.project_entity_type}
+    objects = {
+        row_id: {"uid": row["uid"], "name": row["name"], "kind": row["type"],
+                 "category": CATALOG_CATEGORIES.get(row["type"], "Other records"),
+                 "path": row["path"], "files": []}
+        for row_id, row in rows.items()
+        if row["type"] not in excluded
+    }
+    for file in repo.conn.execute("SELECT id, entity_id, kind, path FROM artifact ORDER BY id"):
+        item = objects.get(file["entity_id"])
+        if item is not None and file["path"] and not file["kind"].startswith("planned_"):
+            item["files"].append({"id": str(file["id"]), "kind": file["kind"], "path": file["path"]})
+
+    consumers = defaultdict(set)
+    for link in repo.conn.execute("SELECT source_entity_id, relation_type, target_entity_id FROM relation"):
+        source, relation, target = link
+        if source not in rows or target not in rows:
+            continue
+        if relation in {"produces", "used_by", "has_slide"}:
+            consumers[source].add(target)
+        elif relation in {"analyzes", "derived_from", "documents", "plots", "produced_by", "produced_from",
+                          "uses_analysis", "uses_dataset", "uses_figure", "uses_history", "uses_input", "uses_output"}:
+            consumers[target].add(source)
+    return objects, consumers
+
+
+def related_results(run_id: int, objects: dict[int, dict], consumers: dict[int, set[int]]) -> list[str]:
+    """Follow explicit downstream provenance without walking through other simulations or pools."""
+    pending = list(consumers.get(run_id, ()))
+    seen = {run_id}
+    results = []
+    while pending:
+        target = pending.pop()
+        if target in seen:
+            continue
+        seen.add(target)
+        item = objects.get(target)
+        if item is None:
+            continue
+        if item["category"] in RESULT_CATEGORIES:
+            results.append(item)
+        if item["category"] in RESULT_CATEGORIES | {"Datasets & restarts"}:
+            pending.extend(consumers.get(target, ()))
+    return [item["uid"] for item in sorted(results, key=lambda item: (item["name"].casefold(), item["uid"]))]
+
+
 def project_details(
     entry: dict[str, Any],
     rows: list[sqlite3.Row],
@@ -322,6 +385,7 @@ def project_details(
     repo: ReadOnlyRepository,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     runs = [row for row in rows if row["type"] in RUN_TYPES]
+    catalog_types = RUN_TYPES | {repo.project_entity_type}
     pools = [row for row in rows if row["type"] in POOL_TYPES]
     pool_kinds = {row["id"]: recorded_simulation_kind(metadata[row["id"]]) for row in pools}
     members_by_pool = linked_pool_runs(repo, runs, set(pool_kinds))
@@ -397,6 +461,7 @@ def project_details(
         "simulations": sorted(simulations, key=simulation_order),
         "pool_groups": sorted(groups, key=lambda group: (group["name"].casefold(), group["uid"])),
         "simulation_pools": sorted(simulation_pools, key=simulation_order),
+        "catalog_uids": [row["uid"] for row in rows if row["type"] not in catalog_types],
         "machines": machines,
         "updated_at": latest([utc_stamp(row["updated_at"], sqlite=True) for row in counted]),
         "checked_at": latest(active_dates or dates),
@@ -734,11 +799,18 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
         if path and not path.is_absolute():
             profile = entry["profile_path"]
             path = (Path(profile).expanduser().parent / path).absolute() if profile else None
-        by_database.setdefault(path, []).append({**entry, "database_path": str(path) if path else database})
+        try:
+            resolved = path.resolve() if path is not None else None
+        except (OSError, RuntimeError, ValueError):
+            resolved = path
+        by_database.setdefault(resolved, []).append({**entry, "database_path": str(path) if path else database})
 
     projects, storage, quotas = [], [], []
     seen_machines = set()
     for path, registered in by_database.items():
+        for entry in registered:
+            if path is not None:
+                entry["database_key"] = str(path)
         remaining = registered.copy()
         try:
             if path is None or not path.is_file():
@@ -768,11 +840,15 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                         alerts.append(alert)
                     remaining.remove(entry)
                 archives, archive_evidence = archived_sources(repo, all_rows, info)
+                objects, consumers = catalog_objects(repo, all_rows)
+                objects_by_uid = {item["uid"]: item for item in objects.values()}
                 details_by_uid = {
-                    row["uid"]: simulation_details(repo, row, info[row_id], archive_evidence.get(row_id, {}))
+                    row["uid"]: {**simulation_details(repo, row, info[row_id], archive_evidence.get(row_id, {})),
+                                 "related_uids": related_results(row_id, objects, consumers)}
                     for row_id, row in all_rows.items() if row["type"] in RUN_TYPES
                 }
                 for project in database_projects:
+                    project["catalog"] = [objects_by_uid[uid] for uid in project.pop("catalog_uids")]
                     for simulation in project["simulations"]:
                         simulation["details"] = details_by_uid[simulation["uid"]]
                 gx_input_entities = {
@@ -854,6 +930,8 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
             ("Alternative grid", "AGIK", "put_aside"),
         ]),
     ]:
+        figure = {"uid": f"{uid}-figure", "name": "Convergence time trace", "kind": "figure",
+                  "category": "Figures", "files": []}
         simulations = []
         for i, (title, kind, status) in enumerate(examples, start=1):
             state, disposition = run_presentation(status, {})
@@ -862,6 +940,8 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
             run_path = f"/scratch/demo/{simulation['uid']}"
             details = {
                 "machine": host, "run_path": run_path, "updated_at": updated, "observed_at": observed,
+                "touched_at": utc_stamp((now - timedelta(hours=i)).isoformat()),
+                "related_uids": [figure["uid"]] if state == "completed" and disposition is None else [],
                 "files": [{"id": f"{simulation['uid']}-input", "kind": "input", "path": f"{run_path}/input"}],
                 "file_count": 1,
             }
@@ -878,6 +958,7 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
             "machines": [host], **{key: counts[key] for key in RUN_STATES},
             "successful": counts["completed"] - dismissed, "dismissed": dismissed, "stale": counts["running"],
             "simulations": sorted(simulations, key=simulation_order), "simulation_pools": [],
+            "catalog": [figure],
             "state": project_state(counts), "count_kind": "runs", "updated_at": updated,
             "checked_at": observed,
             "message": None,

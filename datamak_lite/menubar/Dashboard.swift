@@ -12,10 +12,161 @@ struct Snapshot: Decodable, Equatable {
     let alerts: [SnapshotAlert]
     let hpcStatus: String
 
-    var runningProjects: Int { projects.filter { ($0.running ?? 0) > 0 }.count }
-    var pendingProjects: Int { projects.filter { ($0.pending ?? 0) > 0 }.count }
-    var completedProjects: Int { projects.filter { $0.state == "completed" }.count }
     var hasAttention: Bool { !alerts.isEmpty || projects.contains { $0.needsReview } }
+
+    var simulationFeed: [SimulationEntry] { simulationFeed(in: nil) }
+
+    func simulationFeed(in projectUIDs: Set<String>?) -> [SimulationEntry] {
+        let visibleProjects = projects.filter { projectUIDs?.contains($0.uid) ?? true }
+        var seen = Set<SimulationKey>()
+        let entries: [SimulationEntry] = visibleProjects.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }).flatMap { project in
+            (project.simulations ?? []).compactMap { simulation in
+                let key = project.simulationKey(simulation.uid)
+                return seen.insert(key).inserted ? SimulationEntry(id: key, project: project, run: simulation) : nil
+            }
+        }
+        return entries.sorted { left, right in
+            if left.touchedAt != right.touchedAt { return left.touchedAt > right.touchedAt }
+            let nameOrder = left.run.name.localizedStandardCompare(right.run.name)
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            return (left.id.database, left.id.uid) < (right.id.database, right.id.uid)
+        }
+    }
+
+    var finishedSimulationKeys: Set<SimulationKey> {
+        Set(simulationFeed.filter { $0.run.isFinished }.map(\.id))
+    }
+
+    func newlyFinishedSimulationKeys(since previous: Snapshot) -> Set<SimulationKey> {
+        let unfinished = Set(previous.simulationFeed.filter { !$0.run.isFinished }.map(\.id))
+        return finishedSimulationKeys.intersection(unfinished)
+    }
+
+    func statusSyncTargets(activeOnly: Bool = false) -> [StatusSyncTarget] {
+        let sources: [StatusSyncSource] = [.folders, .database, .polaris]
+        return sources.flatMap { source in
+            projects.compactMap { project in
+                guard project.supportsSyncSource(source) else { return nil }
+                if activeOnly, !(project.simulations ?? []).contains(where: { run in
+                    (run.state == "running" || run.state == "pending")
+                        && (run.details?.machine ?? source.machineName) == source.machineName
+                }) { return nil }
+                return StatusSyncTarget(projectUID: project.uid, projectName: project.name, source: source)
+            }
+        }
+    }
+}
+
+struct SimulationKey: Hashable {
+    let database: String
+    let uid: String
+}
+
+struct SimulationEntry: Identifiable {
+    let id: SimulationKey
+    let project: ProjectSnapshot
+    let run: ProjectSimulation
+    let touchedAt: Date
+
+    var code: String { run.kind ?? "Unspecified" }
+    var machine: String { run.details?.machine ?? "Unspecified" }
+
+    init(id: SimulationKey, project: ProjectSnapshot, run: ProjectSimulation) {
+        self.id = id
+        self.project = project
+        self.run = run
+        let timestamp = run.details?.touchedAt ?? run.details?.updatedAt ?? ""
+        touchedAt = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp))
+            ?? (try? Date.ISO8601FormatStyle().parse(timestamp)) ?? .distantPast
+    }
+}
+
+struct SimulationFeedFilters {
+    var projects: Set<String>?
+    var codes: Set<String>?
+    var machines: Set<String>?
+    var useDateRange = false
+    var dateFrom = Calendar.current.date(byAdding: .day, value: -7, to: Calendar.current.startOfDay(for: Date()))
+        ?? Calendar.current.startOfDay(for: Date())
+    var dateThrough = Calendar.current.startOfDay(for: Date())
+
+    var advancedCount: Int {
+        (codes == nil ? 0 : 1) + (machines == nil ? 0 : 1) + (useDateRange ? 1 : 0)
+    }
+
+    func includes(_ entry: SimulationEntry, calendar: Calendar = .current) -> Bool {
+        guard codes?.contains(entry.code) ?? true, machines?.contains(entry.machine) ?? true else { return false }
+        guard useDateRange else { return true }
+        let start = calendar.startOfDay(for: dateFrom)
+        let lastDay = calendar.startOfDay(for: dateThrough)
+        guard start <= lastDay, let end = calendar.date(byAdding: .day, value: 1, to: lastDay) else { return false }
+        return entry.touchedAt != .distantPast && entry.touchedAt >= start && entry.touchedAt < end
+    }
+}
+
+private struct ChecklistChoice: Identifiable {
+    let id: String
+    let name: String
+
+    static func byName(_ left: Self, _ right: Self) -> Bool {
+        left.name.localizedStandardCompare(right.name) == .orderedAscending
+    }
+}
+
+private struct FilterChecklist: View {
+    let options: [ChecklistChoice]
+    @Binding var selected: Set<String>?
+
+    private var allIDs: Set<String> { Set(options.map(\.id)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Button("All") { selected = nil }
+                    .buttonStyle(.borderless)
+                    .help("Select all")
+                Spacer()
+                if let selected {
+                    Text("\(selected.intersection(allIDs).count.formatted()) selected")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("All selected").foregroundStyle(.secondary)
+                }
+            }
+            Divider()
+            ScrollView {
+                LazyVStack(spacing: 3) {
+                    ForEach(options) { option in
+                        HStack(spacing: 10) {
+                            Toggle(isOn: selection(for: option.id)) {
+                                Text(option.name).lineLimit(2)
+                            }
+                            .toggleStyle(.checkbox)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Button("Only") { selected = options.count == 1 ? nil : [option.id] }
+                                .buttonStyle(.borderless)
+                                .help("Show only \(option.name)")
+                                .accessibilityLabel("Show only \(option.name)")
+                        }
+                        .frame(minHeight: 27)
+                    }
+                }
+                .padding(.trailing, 4)
+            }
+            .frame(height: CGFloat(min(options.count, 8) * 32))
+        }
+        .font(.callout)
+        .controlSize(.small)
+    }
+
+    private func selection(for id: String) -> Binding<Bool> {
+        Binding(get: { selected?.contains(id) ?? true }, set: { enabled in
+            let all = allIDs
+            var updated = selected?.intersection(all) ?? all
+            if enabled { updated.insert(id) } else { updated.remove(id) }
+            selected = updated == all ? nil : updated
+        })
+    }
 }
 
 struct ProjectSnapshot: Decodable, Equatable, Identifiable {
@@ -23,6 +174,7 @@ struct ProjectSnapshot: Decodable, Equatable, Identifiable {
     let name: String
     let profilePath: String?
     let databasePath: String?
+    let databaseKey: String?
     var updatedAt: String?
     var checkedAt: String?
     let machines: [String]
@@ -39,15 +191,13 @@ struct ProjectSnapshot: Decodable, Equatable, Identifiable {
     let simulations: [ProjectSimulation]?
     let simulationPools: [ProjectSimulation]?
     let poolGroups: [ProjectPool]?
+    let catalog: [ProjectCatalogObject]?
 
     var id: String { uid }
     var needsReview: Bool { state == "attention" || state == "unavailable" || (attention ?? 0) > 0 }
 
-    func needsReview(in alerts: [SnapshotAlert], statusChecks: [StatusSyncSource: StatusSyncResult]?) -> Bool {
-        needsReview || alerts.contains { $0.projectUid == uid }
-            || (state != "completed" && statusChecks?.contains { source, result in
-                supportsSyncSource(source) && result.needsReview
-            } == true)
+    func simulationKey(_ runUID: String) -> SimulationKey {
+        SimulationKey(database: databaseKey ?? databasePath ?? uid, uid: runUID)
     }
 
     var supportsStatusSync: Bool {
@@ -110,6 +260,7 @@ struct ProjectSimulation: Decodable, Equatable, Identifiable {
     let details: ProjectSimulationDetails?
 
     var id: String { uid }
+    var isFinished: Bool { state == "completed" && disposition == nil }
     var needsReview: Bool { state == "attention" || staleActivity == true }
     var listPriority: Int {
         switch state {
@@ -161,6 +312,7 @@ struct ProjectSimulationDetails: Decodable, Equatable {
     let machine: String?
     let runPath: String?
     let updatedAt: String?
+    let touchedAt: String?
     let observedAt: String?
     let jobId: String?
     let scientificStatus: String?
@@ -168,6 +320,18 @@ struct ProjectSimulationDetails: Decodable, Equatable {
     let archiveState: String?
     let files: [ProjectSimulationFile]?
     let fileCount: Int?
+    let relatedUids: [String]?
+}
+
+struct ProjectCatalogObject: Decodable, Equatable, Identifiable {
+    let uid: String
+    let name: String
+    let kind: String
+    let category: String
+    let path: String?
+    let files: [ProjectSimulationFile]
+
+    var id: String { uid }
 }
 
 struct ProjectSimulationFile: Decodable, Equatable, Identifiable {
@@ -234,8 +398,11 @@ struct Dashboard: View {
     let isDemo: Bool
     let lastChecked: Date?
     let hasChanges: Bool
+    let newCompletions: Set<SimulationKey>
+    let onAcknowledgeCompletions: () -> Void
     let onRefresh: () -> Void
     let onHide: () -> Void
+    let onRestart: () -> Void
     @ObservedObject var archiveQueue: ArchiveQueue
     let archiveQueueReadError: String?
     @ObservedObject var remoteQuotas: RemoteQuotaStore
@@ -244,11 +411,13 @@ struct Dashboard: View {
     let resizePanel: ((CGFloat) -> Void)?
 
     @DashboardState private var tab: Tab = .projects
-    @DashboardState private var filter: ProjectFilter = .all
-    @DashboardState private var expandedProject: String?
+    @DashboardState private var feedFilter: FeedFilter = .all
+    @DashboardState private var feedFilters = SimulationFeedFilters()
+    @DashboardState private var showingProjectFilter = false
+    @DashboardState private var showingAdvancedFilters = false
     @DashboardState private var simulationKind: String?
     @DashboardState private var simulationFilter: SimulationFilter = .all
-    @DashboardState private var expandedSimulation: String?
+    @DashboardState private var expandedSimulation: SimulationKey?
     @DashboardState private var expandedPool: String?
     @DashboardState private var reviewingPool: String?
     @DashboardState private var reviewingSimulation: String?
@@ -262,8 +431,25 @@ struct Dashboard: View {
     @DashboardState private var resizePointerY: CGFloat?
     @Environment(\.colorScheme) private var scheme
 
-    private enum Tab: String, CaseIterable { case projects = "Projects", storage = "Storage" }
-    private enum Detail: Hashable { case machine(String), archiveQueue, remoteSync }
+    private enum Tab: String, CaseIterable {
+        case projects = "Projects", simulations = "Simulations", storage = "Storage & Archives"
+    }
+    private enum Detail: Hashable {
+        case project(String), projectObjects(String, String), machine(String), archiveQueue, remoteSync
+    }
+    private enum FeedFilter: String, CaseIterable {
+        case all = "All", running = "Running", pending = "Pending", finished = "Finished", attention = "Needs attention"
+
+        func includes(_ simulation: ProjectSimulation) -> Bool {
+            switch self {
+            case .all: true
+            case .running: simulation.state == "running"
+            case .pending: simulation.state == "pending"
+            case .finished: simulation.isFinished
+            case .attention: simulation.needsReview
+            }
+        }
+    }
     private enum SimulationFilter: String, CaseIterable {
         case all = "All statuses", review = "Needs review", active = "Active"
         case successful = "Successful", dismissed = "Dismissed", other = "Other recorded"
@@ -278,21 +464,6 @@ struct Dashboard: View {
             case .other: simulation.state == "other"
             }
         }
-    }
-    private enum ProjectFilter {
-        case all, running, pending, review, completed
-
-        var listTitle: String {
-            switch self {
-            case .all: "Registered projects"
-            case .running: "Projects with running work"
-            case .pending: "Projects with pending work"
-            case .review: "Projects to review"
-            case .completed: "Completed projects"
-            }
-        }
-
-        var focusesActivity: Bool { self == .running || self == .pending }
     }
     private enum StorageFilter: String, CaseIterable {
         case remote, archive, disk
@@ -344,7 +515,7 @@ struct Dashboard: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if let batch = statusSync.batch {
+            if tab == .simulations, let batch = statusSync.batch {
                 remoteSyncSummary(batch)
             }
             if let error = statusSync.reviewError {
@@ -368,9 +539,13 @@ struct Dashboard: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 15) {
                             Button {
-                                self.detail = nil
+                                if case .projectObjects(let uid, _) = detail {
+                                    self.detail = .project(uid)
+                                } else {
+                                    self.detail = nil
+                                }
                             } label: {
-                                Label(tab.rawValue, systemImage: "chevron.left")
+                                Label(detailBackLabel(detail), systemImage: "chevron.left")
                             }
                             .buttonStyle(.plain)
                             .font(.system(size: 12, weight: .semibold))
@@ -395,6 +570,7 @@ struct Dashboard: View {
                         VStack(alignment: .leading, spacing: 15) {
                             switch tab {
                             case .projects: projectsView(snapshot)
+                            case .simulations: simulationsView(snapshot)
                             case .storage: storageView(snapshot)
                             }
                         }
@@ -430,7 +606,11 @@ struct Dashboard: View {
         .frame(minHeight: resizePanel == nil ? Self.defaultSize.height : nil, maxHeight: .infinity)
         .tint(accent)
         .onChange(of: presentation) { _, _ in
-            expandedProject = nil
+            if !newCompletions.isEmpty {
+                tab = .simulations
+                detail = nil
+                feedFilter = .all
+            }
             expandedSimulation = nil
             expandedPool = nil
             reviewingPool = nil
@@ -438,9 +618,6 @@ struct Dashboard: View {
             expandedMachines.removeAll()
             expandedArchives.removeAll()
             resizePointerY = nil
-        }
-        .onChange(of: filter) { _, selection in
-            simulationFilter = selection == .review ? .review : .all
         }
         .alert("Archive queue", isPresented: Binding(
             get: { archiveActionError != nil },
@@ -472,9 +649,6 @@ struct Dashboard: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if !isDemo {
-                remoteSyncButton
-            }
             if isRefreshing {
                 ProgressView()
                     .controlSize(.small)
@@ -499,22 +673,16 @@ struct Dashboard: View {
     }
 
     private var remoteSyncButton: some View {
-        let sources: [StatusSyncSource] = [.folders, .database, .polaris]
-        let projects = snapshot?.projects ?? []
-        let targets = sources.flatMap { source in
-            projects.filter { $0.supportsSyncSource(source) }.map { project in
-                StatusSyncTarget(projectUID: project.uid, projectName: project.name, source: source)
-            }
-        }
+        let targets = snapshot?.statusSyncTargets() ?? []
         return Button {
             statusSync.refreshAll(targets)
         } label: {
-            Label("Sync remote", systemImage: "arrow.triangle.2.circlepath")
+            Label("Check now", systemImage: "arrow.clockwise")
         }
         .buttonStyle(.bordered)
         .disabled(targets.isEmpty || statusSync.batch?.isRunning == true || !statusSync.operations.isEmpty)
-        .help(targets.isEmpty ? "No registered projects support remote status sync" :
-                "Sync remote pool database and simulation statuses")
+        .help(targets.isEmpty ? "No registered projects support remote status checks" :
+                "Check supported remote simulations now. The app also checks active runs every hour.")
     }
 
     private func remoteSyncSummary(_ batch: StatusSyncBatch) -> some View {
@@ -559,6 +727,9 @@ struct Dashboard: View {
                         .help("Project activity comes from Datamak records. This app checks the local registry.")
                     Text("·").accessibilityHidden(true)
                 }
+                Button("Restart", action: onRestart)
+                    .buttonStyle(.borderless)
+                    .help("Quit and reopen this Datamak Lite app")
                 Button("Hide", action: onHide)
                     .buttonStyle(.borderless)
                     .help("Hide the panel and keep Datamak running")
@@ -597,177 +768,227 @@ struct Dashboard: View {
     }
 
     private func projectsView(_ snapshot: Snapshot) -> some View {
-        let alerts = snapshot.alerts
-        let projects = snapshot.projects
-        let projectUIDs = Set(projects.map(\.uid))
-        let standaloneAlerts = alerts.filter { alert in
-            guard let uid = alert.projectUid else { return true }
-            return !projectUIDs.contains(uid)
-        }
-        let visibleAlerts = filter == .review ? standaloneAlerts : Array(standaloneAlerts.prefix(2))
-        let reviewProjects = Set(projects.filter { project in
-            project.needsReview(in: alerts, statusChecks: statusSync.results[project.uid])
-        }.map(\.uid))
-        let visible = projects.filter { project in
-            switch filter {
-            case .all: true
-            case .running: (project.running ?? 0) > 0
-            case .pending: (project.pending ?? 0) > 0
-            case .review: reviewProjects.contains(project.uid)
-            case .completed: project.state == "completed"
+        let projects = snapshot.projects.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            if projects.isEmpty {
+                Text("No Datamak Lite projects are registered.")
+                    .font(.callout).foregroundStyle(.secondary).padding(12)
+                ForEach(snapshot.alerts) { alertRow($0) }
             }
-        }
-        return VStack(alignment: .leading, spacing: 13) {
-            VStack(alignment: .leading, spacing: 6) {
-                sectionTitle("Project counts")
-                HStack(spacing: 8) {
-                    counter("Running", snapshot.runningProjects, icon: "play.circle", color: accent, filter: .running)
-                    counter("Pending", snapshot.pendingProjects, icon: "clock", color: blue, filter: .pending)
-                    counter("To review", reviewProjects.count, icon: "exclamationmark.circle", color: amber, filter: .review)
-                    counter("Completed", snapshot.completedProjects, icon: "checkmark.circle", color: .secondary, filter: .completed)
-                }
-            }
-            .accessibilityElement(children: .contain)
-
-            if !isDemo, statusSync.polarisConnected, projects.contains(where: \.supportsPolarisStatusSync) {
-                Label("Polaris connected", systemImage: "link")
-                    .font(.caption)
-                    .foregroundStyle(accent)
-                    .help("Expand a Polaris project to check its PBS status.")
-            }
-
-            if !visibleAlerts.isEmpty && (filter == .all || filter == .review) {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        sectionTitle("Needs attention")
-                        Spacer()
-                        if visibleAlerts.count < standaloneAlerts.count {
-                            Button("See all \(standaloneAlerts.count)") { filter = .review }
-                                .font(.caption)
-                                .buttonStyle(.borderless)
-                        }
-                    }
-                    VStack(spacing: 0) {
-                        ForEach(visibleAlerts) { alert in
-                            if alert.id != visibleAlerts.first?.id { rowDivider }
-                            alertRow(alert)
-                        }
-                    }
-                    .background(attentionFill, in: RoundedRectangle(cornerRadius: 10))
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    sectionTitle(filter.listTitle)
-                    Spacer()
-                    Text(visible.count.formatted())
-                        .monospacedDigit()
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if filter != .all {
-                        Button("Show all") { filter = .all }
-                            .font(.caption)
-                            .buttonStyle(.borderless)
-                    }
-                }
-                if visible.isEmpty {
-                    Text(projects.isEmpty ? "No Datamak Lite projects are registered." : "No projects in this view.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .padding(12)
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(visible) { project in
-                            if project.id != visible.first?.id { rowDivider }
-                            projectItem(project, alerts: alerts, needsReview: reviewProjects.contains(project.uid))
-                        }
-                    }
-                    .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
-                }
-            }
-        }
-        .task(id: presentation) {
-            if !isDemo, projects.contains(where: \.supportsPolarisStatusSync) {
-                statusSync.probePolarisConnection()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if !isDemo, projects.contains(where: \.supportsPolarisStatusSync) {
-                statusSync.probePolarisConnection()
-            }
-        }
-    }
-
-    private func projectItem(_ project: ProjectSnapshot, alerts: [SnapshotAlert], needsReview: Bool) -> some View {
-        let expanded = expandedProject == project.uid
-        let related = alerts.filter { $0.projectUid == project.uid }
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
+            ForEach(projects) { project in
+                if project.id != projects.first?.id { rowDivider }
                 Button {
-                    expandedProject = expanded ? nil : project.uid
-                    simulationKind = nil
-                    simulationFilter = filter == .review ? .review : .all
+                    detail = .project(project.uid)
                     expandedSimulation = nil
                     expandedPool = nil
-                    reviewingPool = nil
-                    reviewingSimulation = nil
+                    simulationFilter = .all
+                    simulationKind = nil
                 } label: {
-                    projectRow(project, alerts: related, expanded: expanded, needsReview: needsReview)
+                    catalogRow(project.name, icon: "folder", trailing: project.state == "unavailable" ? "Unavailable" : nil)
                 }
                 .buttonStyle(.plain)
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                if !isDemo {
-                    projectCheckMenu(project)
-                }
-            }
-            .background(needsReview ? attentionFill : .clear, in: RoundedRectangle(cornerRadius: 10))
-            if expanded {
-                rowDivider
-                projectDetails(project, alerts: related)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 9)
-                    .background(expandedProjectFill, in: RoundedRectangle(cornerRadius: 8))
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 4)
             }
         }
+        .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private func projectDetails(_ project: ProjectSnapshot, alerts: [SnapshotAlert]) -> some View {
-        let results = statusSync.results[project.uid] ?? [:]
-        return VStack(alignment: .leading, spacing: 8) {
-            if let simulations = project.simulations {
-                projectSimulations(simulations, project: project)
+    private func projectCatalog(_ project: ProjectSnapshot, in snapshot: Snapshot) -> some View {
+        let catalog = Dictionary(grouping: project.catalog ?? [], by: \.category)
+        let categories = ["Figures", "Analyses", "Slides & presentations", "Papers & documents",
+                          "Inputs", "Datasets & restarts", "Pools", "Other records"]
+        let simulationCount = (project.simulations ?? []).count
+        return VStack(alignment: .leading, spacing: 11) {
+            Text(project.name).font(.title2.weight(.semibold))
+            if let message = project.message {
+                Text(message).font(.callout).foregroundStyle(.secondary)
             }
-            DisclosureGroup("Details") {
+            if project.state != "unavailable" {
+                VStack(spacing: 0) {
+                    Button {
+                        detail = .projectObjects(project.uid, "Simulations")
+                    } label: {
+                        catalogRow("Simulations", icon: "waveform", trailing: simulationCount.formatted())
+                    }
+                    .buttonStyle(.plain)
+                    ForEach(categories, id: \.self) { category in
+                        if let objects = catalog[category] {
+                            rowDivider
+                            Button {
+                                detail = .projectObjects(project.uid, category)
+                            } label: {
+                                catalogRow(category, icon: catalogIcon(category), trailing: objects.count.formatted())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
+            }
+            DisclosureGroup("Project details") {
                 VStack(alignment: .leading, spacing: 8) {
-                    detailLine("Running", project.running?.formatted() ?? "Unknown")
-                    detailLine("Pending", project.pending?.formatted() ?? "Unknown")
-                    if let successful = project.successful, let dismissed = project.dismissed {
-                        detailLine("Successful", successful.formatted())
-                        detailLine("Dismissed", dismissed.formatted())
-                    }
-                    if let count = project.attention, count > 0 { detailLine("Recorded issues", count.formatted()) }
                     if let date = displayDate(project.updatedAt) { detailLine("Last record update", date) }
-                    if let date = displayDate(project.checkedAt) { detailLine("Last status observation", date) }
-                    ForEach(alerts) { alert in
-                        alertRow(alert)
-                    }
+                    if let path = project.databasePath { pathLine("Project database", path) }
+                    if let path = project.profilePath { pathLine("Project profile", path) }
+                    ForEach(snapshot.alerts.filter { $0.projectUid == project.uid }) { alertRow($0) }
+                    if !isDemo { projectCheckMenu(project) }
                     ForEach(StatusSyncSource.allCases, id: \.self) { source in
-                        if let result = results[source] {
+                        if let result = statusSync.results[project.uid]?[source] {
                             statusSyncResult(result, projectUID: project.uid, source: source,
                                              canConnect: !statusCheckRunning(project))
                         }
                     }
-                    if let path = project.databasePath { pathLine("Project database", path) }
-                    if let path = project.profilePath { pathLine("Project profile", path) }
                 }
                 .padding(.top, 6)
             }
             .font(.caption)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func catalogRow(_ title: String, icon: String, trailing: String?) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: icon).foregroundStyle(accent).frame(width: 18)
+            Text(title).font(.system(size: 13, weight: .medium)).lineLimit(2)
+            Spacer(minLength: 6)
+            if let trailing { Text(trailing).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
+            projectChevron(false)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    private func catalogIcon(_ category: String) -> String {
+        switch category {
+        case "Figures": "chart.xyaxis.line"
+        case "Slides & presentations": "rectangle.on.rectangle"
+        case "Papers & documents": "doc.richtext"
+        case "Analyses": "chart.bar.xaxis"
+        case "Datasets & restarts": "cylinder"
+        case "Pools": "square.grid.2x2"
+        default: "doc"
+        }
+    }
+
+    private func simulationsView(_ snapshot: Snapshot) -> some View {
+        let feed = snapshot.simulationFeed
+        let projects = snapshot.projects.filter { !($0.simulations ?? []).isEmpty }
+        let projectChoices = projects.map { ChecklistChoice(id: $0.uid, name: $0.name) }.sorted(by: ChecklistChoice.byName)
+        let scopedFeed = feedFilters.projects.map { snapshot.simulationFeed(in: $0) } ?? feed
+        let matching = scopedFeed.filter { feedFilter.includes($0.run) && feedFilters.includes($0) }
+        let visible = matching.filter { newCompletions.contains($0.id) }
+            + matching.filter { !newCompletions.contains($0.id) }
+        let projectLabel = feedFilters.projects.map { "Projects (\($0.count.formatted()))" } ?? "Projects"
+        let advancedLabel = feedFilters.advancedCount == 0 ? "Advanced" : "Advanced (\(feedFilters.advancedCount))"
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Picker("Status", selection: $feedFilter) {
+                    ForEach(FeedFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 123)
+                Button { showingProjectFilter.toggle() } label: {
+                    Label(projectLabel, systemImage: "folder")
+                }
+                .help("Filter simulations by project")
+                .disabled(projectChoices.isEmpty)
+                .popover(isPresented: $showingProjectFilter, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionTitle("Projects")
+                        FilterChecklist(options: projectChoices, selected: $feedFilters.projects)
+                    }
+                    .padding(12)
+                    .frame(width: 335)
+                }
+                Button { showingAdvancedFilters.toggle() } label: {
+                    Label(advancedLabel, systemImage: "line.3.horizontal.decrease")
+                }
+                .help("Filter by code, machine, or the date the run was last updated")
+                .popover(isPresented: $showingAdvancedFilters, arrowEdge: .bottom) {
+                    advancedFilters(feed)
+                }
+                Spacer()
+                if !isDemo { remoteSyncButton.labelStyle(.iconOnly) }
+            }
+            if !newCompletions.isEmpty {
+                HStack {
+                    Button {
+                        feedFilters = SimulationFeedFilters()
+                        feedFilter = .finished
+                    } label: {
+                        Label("\(newCompletions.count.formatted()) newly finished", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(Color.green)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show finished simulations from all projects")
+                    Spacer()
+                    Button("Mark seen", action: onAcknowledgeCompletions).buttonStyle(.borderless)
+                }
+                .font(.caption)
+            }
+            if visible.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(feed.isEmpty ? "No simulations are recorded." : "No simulations match these filters.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    if !feed.isEmpty {
+                        Button("Clear filters") {
+                            feedFilters = SimulationFeedFilters()
+                            feedFilter = .all
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .padding(12)
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(visible) { item in
+                        if item.id != visible.first?.id { rowDivider }
+                        simulationItem(item.run, project: item.project, inFeed: true)
+                    }
+                }
+                .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+    }
+
+    private func advancedFilters(_ feed: [SimulationEntry]) -> some View {
+        let codes = Set(feed.map(\.code)).map { ChecklistChoice(id: $0, name: $0) }.sorted(by: ChecklistChoice.byName)
+        let machines = Set(feed.map(\.machine)).map { ChecklistChoice(id: $0, name: $0) }.sorted(by: ChecklistChoice.byName)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    sectionTitle("Advanced filters")
+                    Spacer()
+                    if feedFilters.advancedCount > 0 {
+                        Button("Reset") {
+                            feedFilters.codes = nil
+                            feedFilters.machines = nil
+                            feedFilters.useDateRange = false
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                DisclosureGroup("Code · \(feedFilters.codes?.count.formatted() ?? "All")") {
+                    FilterChecklist(options: codes, selected: $feedFilters.codes)
+                        .padding(.top, 6)
+                }
+                DisclosureGroup("Machine · \(feedFilters.machines?.count.formatted() ?? "All")") {
+                    FilterChecklist(options: machines, selected: $feedFilters.machines)
+                        .padding(.top, 6)
+                }
+                Divider()
+                Toggle("Limit last-updated dates", isOn: $feedFilters.useDateRange)
+                    .toggleStyle(.checkbox)
+                if feedFilters.useDateRange {
+                    DatePicker("From", selection: $feedFilters.dateFrom, in: ...feedFilters.dateThrough,
+                               displayedComponents: .date)
+                    DatePicker("Through", selection: $feedFilters.dateThrough, in: feedFilters.dateFrom...,
+                               displayedComponents: .date)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(width: 320, height: 280)
     }
 
     private func projectSimulations(_ simulations: [ProjectSimulation], project: ProjectSnapshot) -> some View {
@@ -974,20 +1195,31 @@ struct Dashboard: View {
         .background(panelFill, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func simulationItem(_ simulation: ProjectSimulation, project: ProjectSnapshot) -> some View {
-        let expanded = expandedSimulation == simulation.uid
+    private func simulationItem(_ simulation: ProjectSimulation, project: ProjectSnapshot, inFeed: Bool = false) -> some View {
+        let key = project.simulationKey(simulation.uid)
+        let expanded = expandedSimulation == key
+        let isNew = inFeed && newCompletions.contains(key)
         return VStack(alignment: .leading, spacing: 0) {
             Button {
-                expandedSimulation = expanded ? nil : simulation.uid
+                expandedSimulation = expanded ? nil : key
                 reviewingSimulation = nil
                 reviewingPool = nil
             } label: {
-                simulationRow(simulation, expanded: expanded)
+                simulationRow(simulation, expanded: expanded, project: inFeed ? project.name : nil, isNew: isNew)
             }
             .buttonStyle(.plain)
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .background(isNew ? Color.green.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
             if expanded {
-                simulationDetails(simulation)
+                if simulation.details?.relatedUids?.isEmpty == false {
+                    relatedCatalog(simulation, in: project)
+                    DisclosureGroup("Run details") { simulationDetails(simulation) }
+                        .font(.caption)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                } else {
+                    simulationDetails(simulation)
+                }
                 if !isDemo, let database = project.databasePath, let version = simulation.reviewVersion {
                     simulationReviewActions(simulation, project: project, database: database, version: version)
                 }
@@ -995,10 +1227,15 @@ struct Dashboard: View {
         }
     }
 
-    private func simulationRow(_ simulation: ProjectSimulation, expanded: Bool) -> some View {
+    private func simulationRow(_ simulation: ProjectSimulation, expanded: Bool,
+                               project: String? = nil, isNew: Bool = false) -> some View {
         let recordedStatus = simulation.status.trimmingCharacters(in: .whitespacesAndNewlines)
         let usesRecordedStatus = simulation.state == "attention" || simulation.state == "other"
-        let title: String? = if simulation.disposition != nil {
+        let title: String? = if isNew {
+            "Newly finished"
+        } else if simulation.isFinished && project != nil {
+            "Finished"
+        } else if simulation.disposition != nil {
             "Dismissed"
         } else if simulation.staleActivity == true {
             "Stale status"
@@ -1016,10 +1253,12 @@ struct Dashboard: View {
             (simulation.staleActivity == true ? "attention" : simulation.state)
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(simulation.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Text(simulation.name).font(.system(size: 12, weight: .medium)).lineLimit(project == nil ? 1 : 2)
                     .help(simulation.name)
-                if let kind = simulation.kind {
-                    Text(kind).font(.caption2).foregroundStyle(.secondary)
+                let subtitle = [project, simulation.kind, project == nil ? nil : displayDate(simulation.details?.touchedAt, includeTime: true)]
+                    .compactMap { $0 }.joined(separator: " · ")
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
             Spacer(minLength: 4)
@@ -1031,9 +1270,92 @@ struct Dashboard: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .frame(height: Self.simulationRowHeight)
+        .frame(minHeight: project == nil ? Self.simulationRowHeight : 46)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func relatedCatalog(_ simulation: ProjectSimulation, in project: ProjectSnapshot) -> some View {
+        if let related = simulation.details?.relatedUids, !related.isEmpty {
+            let ids = Set(related)
+            let projects = snapshot?.projects.filter { $0.simulationKey(simulation.uid) == project.simulationKey(simulation.uid) } ?? [project]
+            let objects = Dictionary((projects.flatMap { $0.catalog ?? [] }).filter { ids.contains($0.uid) }.map { ($0.uid, $0) },
+                                     uniquingKeysWith: { first, _ in first })
+            let groups = Dictionary(grouping: related.compactMap { objects[$0] }, by: \.category)
+            ForEach(["Figures", "Slides & presentations", "Papers & documents", "Analyses"], id: \.self) { category in
+                if let items = groups[category] {
+                    DisclosureGroup("\(category) (\(items.count.formatted()))") {
+                        catalogList(items)
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                }
+            }
+        }
+    }
+
+    private func catalogList(_ objects: [ProjectCatalogObject]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(objects) { object in
+                if object.id != objects.first?.id { rowDivider }
+                HStack(alignment: .top, spacing: 8) {
+                    DisclosureGroup {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let path = object.path { catalogFile("Recorded location", path) }
+                            ForEach(object.files.filter { $0.path != object.path }) { file in
+                                catalogFile(file.kind.replacingOccurrences(of: "_", with: " ").capitalized, file.path)
+                            }
+                            if object.files.isEmpty && object.path == nil {
+                                Text("No file path recorded.").foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.caption)
+                        .padding(.top, 6)
+                    } label: {
+                        Text(object.name).font(.system(size: 12, weight: .medium)).lineLimit(2)
+                    }
+                    if let url = primaryCatalogURL(object) {
+                        openCatalogFile(url, title: object.name)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+            }
+        }
+        .background(panelFill, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func primaryCatalogURL(_ object: ProjectCatalogObject) -> URL? {
+        ([object.path].compactMap { $0 } + object.files.map(\.path)).lazy.compactMap(viewableFile).first
+    }
+
+    private func catalogFile(_ title: String, _ path: String) -> some View {
+        HStack(alignment: .top) {
+            pathLine(title, path)
+            Spacer(minLength: 5)
+            if let url = viewableFile(path) { openCatalogFile(url, title: title) }
+        }
+    }
+
+    private func viewableFile(_ path: String) -> URL? {
+        if let url = URL(string: path), url.scheme == "https", url.host != nil { return url }
+        guard path.hasPrefix("/") else { return nil }
+        let url = URL(fileURLWithPath: path)
+        let extensions = ["pdf", "png", "jpg", "jpeg", "svg", "webp", "html", "htm", "ppt", "pptx", "key", "odp", "docx"]
+        return extensions.contains(url.pathExtension.lowercased()) && FileManager.default.fileExists(atPath: path) ? url : nil
+    }
+
+    private func openCatalogFile(_ url: URL, title: String) -> some View {
+        Button {
+            NSWorkspace.shared.open(url)
+        } label: {
+            Image(systemName: "arrow.up.right.square").foregroundStyle(accent)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open \(title)")
+        .help("Open \(url.lastPathComponent)")
     }
 
     private func simulationDetails(_ simulation: ProjectSimulation) -> some View {
@@ -1221,9 +1543,36 @@ struct Dashboard: View {
         .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
     }
 
+    private func detailBackLabel(_ detail: Detail) -> String {
+        if case .projectObjects = detail { return "Project" }
+        return tab.rawValue
+    }
+
     @ViewBuilder
     private func detailContent(_ detail: Detail, in snapshot: Snapshot) -> some View {
         switch detail {
+        case .project(let uid):
+            if let project = snapshot.projects.first(where: { $0.uid == uid }) {
+                projectCatalog(project, in: snapshot)
+            } else {
+                Text("This project is unavailable.").foregroundStyle(.secondary)
+            }
+        case .projectObjects(let uid, let category):
+            if let project = snapshot.projects.first(where: { $0.uid == uid }) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(category).font(.title2.weight(.semibold))
+                    Text(project.name).font(.caption).foregroundStyle(.secondary)
+                }
+                if category == "Simulations" {
+                    projectSimulations(project.simulations ?? [], project: project)
+                } else {
+                    catalogList((project.catalog ?? []).filter { $0.category == category }.sorted {
+                        $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                    })
+                }
+            } else {
+                Text("This project is unavailable.").foregroundStyle(.secondary)
+            }
         case .machine(let id):
             if let machine = snapshot.machines.first(where: { $0.id == id }) {
                 HStack {
@@ -1366,93 +1715,6 @@ struct Dashboard: View {
             projectUID: projectUID, source: source,
             message: source == .polaris ? message : "\(message) Renew your NERSC SSH certificate with sshproxy if needed."
         )
-    }
-
-    private func counter(_ name: String, _ value: Int, icon: String, color: Color, filter target: ProjectFilter) -> some View {
-        let selected = filter == target
-        return Button {
-            filter = selected ? .all : target
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Image(systemName: icon).foregroundStyle(color)
-                    Text(name).foregroundStyle(.secondary)
-                }
-                .font(.system(size: 11, weight: .medium))
-                .lineLimit(1)
-                Text(value.formatted())
-                    .font(.system(size: 25, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 8)
-            .background(color.opacity(selected ? 0.18 : 0.085), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(color.opacity(selected ? 0.5 : 0), lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(name) projects")
-        .accessibilityValue(value.formatted())
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func projectRow(_ project: ProjectSnapshot, alerts: [SnapshotAlert],
-                             expanded: Bool, needsReview: Bool) -> some View {
-        HStack(spacing: 8) {
-            if needsReview {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(amber)
-                    .accessibilityLabel("Needs attention")
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(project.name)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                Text(activity(project))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                if needsReview, let reason = projectReviewSummary(project, alerts: alerts) {
-                    Text(reason)
-                        .font(.system(size: 11))
-                        .foregroundStyle(amber)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-            }
-            Spacer(minLength: 4)
-            statusPill(displayedStatus(project))
-            projectChevron(expanded)
-        }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .contentShape(Rectangle())
-    }
-
-    private func projectReviewSummary(_ project: ProjectSnapshot, alerts: [SnapshotAlert]) -> String? {
-        var reasons: [String] = []
-        if let stale = project.stale, stale > 0 {
-            reasons.append("\(stale.formatted()) stale \(project.countKind ?? "records")")
-        }
-        if let count = project.attention, count > 0 {
-            reasons.append("\(count.formatted()) to review")
-        }
-        if let results = statusSync.results[project.uid] {
-            for source in StatusSyncSource.allCases {
-                guard project.supportsSyncSource(source), let result = results[source], result.needsReview else { continue }
-                if result.state == "connect_required" {
-                    reasons.append("\(source.machineName) sign-in needed")
-                } else if (project.stale ?? 0) == 0, let count = result.unverified ?? result.skipped, count > 0 {
-                    reasons.append("\(source.machineName) · \(count.formatted()) unverified")
-                } else if reasons.isEmpty {
-                    reasons.append("\(source.machineName) check needs review")
-                }
-            }
-        }
-        return reasons.isEmpty ? (alerts.first?.detail ?? project.message) : reasons.joined(separator: " · ")
     }
 
     private func alertRow(_ alert: SnapshotAlert) -> some View {
@@ -1926,36 +2188,6 @@ struct Dashboard: View {
         }
     }
 
-    private func displayedStatus(_ project: ProjectSnapshot) -> String {
-        switch filter {
-        case .running where (project.running ?? 0) > 0: "running"
-        case .pending where (project.pending ?? 0) > 0: "pending"
-        default: project.state
-        }
-    }
-
-    private func activity(_ project: ProjectSnapshot) -> String {
-        var counts: [String] = []
-        if filter != .pending, let running = project.running, running > 0 {
-            counts.append("\(running.formatted()) running")
-        }
-        if filter != .running, let pending = project.pending, pending > 0 {
-            counts.append("\(pending.formatted()) pending")
-        }
-        if let successful = project.successful, successful > 0 { counts.append("\(successful.formatted()) successful") }
-        if let dismissed = project.dismissed, dismissed > 0 { counts.append("\(dismissed.formatted()) dismissed") }
-        if project.successful == nil, project.state == "completed", let completed = project.completed, completed > 0 {
-            counts.append("\(completed.formatted()) completed")
-        }
-        let parts = filter.focusesActivity ? counts + project.machines : project.machines + counts
-        if parts.isEmpty {
-            if project.state == "unavailable" { return "Project records unavailable" }
-            if let completed = project.completed, completed > 0 { return "\(completed) completed" }
-            return "Activity unrecorded"
-        }
-        return parts.joined(separator: " · ")
-    }
-
     private func statusPill(_ state: String, title: String? = nil) -> some View {
         let label: String
         let color: Color
@@ -1979,11 +2211,6 @@ struct Dashboard: View {
 
     private var panelFill: Color {
         scheme == .dark ? .white.opacity(0.055) : .black.opacity(0.035)
-    }
-
-    private var expandedProjectFill: Color {
-        scheme == .dark ? Color(red: 0.97, green: 0.94, blue: 0.87).opacity(0.11) :
-            Color(red: 1, green: 0.99, blue: 0.96)
     }
 
     private var rowDivider: some View { Divider().padding(.horizontal, 11) }

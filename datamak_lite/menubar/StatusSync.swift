@@ -79,13 +79,6 @@ struct StatusSyncResult: Decodable {
     let recorded: Int?
     let unreadablePools: Int?
 
-    var needsReview: Bool {
-        if (unverified ?? skipped ?? 0) > 0 || (unreadablePools ?? 0) > 0 { return true }
-        // Folder and PBS checks report zero candidates explicitly when there is no work to verify.
-        if state == "unavailable", checked == 0, unverified == 0 { return false }
-        return state != "applied"
-    }
-
     init(error: Error, source: StatusSyncSource) {
         state = "unavailable"
         message = error.localizedDescription
@@ -106,12 +99,10 @@ struct StatusSyncResult: Decodable {
 final class StatusSyncStore: ObservableObject {
     @Published private(set) var results: [String: [StatusSyncSource: StatusSyncResult]] = [:]
     @Published private(set) var operations: [String: StatusSyncSource] = [:]
-    @Published private(set) var polarisConnected = false
     @Published private(set) var batch: StatusSyncBatch?
     @Published private(set) var isSavingReview = false
     @Published private(set) var reviewError: String?
 
-    private struct ConnectionResult: Decodable { let state: String }
     private struct ReviewRequest: Encodable {
         let runUid: String?
         let poolUid: String?
@@ -120,7 +111,6 @@ final class StatusSyncStore: ObservableObject {
         let decision: String
         let note: String
     }
-    private var checkingPolarisConnection = false
     private let script: URL?
     private let python: String
     private let liteRoot: String
@@ -224,28 +214,8 @@ final class StatusSyncStore: ObservableObject {
                     result = StatusSyncResult(error: error, source: source)
                 }
                 self.results[projectUID, default: [:]][source] = result
-                if source == .polaris, result.state == "connect_required" {
-                    self.polarisConnected = false
-                }
                 if (result.recorded ?? 0) > 0 { self.onRecorded() }
                 completion?(result)
-            }
-        }
-    }
-
-    func probePolarisConnection() {
-        guard !checkingPolarisConnection else { return }
-        checkingPolarisConnection = true
-        let script = self.script
-        let python = self.python
-        let liteRoot = self.liteRoot
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let result = try? Self.run(ConnectionResult.self, action: "connection", source: .polaris,
-                                       script: script, python: python, liteRoot: liteRoot, timeout: 15)
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.checkingPolarisConnection = false
-                self.polarisConnected = result?.state == "connected"
             }
         }
     }

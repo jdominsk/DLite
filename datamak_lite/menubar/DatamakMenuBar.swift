@@ -96,6 +96,7 @@ private final class MenuBarState: ObservableObject {
     @Published var isRefreshing = false
     @Published var lastChecked: Date?
     @Published var hasChanges = false
+    @Published var newCompletions: Set<SimulationKey> = []
     @Published var archiveQueueReadError: String?
     @Published var presentation = 0
 }
@@ -105,6 +106,8 @@ private struct MenuBarContent: View {
     let isDemo: Bool
     let onRefresh: () -> Void
     let onHide: () -> Void
+    let onRestart: () -> Void
+    let onAcknowledgeCompletions: () -> Void
     let archiveQueue: ArchiveQueue
     let remoteQuotas: RemoteQuotaStore
     let statusSync: StatusSyncStore
@@ -113,7 +116,8 @@ private struct MenuBarContent: View {
     var body: some View {
         Dashboard(snapshot: state.snapshot, error: state.error, isRefreshing: state.isRefreshing,
                   isDemo: isDemo, lastChecked: state.lastChecked, hasChanges: state.hasChanges,
-                  onRefresh: onRefresh, onHide: onHide, archiveQueue: archiveQueue,
+                  newCompletions: state.newCompletions, onAcknowledgeCompletions: onAcknowledgeCompletions,
+                  onRefresh: onRefresh, onHide: onHide, onRestart: onRestart, archiveQueue: archiveQueue,
                   archiveQueueReadError: state.archiveQueueReadError, remoteQuotas: remoteQuotas,
                   statusSync: statusSync, presentation: state.presentation, resizePanel: resizePanel)
     }
@@ -135,10 +139,12 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     private var updateMenuItem: NSMenuItem?
     private var updateInProgress = false
     private var installer: Process?
+    private var restartProcess: Process?
     private let popover = NSPopover()
     private var statusItem: NSStatusItem?
     private var dashboardWindow: NSWindow?
     private var pollTimer: Timer?
+    private var simulationCheckTimer: Timer?
     private var pendingQuotaRefresh = false
     private var pendingStatusSyncRefresh = false
     private var seenSnapshot: Snapshot?
@@ -153,6 +159,10 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             self?.refreshFromDashboard()
         }, onHide: { [weak self] in
             self?.hideDashboard()
+        }, onRestart: { [weak self] in
+            self?.restartApp()
+        }, onAcknowledgeCompletions: { [weak self] in
+            self?.acknowledgeCompletions()
         }, archiveQueue: archiveQueue, remoteQuotas: remoteQuotas, statusSync: statusSync,
            resizePanel: opensWindow ? nil : { [weak self] delta in self?.resizePopover(by: delta) })
         let controller = NSHostingController(rootView: content)
@@ -191,10 +201,16 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         refresh()
         pollTimer = Timer.scheduledTimer(timeInterval: 60, target: self, selector: #selector(refresh),
                                          userInfo: nil, repeats: true)
+        if !reader.isDemo {
+            simulationCheckTimer = Timer.scheduledTimer(timeInterval: 3600, target: self,
+                                                        selector: #selector(checkActiveSimulations),
+                                                        userInfo: nil, repeats: true)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         pollTimer?.invalidate()
+        simulationCheckTimer?.invalidate()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -214,6 +230,39 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             dashboardWindow?.orderOut(nil)
         } else {
             popover.performClose(nil)
+        }
+    }
+
+    private func restartApp() {
+        guard restartProcess == nil, installer == nil else { return }
+        guard let executable = Bundle.main.executableURL,
+              FileManager.default.isExecutableFile(atPath: executable.path) else {
+            showAppMessage("The app bundle could not be found. Build Datamak Lite again and reopen it.",
+                           title: "Couldn’t restart Datamak Lite")
+            return
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // LaunchServices can reactivate this process if it receives the request before we exit.
+        process.arguments = ["-c", """
+            remaining=150
+            while kill -0 "$1" 2>/dev/null; do
+                if [ "$remaining" -eq 0 ]; then exit 1; fi
+                remaining=$((remaining - 1))
+                /bin/sleep 0.1
+            done
+            exec /usr/bin/open -a "$2"
+            """, "datamak-restart", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundleURL.path]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            restartProcess = process
+            NSApp.terminate(nil)
+        } catch {
+            showAppMessage(error.localizedDescription, title: "Couldn’t restart Datamak Lite")
         }
     }
 
@@ -287,6 +336,16 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         refresh()
     }
 
+    @objc private func checkActiveSimulations() {
+        guard let snapshot = state.snapshot else { return }
+        statusSync.refreshAll(snapshot.statusSyncTargets(activeOnly: true))
+    }
+
+    private func acknowledgeCompletions() {
+        state.newCompletions.removeAll()
+        updateStatusItem()
+    }
+
     @objc private func refresh() {
         checkForUpdates(manual: false)
         guard !state.isRefreshing else { return }
@@ -354,8 +413,8 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
                 self.setUpdateInProgress(false)
                 if manual {
                     switch result {
-                    case .success(let update): self.showUpdateMessage(update.message)
-                    case .failure(let error): self.showUpdateMessage(error.localizedDescription)
+                    case .success(let update): self.showAppMessage(update.message)
+                    case .failure(let error): self.showAppMessage(error.localizedDescription)
                     }
                 }
             }
@@ -374,7 +433,7 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
                     NSApp.terminate(nil)
                 case .failure(let error):
                     self.setUpdateInProgress(false)
-                    self.showUpdateMessage(error.localizedDescription)
+                    self.showAppMessage(error.localizedDescription)
                 }
             }
         }
@@ -386,9 +445,9 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         updateStatusItem()
     }
 
-    private func showUpdateMessage(_ message: String) {
+    private func showAppMessage(_ message: String, title: String = "Datamak Lite Updates") {
         let alert = NSAlert()
-        alert.messageText = "Datamak Lite Updates"
+        alert.messageText = title
         alert.informativeText = message
         alert.addButton(withTitle: "OK")
         if let dashboardWindow, dashboardWindow.isVisible, dashboardWindow.attachedSheet == nil {
@@ -403,6 +462,10 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         state.isRefreshing = false
         switch result {
         case .success(let snapshot):
+            if let previousSnapshot = state.snapshot, !reader.isDemo {
+                state.newCompletions.formUnion(snapshot.newlyFinishedSimulationKeys(since: previousSnapshot))
+                state.newCompletions.formIntersection(snapshot.finishedSimulationKeys)
+            }
             let previous = seenSnapshot ?? snapshot
             seenSnapshot = previous
             let before = projectContent(previous)
@@ -453,19 +516,25 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         guard let button = statusItem?.button else { return }
         let requiresAttention = state.error != nil || state.snapshot?.hasAttention == true
         let updateReady = appUpdate?.pendingApp != nil
-        button.image = statusImage(requiresAttention: requiresAttention, hasChanges: state.hasChanges || updateReady)
+        let newlyFinished = state.newCompletions.count
+        button.image = statusImage(requiresAttention: requiresAttention, hasChanges: state.hasChanges || updateReady,
+                                   newlyFinished: newlyFinished > 0)
 
         var tooltip = [appUpdate == nil ? "Datamak Lite · Developer" : "Datamak Lite · User"]
         if state.error != nil {
             tooltip.append("Local refresh failed. Open Datamak for details.")
         } else if let snapshot = state.snapshot {
-            tooltip.append("Recorded projects · \(snapshot.runningProjects) running · \(snapshot.pendingProjects) pending")
+            let simulations = snapshot.simulationFeed
+            let running = simulations.filter { $0.run.state == "running" }.count
+            let pending = simulations.filter { $0.run.state == "pending" }.count
+            tooltip.append("Simulations · \(running) running · \(pending) pending")
             if snapshot.hasAttention {
                 tooltip.append(snapshot.alerts.first?.title ?? "Some projects need review.")
             }
         } else {
             tooltip.append("Reading local project data…")
         }
+        if newlyFinished > 0 { tooltip.append("\(newlyFinished) newly finished") }
         if state.hasChanges {
             let names = changedProjectNames.prefix(2).joined(separator: ", ")
             tooltip.append(names.isEmpty ? "Datamak records changed" : "Updated: \(names)")
@@ -478,10 +547,11 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     }
 }
 
-private func statusImage(requiresAttention: Bool, hasChanges: Bool) -> NSImage {
+private func statusImage(requiresAttention: Bool, hasChanges: Bool, newlyFinished: Bool) -> NSImage {
     let image = NSImage(size: NSSize(width: 26, height: 18), flipped: false) { _ in
-        NSColor.black.setStroke()
-        NSColor.black.setFill()
+        let color = newlyFinished ? NSColor.systemGreen : .black
+        color.setStroke()
+        color.setFill()
 
         // The torus and three pixels come from the Datamak mark.
         let torus = NSBezierPath()
@@ -514,6 +584,6 @@ private func statusImage(requiresAttention: Bool, hasChanges: Bool) -> NSImage {
         }
         return true
     }
-    image.isTemplate = true
+    image.isTemplate = !newlyFinished
     return image
 }

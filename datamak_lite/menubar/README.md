@@ -8,19 +8,15 @@ On macOS 14 or later with Python 3.10 or later and the Xcode Command Line Tools,
 ./datamak_lite/menubar/launch.sh
 ```
 
-Hover over the Datamak icon for a status summary, then click it to open the panel. A ring marks changes since your last visit. A dot signals something to review. Use **Hide** to dismiss the panel and keep Datamak running. Right-click the icon to find **Quit Datamak Lite**. The app checks the local catalog every minute while it runs. Click the dashboard’s refresh icon or press **⌘R** to reload local records and fetch quotas for the supported machines shown in **Storage**.
+Hover over the Datamak icon for a status summary, then click it to open the panel. The icon turns green when a previously recorded simulation finishes successfully. Use **Hide** to dismiss the panel and keep Datamak running. Right-click the icon to find **Quit Datamak Lite**. The app reloads the local catalog every minute. Click the dashboard’s refresh icon or press **⌘R** to reload it and fetch quotas for supported machines.
 
-Click **Sync remote** at the top right to update simulation statuses across
-supported registered projects. Datamak first checks eligible Perlmutter run
-folders and Slurm, then remote Perlmutter GX pool databases and registered
-Polaris PBS jobs. The dashboard reloads the local catalog as each check saves
-verified observations, even while other checks are running. The sync summary
-counts individual checks. The **To review** tile counts projects with catalog issues or
-unresolved remote checks. Expand a project for results from each source
-and the **Connect…** button when SSH sign-in is needed.
+After rebuilding Datamak Lite, use **Restart** beside **Hide** to quit and reopen the same app bundle.
 
-- **Projects** groups work under **Running**, **Pending**, **To review**, and **Completed**. The highlighted row states what needs review. Expand it to see simulations in the same scroll area, with status and simulation-type filters. In **To review**, the simulation list opens on **Needs review**. The row's **Check status** menu runs available checks. **Details** shows recorded counts, files, and check results.
-- **Storage** opens with each machine collapsed. Click **Filesystem** for quota details and remote runs or **Archives** for the archive records directly on that card. Measured archive volume can cover only part of the catalog.
+- **Projects** lists registered projects. Open one to browse its simulations, figures, analyses, presentations, papers, and other cataloged objects. Expand a simulation to see its files and linked results. Use the open button beside an available figure or document to view it.
+- **Simulations** lists runs across projects in reverse chronological order, with newly finished runs highlighted first. Choose a status and use **Projects** to adjust the visible projects. **All** selects every project and **Only** selects the project on that row. **Advanced** filters by code, machine, or an inclusive range of last-updated dates. **Mark seen** clears the completion highlights and green menu bar icon.
+- **Storage & Archives** shows quota, remote run, and archive records by machine. Click **Filesystem** or **Archives** to expand the relevant records.
+
+The app checks supported active Perlmutter and Polaris runs once an hour while it is open. Choose **Check now** in **Simulations** to run the remote checks on demand. The app refreshes the local catalog as verified observations are saved. Use the check details and **Connect…** when SSH sign-in is needed.
 
 Click the refresh icon beside a machine in **Storage** to query its quota.
 Datamak uses the existing SSH configuration and shares an authenticated connection
@@ -94,7 +90,7 @@ Choose **Verify simulation folders** to check simulations recorded as running or
 
 Both checks save verified observations to the local catalog and refresh the project when they finish. Open **Details** and expand the saved changes to see each old and new status. Hover over a change to see the evidence. The remote checks read metadata on Perlmutter and return only status metadata.
 
-On **Projects**, **Polaris connected** indicates an SSH connection the app can reuse. Choose **Check Polaris status** from the row's **Check status** menu to refresh runs with a current PBS job ID. Datamak checks the active queue and retained job history, then saves verified statuses automatically. Missing or ambiguous jobs count as unverified.
+In a project's **Project details**, choose **Check Polaris status** to refresh runs with a current PBS job ID. Datamak reuses an authenticated SSH connection to check the active queue and retained job history, then saves verified statuses automatically. Missing or ambiguous jobs count as unverified.
 
 Extend the same interface to Aurora. Use read-only accounting lookups for tracked jobs that have left the queue and flag mismatches for review. A scheduler reports the allocation or job, and a pool reports individual cases.
 

@@ -49,6 +49,16 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ### Datamak Lite app updates
 
+- [x] **Restart from the dashboard.** Reopen the same Datamak Lite bundle
+  after a local rebuild, once the current app has quit.
+- [x] **Filter the Simulations feed.** Combine status with a project checklist,
+  code, machine, and last-updated dates. Keep a shared run visible when any
+  selected project contains it and show it only once.
+- [x] **Separate project browsing from simulation activity.** Browse each
+  project's catalog by type and follow recorded links from runs to results.
+  The Simulations tab sorts by record activity and checks supported active
+  runs hourly. Newly observed successful completions highlight the run and
+  turn the menu bar icon green until acknowledged.
 - [x] **Use Projects throughout Datamak Lite.** Rename the dashboard,
   CLI, and new metadata formats. Preserve existing catalog IDs and direct
   membership during migration, with tests for older SQLite and JSON records.

@@ -12,6 +12,48 @@ from datamak_lite.menubar.snapshot import (
 )
 
 
+class ProjectCatalogTests(unittest.TestCase):
+    def test_catalog_scopes_listing_and_follows_downstream_results(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            database = root / "catalog.sqlite"
+            save_user_index({"schema_version": 1, "projects": [
+                {"uid": uid, "database": str(database)} for uid in ("first", "second")
+            ]}, root)
+            with LiteRepository(database) as repo:
+                for uid in ("first", "second"):
+                    repo.upsert_entity(uid=uid, type="project", name=uid)
+                for uid, kind, project in (
+                    ("run", "simulation", "first"), ("history", "history_file", "first"),
+                    ("analysis", "analysis", "first"), ("figure", "figure", "first"),
+                    ("slides", "presentation", "first"), ("other_run", "simulation", "second"),
+                    ("unrelated", "figure", "second"),
+                ):
+                    repo.upsert_entity(uid=uid, type=kind, name=uid)
+                    repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=project)
+                for source, relation, target in (
+                    ("run", "produces", "history"), ("analysis", "uses_history", "history"),
+                    ("figure", "plots", "analysis"), ("slides", "uses_figure", "figure"),
+                    ("analysis", "uses_input", "figure"), ("other_run", "uses_history", "history"),
+                    ("unrelated", "plots", "other_run"),
+                ):
+                    repo.add_relation(source_uid=source, relation_type=relation, target_uid=target)
+                repo.add_artifact(entity_uid="figure", kind="figure_png", path=str(root / "figure.png"))
+                repo.conn.execute("UPDATE entity SET created_at='2026-12-07 12:34:56', "
+                                  "updated_at='2026-12-08 12:34:56' WHERE uid='run'")
+                repo.conn.commit()
+
+            projects = {p["uid"]: p for p in local_snapshot(datetime.now(timezone.utc), root)["projects"]}
+            catalog = {item["uid"]: item for item in projects["first"]["catalog"]}
+            self.assertEqual(set(catalog), {"history", "analysis", "figure", "slides"})
+            self.assertEqual(catalog["figure"]["category"], "Figures")
+            self.assertEqual(catalog["figure"]["files"][0]["path"], str(root / "figure.png"))
+            self.assertEqual(catalog["slides"]["category"], "Slides & presentations")
+            run, = projects["first"]["simulations"]
+            self.assertEqual(run["details"]["related_uids"], ["analysis", "figure", "slides"])
+            self.assertEqual(run["details"]["touched_at"], "2026-12-08T12:34:56Z")
+
+
 class CompletedProjectTests(unittest.TestCase):
     def test_project_rollup_counts_explicitly_resolved_runs_without_changing_status(self):
         with TemporaryDirectory() as temp:
