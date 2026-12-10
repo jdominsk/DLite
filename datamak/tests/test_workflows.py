@@ -679,6 +679,61 @@ class GuiWorkflowTests(unittest.TestCase):
         self.assertIn("Equilibria", body)
         self.assertIn("No `data_origin` rows are available yet.", body)
 
+    def test_results_plot_picker_filters_before_limiting_runs_and_can_be_unfiltered(self) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.executescript(
+                """
+                CREATE TABLE gk_batch (id INTEGER PRIMARY KEY, batch_database_name TEXT, status TEXT);
+                INSERT INTO gk_batch VALUES (1, 'batch_demo.db', 'SYNCED');
+                CREATE TABLE gk_run (
+                    id INTEGER PRIMARY KEY,
+                    gk_input_id INTEGER,
+                    gk_batch_id INTEGER,
+                    input_name TEXT,
+                    status TEXT,
+                    gamma_max REAL
+                );
+                """
+            )
+            conn.executemany(
+                "INSERT INTO gk_run VALUES (?, 1, 1, ?, 'SUCCESS', 0.1)",
+                [(run_id, f"input_{run_id}.in") for run_id in range(1, 504)],
+            )
+        batch_root = Path(self.tmpdir.name) / "batch"
+        plots = batch_root / "plots" / "batch_demo"
+        plots.mkdir(parents=True)
+        growth_plot = plots / "input_1_growth_rate.png"
+        gamma_plot = plots / "input_2_gamma_vs_ky.png"
+        growth_plot.touch()
+        gamma_plot.touch()
+
+        url = f"/?db={self.db_path}&panel=results&results_plot_run=503"
+        with (
+            mock.patch("datamak.gui.app.BATCH_BASE_DIR", str(batch_root)),
+            mock.patch("datamak.gui.app.build_merged_monitor_report", return_value=None),
+            mock.patch("datamak.gui.app.get_gamma_max_status_report", return_value=None),
+        ):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            body = response.get_data(as_text=True)
+            options = body.split('<select id="results_plot_run"', 1)[1].split("</select>", 1)[0]
+            self.assertIn('<option value="1"', options)
+            self.assertRegex(options, r'<option value="2"\s+selected')
+            self.assertNotIn('<option value="503"', options)
+            self.assertRegex(body, r'id="results_with_plots"[^>]*\bchecked\b')
+            self.assertIn('/plots/batch_demo/input_2_gamma_vs_ky.png', body)
+
+            body = self.client.get(f"{url}&results_with_plots=0").get_data(as_text=True)
+            options = body.split('<select id="results_plot_run"', 1)[1].split("</select>", 1)[0]
+            self.assertRegex(options, r'<option value="503"\s+selected')
+            self.assertNotRegex(body, r'id="results_with_plots"[^>]*\bchecked\b')
+
+            growth_plot.unlink()
+            gamma_plot.unlink()
+            body = self.client.get(url).get_data(as_text=True)
+            self.assertIn("No cases with local figures match the current filters.", body)
+            self.assertRegex(body, r'id="results_with_plots"[^>]*\bchecked\b')
+
     def test_missing_db_renders_error_without_crashing(self) -> None:
         missing_db = Path(self.tmpdir.name) / "missing.db"
         response = self.client.get(f"/?db={missing_db}&panel=equilibria")
@@ -812,7 +867,23 @@ class GuiWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)
         self.assertIn("Workflow", body)
-        self.assertNotIn("Batch Monitor", body)
+        self.assertIn('data-workflow-current="monitor"', body)
+        self.assertNotIn('data-tab="monitor"', body)
+
+    def test_workflow_form_redirect_preserves_the_subtab_and_origin(self) -> None:
+        response = self.client.post(
+            "/update_status_bulk",
+            data={
+                "db": str(self.db_path),
+                "panel": "equilibria",
+                "origin_id": "4",
+                "workflow_tab": "launch",
+            },
+        )
+        params = parse_qs(urlparse(response.headers["Location"]).query)
+        self.assertEqual(params["panel"], ["equilibria"])
+        self.assertEqual(params["workflow_tab"], ["launch"])
+        self.assertEqual(params["origin_id"], ["4"])
 
     def test_legacy_schema_panel_aliases_to_database(self) -> None:
         response = self.client.get(f"/?db={self.db_path}&panel=schema")
@@ -1024,7 +1095,10 @@ class GuiWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)
-        self.assertIn("AI advisor:", body)
+        self.assertIn('aria-controls="ai-advisor-drawer"', body)
+        self.assertIn('id="ai-advisor-heading">AI Advisor</h2>', body)
+        self.assertLess(body.index('aria-label="Workflow steps"'), body.index('id="workflow-origin-picker"'))
+        self.assertIn('id="workflow-origin-label">Data origin</span>', body)
         self.assertIn("Tool-calling supervisor v1", body)
         self.assertIn("Supervisor tools used:", body)
         self.assertIn("get_origin_workflow_state", body)

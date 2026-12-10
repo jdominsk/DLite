@@ -32,144 +32,58 @@
     </div>
   </div>
 {% endif %}
-{% if origin_details and origin_details|length > 0 %}
-  <div class="equilibria-layout">
-    <div class="workflow-origin-advisor-grid">
-      <div class="chart-wrap">
-        <div class="chart-title equilibria-heading">Origin Registry</div>
-        <div class="panel-note" style="margin-bottom:8px;">
-          Select a data origin here and monitor its data below.
-        </div>
-        <form id="equilibria-origin-row-form" method="get" data-panel-fetch="equilibria" style="display:none;">
-          <input type="hidden" name="db" value="{{ db_path }}" />
-          <input type="hidden" name="panel" value="equilibria" />
-          <input id="equilibria-origin-row-input" type="hidden" name="origin_id" value="{{ selected_origin_details['id'] if selected_origin_details else '' }}" />
-          {% if equilibria_valid_only %}
-            <input type="hidden" name="equilibria_valid_only" value="1" />
-          {% endif %}
-        </form>
-        <div class="table-wrapper" style="margin-top:12px;">
-          <table class="equilibria-origin-table" aria-label="Origin registry">
-            <tbody>
-              {% for origin in origin_details %}
-                <tr
-                  class="equilibria-origin-row{% if selected_origin_details and origin['id'] == selected_origin_details['id'] %} selected{% endif %}"
-                  data-equilibria-origin-id="{{ origin['id'] }}"
-                  tabindex="0"
-                >
-                  <td>
-                    <span class="color-swatch" data-color="{{ origin['color'] if origin['color'] else data_origin_colors.get(origin['name'], '#1f77b4') }}"></span>
-                    {{ origin['name'] }}
-                  </td>
-                  <td class="cell-truncate" title="{{ origin['origin'] or '' }}">{{ origin['origin'] or "" }}</td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </div>
+<div class="equilibria-layout">
+  <nav class="subtab-bar workflow-tabs" aria-label="Workflow steps">
+    {% for step, label in workflow_tabs.items() %}
+      <a class="subtab{% if workflow_tab == step %} active{% endif %}"
+         href="{{ url_for('index', db=db_path, panel='equilibria', origin_id=selected_origin_id,
+                          workflow_tab=step, equilibria_valid_only=1 if equilibria_valid_only else None) }}"
+         data-workflow-step="{{ step }}"{% if workflow_tab == step %} aria-current="step"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
 
-      <div class="chart-wrap ai-advisor-panel">
-        {% if selected_origin_details %}
-          <div class="ai-advisor-header">
-            <div class="ai-advisor-title">
-              <div class="chart-title equilibria-heading">
-                <span>AI advisor:</span>
-                <span class="equilibria-side-panel-title-meta">
-                  <span
-                    class="color-swatch"
-                    data-color="{{ selected_origin_details['color'] if selected_origin_details['color'] else data_origin_colors.get(selected_origin_details['name'], '#1f77b4') }}"
-                  ></span>
-                  {{ selected_origin_details['name'] }}
-                  {% if selected_origin_details['file_type'] %} | {{ selected_origin_details['file_type'] }}{% endif %}
-                  {% if selected_origin_details['tokamak'] %} | {{ selected_origin_details['tokamak'] }}{% endif %}
-                </span>
-              </div>
-              <div class="panel-note" style="margin-bottom:0;">
-                Phase 2 scaffold: this advisor now reasons through typed Datamak read-only tools for the selected origin. It does not call an external model yet, and it does not run actions automatically.
-              </div>
-            </div>
-            <div class="ai-advisor-refresh">
-              <form method="get" data-panel-fetch="equilibria">
-                <input type="hidden" name="db" value="{{ db_path }}" />
-                <input type="hidden" name="panel" value="equilibria" />
-                <input type="hidden" name="origin_id" value="{{ selected_origin_details['id'] }}" />
-                {% if equilibria_valid_only %}
-                  <input type="hidden" name="equilibria_valid_only" value="1" />
+  {% if origin_details %}
+    <form class="row workflow-origin-registry" method="get" data-panel-fetch="equilibria">
+      <input type="hidden" name="db" value="{{ db_path }}" />
+      <input type="hidden" name="panel" value="equilibria" />
+      <input type="hidden" name="origin_id" data-origin-hidden="1"
+             value="{{ selected_origin_details['id'] if selected_origin_details else '' }}" />
+      {% if equilibria_valid_only %}
+        <input type="hidden" name="equilibria_valid_only" value="1" />
+      {% endif %}
+      <span id="workflow-origin-label">Data origin</span>
+      <details class="origin-picker" data-origin-picker="1">
+        <summary id="workflow-origin-picker" aria-labelledby="workflow-origin-label workflow-origin-value"
+                 title="Select an equilibrium source">
+          {% set selected_color = (selected_origin_details['color'] or data_origin_colors.get(selected_origin_details['name'], '#1f77b4')) if selected_origin_details else '#9aa5b1' %}
+          <span class="color-swatch" data-origin-summary-swatch="1" data-color="{{ selected_color }}"></span>
+          <span id="workflow-origin-value" class="origin-picker-option-label" data-origin-summary-label="1">
+            {{ selected_origin_details['name'] if selected_origin_details else 'Select an origin' }}
+          </span>
+        </summary>
+        <div class="origin-picker-panel">
+          {% for origin in origin_details %}
+            {% set origin_color = origin['color'] or data_origin_colors.get(origin['name'], '#1f77b4') %}
+            {% set active = selected_origin_details and origin['id'] == selected_origin_details['id'] %}
+            <button type="button" class="origin-picker-option{% if active %} active{% endif %}"
+                    data-origin-submit="1" data-origin-value="{{ origin['id'] }}"
+                    data-origin-label="{{ origin['name'] }}" data-origin-color="{{ origin_color }}">
+              <span class="color-swatch" data-color="{{ origin_color }}"></span>
+              <span>
+                <span>{{ origin['name'] }}</span>
+                {% if origin['origin'] %}
+                  <span class="workflow-origin-location">{{ origin['origin'] }}</span>
                 {% endif %}
-                <button type="submit">Refresh advice</button>
-              </form>
-            </div>
-          </div>
-          {% if equilibria_ai_advisor and equilibria_ai_advisor.available %}
-            <div class="ai-advisor-body">
-              <div class="ai-advisor-kv ai-advisor-text">
-                <strong>Assessment:</strong>
-                <span>
-                  <span class="equilibria-status-chip equilibria-state-{{ equilibria_ai_advisor.assessment_state_class }}">{{ equilibria_ai_advisor.assessment }}</span>
-                </span>
-                <span class="panel-note">{{ equilibria_ai_advisor.mode_label }} | {{ equilibria_ai_advisor.summary_line }}</span>
-              </div>
-              {% if equilibria_ai_advisor.tool_trace_text %}
-                <div class="ai-advisor-kv ai-advisor-text">
-                  <strong>Supervisor tools used:</strong>
-                  <span>{{ equilibria_ai_advisor.tool_trace_text }}</span>
-                  {% if equilibria_ai_advisor.tool_policy %}
-                    <span class="panel-note">{{ equilibria_ai_advisor.tool_policy }}</span>
-                  {% endif %}
-                </div>
-              {% endif %}
-              <div class="ai-advisor-kv ai-advisor-text">
-                <strong>Current state:</strong>
-                <span>{{ equilibria_ai_advisor.current_state }}</span>
-              </div>
-              <div class="ai-advisor-kv ai-advisor-text">
-                <strong>Main blocker:</strong>
-                <span>{{ equilibria_ai_advisor.blocker }}</span>
-              </div>
-              <div class="ai-advisor-kv ai-advisor-text">
-                <strong>Recommended next step:</strong>
-                <span>{{ equilibria_ai_advisor.recommendation }}</span>
-              </div>
-              <div class="ai-advisor-kv ai-advisor-text">
-                <strong>Why:</strong>
-                <span>{{ equilibria_ai_advisor.why }}</span>
-              </div>
-              <div class="ai-advisor-footer">
-                <div class="ai-advisor-available">
-                  <strong>Confidence:</strong>
-                  <span class="equilibria-status-chip equilibria-state-{{ equilibria_ai_advisor.confidence_class }}">{{ equilibria_ai_advisor.confidence }}</span>
-                  {% if equilibria_ai_advisor.available_actions %}
-                    <span style="margin-left:8px;">
-                      <strong>Direct actions currently allowed:</strong>
-                      {{ equilibria_ai_advisor.available_actions | join(', ') }}
-                    </span>
-                  {% endif %}
-                </div>
-                {% if equilibria_ai_advisor.recommended_action and actions.get(equilibria_ai_advisor.recommended_action.key) %}
-                  <form method="post" action="/action/{{ equilibria_ai_advisor.recommended_action.key }}">
-                    <input type="hidden" name="db" value="{{ db_path }}" />
-                    <input type="hidden" name="panel" value="equilibria" />
-                    <input type="hidden" name="origin_id" value="{{ selected_origin_details['id'] }}" />
-                    <input type="hidden" name="origin_name" value="{{ selected_origin_details['name'] }}" />
-                    {% if equilibria_valid_only %}
-                      <input type="hidden" name="equilibria_valid_only" value="1" />
-                    {% endif %}
-                    <button type="submit">{{ equilibria_ai_advisor.recommended_action.title }}</button>
-                  </form>
-                {% endif %}
-              </div>
-            </div>
-          {% else %}
-            <div class="panel-note">Select a data origin to generate workflow advice.</div>
-          {% endif %}
-        {% else %}
-          <div class="panel-note">Select a data origin to generate workflow advice.</div>
-        {% endif %}
-      </div>
-    </div>
+              </span>
+            </button>
+          {% endfor %}
+        </div>
+      </details>
+    </form>
+  {% endif %}
 
-    <div class="chart-wrap equilibria-side-panel">
+  {% if origin_details %}
+    <div class="chart-wrap equilibria-side-panel" data-workflow-view="prepare"{% if workflow_tab != 'prepare' %} hidden{% endif %}>
       {% if selected_origin_details %}
         <div class="equilibria-side-panel-header">
           <div class="equilibria-side-panel-title">
@@ -248,9 +162,11 @@
         <div class="panel-note">Select a data origin to inspect its preparation workflow.</div>
       {% endif %}
     </div>
-  </div>
+  {% endif %}
+</div>
+{% if origin_details %}
   {% if selected_origin_details %}
-    <div class="chart-wrap" style="margin-top:16px;">
+    <div class="chart-wrap" style="margin-top:16px;" data-workflow-view="launch"{% if workflow_tab != 'launch' %} hidden{% endif %}>
       {% set eqp_form_panel = 'equilibria' %}
       {% set eqp_show_origin_selector = False %}
       {% set eqp_title = 'Launch Batch of Simulations:' %}
@@ -259,7 +175,7 @@
     </div>
   {% endif %}
   {% if selected_origin_details %}
-    <div class="chart-wrap" style="margin-top:16px;">
+    <div class="chart-wrap" style="margin-top:16px;" data-workflow-view="monitor"{% if workflow_tab != 'monitor' %} hidden{% endif %}>
       {% set monitor_title = 'Batch monitoring:' %}
       {% set monitor_note = 'Use this section to inspect launched batch databases for the selected origin, spot failures or stalled runs, and sync finished results back into Datamak.' %}
       {% set monitor_input_status_text %}
@@ -286,4 +202,108 @@
   <div class="panel-note">
     No `data_origin` rows are available yet. This panel will become the new origin-centric preparation view once origins exist in the database.
   </div>
+{% endif %}
+
+{% if selected_panel == "equilibria" %}
+<aside id="ai-advisor-drawer" class="assistant-panel ai-advisor-panel" aria-labelledby="ai-advisor-heading">
+  <div class="drawer-header">
+    <h2 class="drawer-title" id="ai-advisor-heading">AI Advisor</h2>
+    <button class="drawer-close ai-advisor-close" type="button" aria-label="Close AI Advisor">×</button>
+  </div>
+  {% if selected_origin_details %}
+    <div class="ai-advisor-header">
+      <div class="ai-advisor-title">
+        <div class="chart-title equilibria-heading">
+          <span class="equilibria-side-panel-title-meta">
+            <span
+              class="color-swatch"
+              data-color="{{ selected_origin_details['color'] if selected_origin_details['color'] else data_origin_colors.get(selected_origin_details['name'], '#1f77b4') }}"
+            ></span>
+            {{ selected_origin_details['name'] }}
+            {% if selected_origin_details['file_type'] %} | {{ selected_origin_details['file_type'] }}{% endif %}
+            {% if selected_origin_details['tokamak'] %} | {{ selected_origin_details['tokamak'] }}{% endif %}
+          </span>
+        </div>
+        <div class="panel-note" style="margin-bottom:0;">
+          Phase 2 scaffold: this advisor now reasons through typed Datamak read-only tools for the selected origin. It does not call an external model yet, and it does not run actions automatically.
+        </div>
+      </div>
+      <div class="ai-advisor-refresh">
+        <form method="get" data-panel-fetch="equilibria">
+          <input type="hidden" name="db" value="{{ db_path }}" />
+          <input type="hidden" name="panel" value="equilibria" />
+          <input type="hidden" name="origin_id" value="{{ selected_origin_details['id'] }}" />
+          {% if equilibria_valid_only %}
+            <input type="hidden" name="equilibria_valid_only" value="1" />
+          {% endif %}
+          <button type="submit">Refresh advice</button>
+        </form>
+      </div>
+    </div>
+    {% if equilibria_ai_advisor and equilibria_ai_advisor.available %}
+      <div class="ai-advisor-body">
+        <div class="ai-advisor-kv ai-advisor-text">
+          <strong>Assessment:</strong>
+          <span>
+            <span class="equilibria-status-chip equilibria-state-{{ equilibria_ai_advisor.assessment_state_class }}">{{ equilibria_ai_advisor.assessment }}</span>
+          </span>
+          <span class="panel-note">{{ equilibria_ai_advisor.mode_label }} | {{ equilibria_ai_advisor.summary_line }}</span>
+        </div>
+        {% if equilibria_ai_advisor.tool_trace_text %}
+          <div class="ai-advisor-kv ai-advisor-text">
+            <strong>Supervisor tools used:</strong>
+            <span>{{ equilibria_ai_advisor.tool_trace_text }}</span>
+            {% if equilibria_ai_advisor.tool_policy %}
+              <span class="panel-note">{{ equilibria_ai_advisor.tool_policy }}</span>
+            {% endif %}
+          </div>
+        {% endif %}
+        <div class="ai-advisor-kv ai-advisor-text">
+          <strong>Current state:</strong>
+          <span>{{ equilibria_ai_advisor.current_state }}</span>
+        </div>
+        <div class="ai-advisor-kv ai-advisor-text">
+          <strong>Main blocker:</strong>
+          <span>{{ equilibria_ai_advisor.blocker }}</span>
+        </div>
+        <div class="ai-advisor-kv ai-advisor-text">
+          <strong>Recommended next step:</strong>
+          <span>{{ equilibria_ai_advisor.recommendation }}</span>
+        </div>
+        <div class="ai-advisor-kv ai-advisor-text">
+          <strong>Why:</strong>
+          <span>{{ equilibria_ai_advisor.why }}</span>
+        </div>
+        <div class="ai-advisor-footer">
+          <div class="ai-advisor-available">
+            <strong>Confidence:</strong>
+            <span class="equilibria-status-chip equilibria-state-{{ equilibria_ai_advisor.confidence_class }}">{{ equilibria_ai_advisor.confidence }}</span>
+            {% if equilibria_ai_advisor.available_actions %}
+              <span style="margin-left:8px;">
+                <strong>Direct actions currently allowed:</strong>
+                {{ equilibria_ai_advisor.available_actions | join(', ') }}
+              </span>
+            {% endif %}
+          </div>
+          {% if equilibria_ai_advisor.recommended_action and actions.get(equilibria_ai_advisor.recommended_action.key) %}
+            <form method="post" action="/action/{{ equilibria_ai_advisor.recommended_action.key }}">
+              <input type="hidden" name="db" value="{{ db_path }}" />
+              <input type="hidden" name="panel" value="equilibria" />
+              <input type="hidden" name="origin_id" value="{{ selected_origin_details['id'] }}" />
+              <input type="hidden" name="origin_name" value="{{ selected_origin_details['name'] }}" />
+              {% if equilibria_valid_only %}
+                <input type="hidden" name="equilibria_valid_only" value="1" />
+              {% endif %}
+              <button type="submit">{{ equilibria_ai_advisor.recommended_action.title }}</button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+    {% else %}
+      <div class="panel-note">Select a data origin to generate workflow advice.</div>
+    {% endif %}
+  {% else %}
+    <div class="panel-note">Select a data origin to generate workflow advice.</div>
+  {% endif %}
+</aside>
 {% endif %}

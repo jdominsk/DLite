@@ -337,17 +337,7 @@
         gap: 16px;
         align-items: start;
       }
-      .workflow-origin-advisor-grid {
-        display: grid;
-        grid-template-columns: minmax(320px, 0.82fr) minmax(420px, 1.18fr);
-        gap: 16px;
-        align-items: start;
-      }
       .equilibria-side-panel {
-        display: grid;
-        gap: 10px;
-      }
-      .ai-advisor-panel {
         display: grid;
         gap: 10px;
       }
@@ -556,41 +546,6 @@
         letter-spacing: 0.04em;
         text-transform: uppercase;
         color: #7b8794;
-      }
-      .equilibria-origin-table {
-        width: 100%;
-        min-width: 100%;
-        table-layout: auto;
-      }
-      .equilibria-origin-table td {
-        border: none;
-        min-width: 0;
-        padding: 7px 8px;
-        background: transparent;
-      }
-      .equilibria-origin-table tbody tr + tr td {
-        border-top: 1px solid #eef2f6;
-      }
-      .equilibria-origin-table td:first-child {
-        width: 170px;
-        min-width: 170px;
-        font-weight: 600;
-        color: #243b53;
-      }
-      .equilibria-origin-table td:nth-child(2) {
-        color: #334e68;
-      }
-      .equilibria-origin-row {
-        cursor: pointer;
-      }
-      .equilibria-origin-row:hover td {
-        background: #f8fbff;
-      }
-      .equilibria-origin-row.selected td {
-        background: #eef6ff;
-      }
-      .equilibria-origin-row.selected td:first-child {
-        box-shadow: inset 3px 0 0 #0b3d91;
       }
       .input-editor {
         width: 100%;
@@ -847,70 +802,70 @@
       .drawer-close:hover {
         background: #f0f4f8;
       }
-      .suggestions-fab {
-        display: block;
+      .edge-tools {
         position: fixed;
         right: 0;
-        top: 18%;
-        transform: translateY(-50%);
-        background: #fff3c4;
-        border: 1px solid #f0d37a;
+        top: max(90px, 12vh);
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+      }
+      .edge-tool {
+        border: 1px solid;
         border-right: none;
         border-radius: 8px 0 0 8px;
         padding: 8px 6px;
         font-size: 12px;
-        color: #334e68;
         cursor: pointer;
         writing-mode: vertical-rl;
         text-orientation: mixed;
-        z-index: 20;
+      }
+      .suggestions-fab {
+        background: #fff3c4;
+        border-color: #f0d37a;
+        color: #334e68;
       }
       .hpc-fab {
+        background: #d3f7dc;
+        border-color: #91d7a5;
+        color: #1f3d2a;
+      }
+      .ai-advisor-fab {
+        background: #f0eaf8;
+        border-color: #d5c8e2;
+        color: #4c3c60;
+      }
+      .suggestions-panel,
+      .hpc-panel,
+      .ai-advisor-panel {
+        display: none;
+      }
+      body.suggestions-expanded .suggestions-panel,
+      body.hpc-expanded .hpc-panel,
+      body.ai-advisor-expanded .ai-advisor-panel {
         display: block;
         position: fixed;
-        right: 0;
-        top: 28%;
-        transform: translateY(-50%);
-        background: #d3f7dc;
-        border: 1px solid #91d7a5;
-        border-right: none;
-        border-radius: 8px 0 0 8px;
-        padding: 8px 6px;
-        font-size: 12px;
-        color: #1f3d2a;
-        cursor: pointer;
-        writing-mode: vertical-rl;
-        text-orientation: mixed;
-        z-index: 20;
-      }
-      .suggestions-panel {
-        display: none;
+        top: 96px;
+        max-height: 70vh;
+        overflow: auto;
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18);
+        z-index: 21;
       }
       body.suggestions-expanded .suggestions-panel {
-        display: block;
-        position: fixed;
         right: 16px;
-        top: 96px;
         max-width: 420px;
-        max-height: 70vh;
-        overflow: auto;
-        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18);
-        z-index: 21;
-      }
-      .hpc-panel {
-        display: none;
       }
       body.hpc-expanded .hpc-panel {
-        display: block;
-        position: fixed;
         right: 16px;
-        top: 96px;
         width: min(760px, calc(100vw - 40px));
         max-width: none;
-        max-height: 70vh;
-        overflow: auto;
-        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18);
-        z-index: 21;
+      }
+      body.ai-advisor-expanded .ai-advisor-panel {
+        right: 36px;
+        width: min(520px, calc(100vw - 52px));
+        box-sizing: border-box;
       }
       .hpc-subpanel {
         display: none;
@@ -966,9 +921,6 @@
         }
         .equilibria-side-panel-header {
           flex-direction: column;
-        }
-        .workflow-origin-advisor-grid {
-          grid-template-columns: 1fr;
         }
         .ai-advisor-header {
           flex-direction: column;
@@ -1069,13 +1021,17 @@
           {% endfor %}
         </ul>
       </div>
-      <button class="suggestions-fab" type="button" aria-expanded="false">
-        Workflow Suggestions
-      </button>
     {% endif %}
-    <button class="hpc-fab" type="button" data-tab="hpc">
-      HPC Login
-    </button>
+    <div class="edge-tools">
+      {% if ai_suggestions %}
+        <button class="edge-tool suggestions-fab" type="button" aria-expanded="false">Workflow Suggestions</button>
+      {% endif %}
+      <button class="edge-tool hpc-fab" type="button" data-tab="hpc">HPC Login</button>
+      {% if selected_panel == 'equilibria' %}
+        <button class="edge-tool ai-advisor-fab" type="button" aria-controls="ai-advisor-drawer"
+                aria-expanded="false">AI Advisor</button>
+      {% endif %}
+    </div>
 
     <div class="panel-grid">
       <section class="panel panel-tabbed{% if selected_panel != 'tables' %} panel-hidden{% endif %}" data-panel="tables">
@@ -2852,6 +2808,7 @@
           <form method="get" data-panel-fetch="results">
             <input type="hidden" name="db" value="{{ db_path }}" />
             <input type="hidden" name="panel" value="results" />
+            <input type="hidden" name="results_with_plots" value="{{ 1 if results_with_plots else 0 }}" />
             <input type="hidden" name="table" value="{{ selected_table }}" />
             <input type="hidden" name="x_col" value="{{ stats_x_col }}" />
             <input type="hidden" name="x2_col" value="{{ stats_x2_col }}" />
@@ -2988,6 +2945,7 @@
           <form method="get" data-panel-fetch="results">
             <input type="hidden" name="db" value="{{ db_path }}" />
             <input type="hidden" name="panel" value="results" />
+            <input type="hidden" name="results_with_plots" value="{{ 1 if results_with_plots else 0 }}" />
             <input type="hidden" name="table" value="{{ selected_table }}" />
             <input type="hidden" name="x2_col" value="{{ stats_x2_col }}" />
             <input type="hidden" name="x3_col" value="{{ stats_x3_col }}" />
@@ -3080,6 +3038,7 @@
           <form method="get" data-panel-fetch="results">
             <input type="hidden" name="db" value="{{ db_path }}" />
             <input type="hidden" name="panel" value="results" />
+            <input type="hidden" name="results_with_plots" value="{{ 1 if results_with_plots else 0 }}" />
             <input type="hidden" name="table" value="{{ selected_table }}" />
             <input type="hidden" name="x_col" value="{{ stats_x_col }}" />
             <input type="hidden" name="x3_col" value="{{ stats_x3_col }}" />
@@ -3173,6 +3132,7 @@
           <form method="get" data-panel-fetch="results">
             <input type="hidden" name="db" value="{{ db_path }}" />
             <input type="hidden" name="panel" value="results" />
+            <input type="hidden" name="results_with_plots" value="{{ 1 if results_with_plots else 0 }}" />
             <input type="hidden" name="table" value="{{ selected_table }}" />
             <input type="hidden" name="x_col" value="{{ stats_x_col }}" />
             <input type="hidden" name="x2_col" value="{{ stats_x2_col }}" />
@@ -3267,6 +3227,7 @@
           <form method="get" data-panel-fetch="results">
             <input type="hidden" name="db" value="{{ db_path }}" />
             <input type="hidden" name="panel" value="results" />
+            <input type="hidden" name="results_with_plots" value="{{ 1 if results_with_plots else 0 }}" />
             <input type="hidden" name="table" value="{{ selected_table }}" />
             <input type="hidden" name="x_col" value="{{ stats_x_col }}" />
             <input type="hidden" name="x2_col" value="{{ stats_x2_col }}" />
@@ -3359,7 +3320,7 @@
           </div>
         </div>
         </div>
-        {% if results_plot_options %}
+        {% if selected_panel == 'results' %}
           <div class="chart-wrap" style="margin-top:20px;">
             <form method="get" data-panel-fetch="results">
               <input type="hidden" name="db" value="{{ db_path }}" />
@@ -3401,7 +3362,7 @@
               <input type="hidden" name="results_y4_scale" value="{{ results_y4_scale }}" />
               <div class="row">
                 <label for="results_plot_run">Show plots</label>
-                <select id="results_plot_run" name="results_plot_run" onchange="this.form.requestSubmit()">
+                <select id="results_plot_run" name="results_plot_run" onchange="this.form.requestSubmit()"{% if not results_plot_options %} disabled{% endif %}>
                   {% for item in results_plot_options %}
                     <option value="{{ item.run_id }}"
                       {% if results_plot_selected and results_plot_selected.run_id == item.run_id %}selected{% endif %}>
@@ -3409,6 +3370,12 @@
                     </option>
                   {% endfor %}
                 </select>
+                <input type="hidden" name="results_with_plots" value="0" />
+                <label for="results_with_plots" class="results-plot-filter">
+                  <input id="results_with_plots" type="checkbox" name="results_with_plots" value="1"
+                         onchange="this.form.requestSubmit()"{% if results_with_plots %} checked{% endif %} />
+                  Only cases with figures
+                </label>
                 <noscript><button type="submit">Update</button></noscript>
               </div>
             </form>
@@ -3431,11 +3398,17 @@
                   {% endif %}
                 </div>
               </div>
+            {% elif results_with_plots %}
+              <div class="panel-note">No cases with local figures match the current filters.</div>
+            {% else %}
+              <div class="panel-note">No cases match the current filters.</div>
             {% endif %}
           </div>
         {% endif %}
       </section>
-      <section class="panel panel-tabbed{% if selected_panel != 'equilibria' %} panel-hidden{% endif %}" data-panel="equilibria">
+      <section class="panel panel-tabbed{% if selected_panel != 'equilibria' %} panel-hidden{% endif %}"
+               data-panel="equilibria" data-workflow-current="{{ workflow_tab }}"
+               data-workflow-origin="{{ selected_origin_id if selected_origin_id else '' }}">
         {% include "panels/workflow.html" %}
       </section>
       <section class="panel hpc-panel" data-hpc-tab="{{ request.args.get('hpc_tab', 'perlmutter')|lower }}">
@@ -3782,7 +3755,7 @@
       }
       url.searchParams.delete("monitor_autorun");
       window.history.replaceState({}, "", url.toString());
-      form.submit();
+      requestSubmitCompat(form);
     };
     window.addEventListener("load", maybeAutoRunMonitor);
     const updateScrollCompact = () => {
@@ -3794,6 +3767,17 @@
     };
     window.addEventListener("scroll", updateScrollCompact, { passive: true });
     window.addEventListener("load", updateScrollCompact);
+    const setAdvisorExpanded = (expanded, moveFocus = false) => {
+      const toggle = document.querySelector(".ai-advisor-fab");
+      if (!toggle) {
+        return;
+      }
+      document.body.classList.toggle("ai-advisor-expanded", expanded);
+      toggle.setAttribute("aria-expanded", String(expanded));
+      if (moveFocus) {
+        (expanded ? document.querySelector(".ai-advisor-close") : toggle)?.focus();
+      }
+    };
     window.addEventListener("load", () => {
       const toggle = document.querySelector(".suggestions-fab");
       if (!toggle) {
@@ -3801,6 +3785,7 @@
       }
       const closeButton = document.querySelector(".suggestions-close");
       toggle.addEventListener("click", () => {
+        setAdvisorExpanded(false);
         const expanded = document.body.classList.toggle("suggestions-expanded");
         toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
         toggle.textContent = expanded ? "Close" : "Workflow Suggestions";
@@ -3820,6 +3805,7 @@
       }
       const closeButton = document.querySelector(".hpc-close");
       toggle.addEventListener("click", () => {
+        setAdvisorExpanded(false);
         const expanded = document.body.classList.toggle("hpc-expanded");
         toggle.textContent = expanded ? "Close" : "HPC Login";
         postUsage("hpc_panel_toggle", { expanded });
@@ -4671,7 +4657,15 @@
         if (!currentPanel || !nextPanel) {
           throw new Error(`Missing panel ${panelName}`);
         }
+        const restoreAdvisorFocus = form.closest(".ai-advisor-panel");
+        const restoreOriginFocus = form.closest(".workflow-origin-registry");
         currentPanel.replaceWith(nextPanel);
+        if (restoreAdvisorFocus) {
+          nextPanel.querySelector(".ai-advisor-close")?.focus();
+        }
+        if (restoreOriginFocus) {
+          nextPanel.querySelector("#workflow-origin-picker")?.focus();
+        }
         [
           "action-state-data",
           "stats-points-data",
@@ -4725,6 +4719,27 @@
       if (!(form instanceof HTMLFormElement)) {
         return;
       }
+      const workflow = form.closest("[data-workflow-current]");
+      if (workflow) {
+        const context = {
+          workflow_tab: workflow.dataset.workflowCurrent,
+          origin_id: workflow.dataset.workflowOrigin,
+        };
+        for (const [name, value] of Object.entries(context)) {
+          const existing = form.elements.namedItem(name);
+          if (existing && !existing.dataset?.workflowContext) {
+            continue;
+          }
+          const input = existing || document.createElement("input");
+          input.value = value;
+          if (!existing) {
+            input.type = "hidden";
+            input.name = name;
+            input.dataset.workflowContext = "1";
+            form.appendChild(input);
+          }
+        }
+      }
       if (form.closest('[data-panel="tables"]')) {
         saveTablesScroll();
       }
@@ -4756,6 +4771,24 @@
       if (!target) {
         return;
       }
+      const advisorToggle = target.closest(".ai-advisor-fab");
+      if (advisorToggle) {
+        const expanded = advisorToggle.getAttribute("aria-expanded") !== "true";
+        if (expanded) {
+          if (document.body.classList.contains("suggestions-expanded")) {
+            document.querySelector(".suggestions-close")?.click();
+          }
+          if (document.body.classList.contains("hpc-expanded")) {
+            document.querySelector(".hpc-close")?.click();
+          }
+        }
+        setAdvisorExpanded(expanded, true);
+        return;
+      }
+      if (target.closest(".ai-advisor-close")) {
+        setAdvisorExpanded(false, true);
+        return;
+      }
       const tab = target.closest(".tab");
       if (tab) {
         const previous = document.querySelector(".tab.active");
@@ -4777,6 +4810,30 @@
       const samplingSubtab = target.closest("[data-subtab]");
       if (samplingSubtab) {
         setSamplingTab(samplingSubtab.dataset.subtab);
+        return;
+      }
+      const workflowLink = target.closest("[data-workflow-step]");
+      if (workflowLink && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        const workflow = workflowLink.closest("[data-workflow-current]");
+        const step = workflowLink.dataset.workflowStep;
+        workflow.dataset.workflowCurrent = step;
+        workflow.querySelectorAll("[data-workflow-step]").forEach((link) => {
+          const active = link.dataset.workflowStep === step;
+          link.classList.toggle("active", active);
+          if (active) {
+            link.setAttribute("aria-current", "step");
+          } else {
+            link.removeAttribute("aria-current");
+          }
+        });
+        workflow.querySelectorAll("[data-workflow-view]").forEach((view) => {
+          view.hidden = view.dataset.workflowView !== step;
+        });
+        const url = new URL(window.location.href);
+        url.searchParams.set("panel", "equilibria");
+        url.searchParams.set("workflow_tab", step);
+        window.history.replaceState({}, "", url.toString());
         return;
       }
       const surrogateSubtab = target.closest("[data-surrogate-subtab]");
@@ -4855,18 +4912,6 @@
         }
         return;
       }
-      const originRow = target.closest(".equilibria-origin-row");
-      if (originRow && !target.closest("button, form, a, input, select, label, summary, details")) {
-        const equilibriaOriginForm = document.getElementById("equilibria-origin-row-form");
-        const equilibriaOriginInput = document.getElementById("equilibria-origin-row-input");
-        const originId = originRow.dataset.equilibriaOriginId;
-        if (equilibriaOriginForm && equilibriaOriginInput && originId) {
-          equilibriaOriginInput.value = originId;
-          localStorage.setItem("dtwin_origin_id", originId);
-          requestSubmitCompat(equilibriaOriginForm);
-        }
-        return;
-      }
       const surrogateRow = target.closest(".surrogate-model-row");
       if (surrogateRow && !target.closest("button, form, a, input, select, label")) {
         const surrogateRowForm = document.getElementById("surrogate-row-select-form");
@@ -4886,6 +4931,9 @@
     });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
+        if (document.body.classList.contains("ai-advisor-expanded")) {
+          setAdvisorExpanded(false, true);
+        }
         document.querySelectorAll("[data-origin-picker='1'], [data-choice-picker='1'], [data-select-picker='1']").forEach((picker) => {
           picker.open = false;
         });
@@ -4893,19 +4941,6 @@
       }
       const target = event.target instanceof Element ? event.target : null;
       if (!target) {
-        return;
-      }
-      const originRow = target.closest(".equilibria-origin-row");
-      if (originRow && (event.key === "Enter" || event.key === " ")) {
-        event.preventDefault();
-        const equilibriaOriginForm = document.getElementById("equilibria-origin-row-form");
-        const equilibriaOriginInput = document.getElementById("equilibria-origin-row-input");
-        const originId = originRow.dataset.equilibriaOriginId;
-        if (equilibriaOriginForm && equilibriaOriginInput && originId) {
-          equilibriaOriginInput.value = originId;
-          localStorage.setItem("dtwin_origin_id", originId);
-          requestSubmitCompat(equilibriaOriginForm);
-        }
         return;
       }
       const surrogateRow = target.closest(".surrogate-model-row");

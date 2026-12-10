@@ -185,6 +185,8 @@
             <form method="get" action="/">
               <input type="hidden" name="db" value="{{ db_path }}" />
               <input type="hidden" name="panel" value="equilibria" />
+              <input type="hidden" name="workflow_tab" value="monitor" />
+              <input type="hidden" name="origin_id" value="{{ selected_origin_id if selected_origin_id else '' }}" />
               <input type="hidden" name="monitor_autorun" value="1" />
               <button type="submit">Go to Batch monitoring</button>
             </form>

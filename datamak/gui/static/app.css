@@ -151,6 +151,51 @@ input[type="button"]:disabled {
   color: var(--gui-surface);
 }
 
+.workflow-origin-registry.row {
+  margin: 0;
+}
+
+.workflow-origin-registry .origin-picker {
+  width: min(320px, 100%);
+  min-width: 0;
+}
+
+.workflow-origin-registry .origin-picker-panel {
+  box-sizing: border-box;
+}
+
+.workflow-origin-registry .origin-picker-option {
+  padding-block: 7px;
+  line-height: 1.25;
+}
+
+.workflow-origin-location {
+  display: block;
+  margin-top: 2px;
+  color: var(--gui-text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.workflow-tabs {
+  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+
+.workflow-tabs .subtab {
+  text-decoration: none;
+}
+
+[data-workflow-view][hidden] {
+  display: none;
+}
+
+.results-plot-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .panel-tab {
   border: 1px solid var(--gui-border);
   background: var(--gui-surface);

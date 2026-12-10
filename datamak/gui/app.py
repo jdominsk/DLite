@@ -20,6 +20,7 @@ from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 from flask import Flask, jsonify, redirect, render_template, request, send_from_directory, url_for
+from werkzeug.security import safe_join
 from werkzeug.serving import WSGIRequestHandler
 try:
     import numpy as np
@@ -86,6 +87,11 @@ LAZY_TABLE_COUNT_TABLES = {
     "sg_estimate",
     "gk_convergence_timeseries",
     "transp_timeseries",
+}
+WORKFLOW_TABS = {
+    "prepare": "Equilibria & Inputs",
+    "launch": "Launch Batches",
+    "monitor": "Batch Monitoring",
 }
 
 ACTION_LOCK = threading.Lock()
@@ -165,6 +171,21 @@ def gui_static_file(filename: str):
 @app.route("/plots/<path:filename>")
 def plots_file(filename: str):
     return send_from_directory(os.path.join(BATCH_BASE_DIR, "plots"), filename)
+
+
+def _available_result_plot_files(input_name: str, batch_db: Optional[str]) -> Dict[str, str]:
+    stem = input_name.strip().removesuffix(".in")
+    if not stem:
+        return {}
+    batch_dir = Path((batch_db or "").replace(".db", ""))
+    plots_root = os.path.join(BATCH_BASE_DIR, "plots")
+    available = {}
+    for kind, suffix in (("growth", "growth_rate"), ("gamma", "gamma_vs_ky")):
+        filename = (batch_dir / f"{stem}_{suffix}.png").as_posix()
+        local_path = safe_join(plots_root, filename)
+        if local_path and os.path.isfile(local_path):
+            available[kind] = filename
+    return available
 
 
 def get_connection(db_path: str) -> sqlite3.Connection:
@@ -2650,7 +2671,7 @@ def get_ai_suggestions(
                     "id": "gk_input_wait",
                     "text": (
                         f"{wait_count} gk_input rows are WAIT. "
-                        "Open Equilibria & Input to review and mark TORUN, then batch/launch runs."
+                        "Open Launch Batches in Workflow to review inputs and mark them TORUN."
                     ),
                 }
             )
@@ -2724,7 +2745,7 @@ def get_ai_suggestions(
                     "text": f"{total_active} batch DB(s) are LAUNCHED/SYNCED. Consider:",
                     "items": [
                         "Check status with check_launched_batches.py.",
-                        "Run the Remote Monitor and open the Monitor tab.",
+                        "Open Batch Monitoring in Workflow and run the remote monitor.",
                     ],
                     "actions": [
                         {"action": "check_launched_batches"},
@@ -4967,6 +4988,13 @@ def _run_action(
 
 
 def _redirect_to_index(**kwargs):
+    if kwargs.get("panel") == "equilibria":
+        workflow_tab = request.form.get("workflow_tab")
+        if workflow_tab in WORKFLOW_TABS:
+            kwargs.setdefault("workflow_tab", workflow_tab)
+        origin_id = request.form.get("origin_id", "").strip()
+        if origin_id.isdigit():
+            kwargs.setdefault("origin_id", origin_id)
     return redirect(url_for("index", **kwargs))
 
 
@@ -5493,6 +5521,8 @@ def index():
             results_filter = "all"
     if results_filter not in {"all", "finished", "growth"}:
         results_filter = "all"
+    plot_filter_values = request.args.getlist("results_with_plots")
+    results_with_plots = not plot_filter_values or "1" in plot_filter_values
     selected_batch_db = request.args.get("batch_db")
     batch_view = request.args.get("batch_view", "new")
     edit_gk_input_id = request.args.get("gk_input_id")
@@ -5553,6 +5583,14 @@ def index():
     if eqp_method not in {"farthest", "kmeans"}:
         eqp_method = "farthest"
     eqp_analyze = request.args.get("eqp_analyze") in {"1", "true", "on", "yes"}
+    workflow_tab = request.args.get("workflow_tab", "")
+    if workflow_tab not in WORKFLOW_TABS:
+        if panel_param == "monitor" or request.args.get("monitor_autorun") == "1":
+            workflow_tab = "monitor"
+        elif panel_param == "equil-plasma-sampling" or eqp_analyze:
+            workflow_tab = "launch"
+        else:
+            workflow_tab = "prepare"
     sampling_target_raw = request.args.get("sampling_target", "50")
     sampling_target = (
         int(sampling_target_raw) if sampling_target_raw.isdigit() else 50
@@ -5700,7 +5738,7 @@ def index():
     results_warn_4: bool = False
     results_report: Optional[str] = None
     results_plot_options: List[Dict[str, object]] = []
-    results_plot_selected: Optional[Dict[str, Optional[str]]] = None
+    results_plot_selected: Optional[Dict[str, object]] = None
     results_highlight: Optional[Dict[str, float]] = None
     results_highlight_2: Optional[Dict[str, float]] = None
     results_highlight_3: Optional[Dict[str, float]] = None
@@ -5831,6 +5869,7 @@ def index():
             "results_warn_3": results_warn_3,
             "results_warn_4": results_warn_4,
             "results_filter": results_filter,
+            "results_with_plots": results_with_plots,
             "results_y_col": results_y_col,
             "results_y2_col": results_y2_col,
             "results_y3_col": results_y3_col,
@@ -5876,6 +5915,8 @@ def index():
             "selected_origin_id": origin_id,
             "sampling_origin_id": sampling_origin_id,
             "sampling_tab": sampling_tab,
+            "workflow_tab": workflow_tab,
+            "workflow_tabs": WORKFLOW_TABS,
             "sampling_report": sampling_report,
             "sampling_coverage": sampling_coverage,
             "sampling_regimes": sampling_regimes,
@@ -6249,24 +6290,24 @@ def index():
                 x_spec = _normalize_axis_spec(x_column)
                 if x_spec.startswith("gk_input."):
                     x_field = x_spec.split(".", 1)[1]
+                    if x_field not in gk_input_columns:
+                        return None
                     x_expr = f"gi.{x_field}"
                 elif x_spec.startswith("gk_run."):
                     x_field = x_spec.split(".", 1)[1]
+                    if x_field not in gk_run_columns:
+                        return None
                     x_expr = f"gr.{x_field}"
                 else:
                     return None
                 if y_column.startswith("gk_run."):
                     y_field = y_column.split(".", 1)[1]
-                    run_columns = {
-                        row["name"]
-                        for row in conn.execute("PRAGMA table_info(gk_run)").fetchall()
-                    }
-                    if y_field not in run_columns:
+                    if y_field not in gk_run_columns:
                         return None
                     y_expr = f"gr.{y_field}"
                 elif y_column.startswith("gk_input."):
                     y_field = y_column.split(".", 1)[1]
-                    if y_field not in ALLOWED_STATS_COLUMNS:
+                    if y_field not in ALLOWED_STATS_COLUMNS or y_field not in gk_input_columns:
                         return None
                     y_expr = f"gi.{y_field}"
                 else:
@@ -6313,7 +6354,9 @@ def index():
                     "gk_input_id",
                     "input_name",
                 }.issubset(gk_run_columns)
-                if can_load_results_plots:
+                if can_load_results_plots and (
+                    not results_with_plots or os.path.isdir(os.path.join(BATCH_BASE_DIR, "plots"))
+                ):
                     join_batch = "gk_batch" in tables and "gk_batch_id" in gk_run_columns
                     plot_rows = conn.execute(
                         f"""
@@ -6330,62 +6373,56 @@ def index():
                         {origin_filter_sql}
                         {results_filter_sql}
                         ORDER BY r.id DESC
-                        LIMIT 500
+                        {"" if results_with_plots else "LIMIT 500"}
                         """,
                         plot_params,
-                    ).fetchall()
-                    results_plot_options = [
-                        {
+                    )
+                    for row in plot_rows:
+                        plot_files = None
+                        if results_with_plots:
+                            plot_files = _available_result_plot_files(row["input_name"], row["batch_db"])
+                            if not plot_files:
+                                continue
+                        results_plot_options.append({
                             "run_id": int(row["run_id"]),
                             "gk_input_id": int(row["gk_input_id"] or 0),
                             "input_name": row["input_name"],
                             "batch_db": row["batch_db"],
-                        }
-                        for row in plot_rows
-                    ]
-                    selected_run_id = results_plot_run_id
-                    if results_plot_options and selected_run_id is None:
-                        selected_run_id = int(results_plot_options[0]["run_id"])
-                    if selected_run_id is not None:
+                            "plot_files": plot_files,
+                        })
+                        if len(results_plot_options) == 500:
+                            break
+                    if results_plot_options:
                         selected_row = next(
-                            (
-                                row
-                                for row in results_plot_options
-                                if int(row["run_id"]) == selected_run_id
-                            ),
-                            None,
+                            (row for row in results_plot_options if row["run_id"] == results_plot_run_id),
+                            results_plot_options[0],
                         )
-                        if selected_row:
-                            input_name = selected_row.get("input_name") or ""
-                            batch_db = selected_row.get("batch_db") or ""
-                            base = input_name[:-3] if input_name.endswith(".in") else input_name
-                            subdir = batch_db.replace(".db", "")
-                            growth_name = f"{base}_growth_rate.png"
-                            gamma_name = f"{base}_gamma_vs_ky.png"
-                            growth_path = os.path.join(BATCH_BASE_DIR, "plots", subdir, growth_name)
-                            gamma_path = os.path.join(BATCH_BASE_DIR, "plots", subdir, gamma_name)
-                            results_plot_selected = {
-                                "run_id": selected_run_id,
-                                "gk_input_id": selected_row.get("gk_input_id"),
-                                "growth_url": url_for("plots_file", filename=f"{subdir}/{growth_name}")
-                                if os.path.exists(growth_path)
-                                else None,
-                                "gamma_url": url_for("plots_file", filename=f"{subdir}/{gamma_name}")
-                                if os.path.exists(gamma_path)
-                                else None,
-                            }
-                            results_highlight = _fetch_run_point(
-                                selected_run_id, results_x_col, results_y_col
+                        selected_run_id = int(selected_row["run_id"])
+                        plot_files = selected_row["plot_files"]
+                        if plot_files is None:
+                            plot_files = _available_result_plot_files(
+                                selected_row["input_name"], selected_row["batch_db"]
                             )
-                            results_highlight_2 = _fetch_run_point(
-                                selected_run_id, results_x2_col, results_y2_col
-                            )
-                            results_highlight_3 = _fetch_run_point(
-                                selected_run_id, results_x3_col, results_y3_col
-                            )
-                            results_highlight_4 = _fetch_run_point(
-                                selected_run_id, results_x4_col, results_y4_col
-                            )
+                        results_plot_selected = {
+                            "run_id": selected_run_id,
+                            "gk_input_id": selected_row["gk_input_id"],
+                            **{
+                                f"{kind}_url": url_for("plots_file", filename=filename)
+                                for kind, filename in plot_files.items()
+                            },
+                        }
+                        results_highlight = _fetch_run_point(
+                            selected_run_id, results_x_col, results_y_col
+                        )
+                        results_highlight_2 = _fetch_run_point(
+                            selected_run_id, results_x2_col, results_y2_col
+                        )
+                        results_highlight_3 = _fetch_run_point(
+                            selected_run_id, results_x3_col, results_y3_col
+                        )
+                        results_highlight_4 = _fetch_run_point(
+                            selected_run_id, results_x4_col, results_y4_col
+                        )
         if compute_tables_panel and "gk_input" in tables:
             if edit_gk_input_id and edit_gk_input_id.isdigit():
                 row = conn.execute(
