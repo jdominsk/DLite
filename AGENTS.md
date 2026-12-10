@@ -5,9 +5,9 @@ This file defines persistent rules and conventions for AI/code agents working in
 ## First-Time Setup With An AI Assistant
 
 When a user asks to install or set up Datamak in their environment, start with
-`agents/setup.md`. For research provenance and campaign tracking, use Datamak
+`datamak_lite/agents/setup.md`. For research provenance and campaign tracking, use Datamak
 Lite unless the user requests the full workflow system. Adapt and install
-`skills/datamak-lite/SKILL.md` in the assistant's supported skill location,
+`datamak_lite/skills/datamak-lite/SKILL.md` in the assistant's supported skill location,
 using verified local paths and preserving any existing Datamak skill.
 
 As part of setup, suggest the exact persistent "Use Datamak Lite first" rule
@@ -20,7 +20,7 @@ existing simulation workflows.
 
 - Repository root: this checkout; resolve its local path instead of using an
   author's machine-specific path.
-- Primary database: `gyrokinetic_simulations.db`
+- Primary full Datamak database: `datamak_data/gyrokinetic_simulations.db`
 - Main language/runtime: Python 3
 
 ## Core Principles
@@ -32,7 +32,8 @@ existing simulation workflows.
 
 ## Repository Conventions
 
-- Use `DATAMAK_ROOT` to resolve project-relative paths when possible.
+- Use `DATAMAK_ROOT` to override full Datamak's working data directory. The
+  default is `datamak_data/` in this checkout.
 - Treat source-location metadata as database state, not user-local GUI/HPC config.
   For Mate, TRANSP, and future equilibrium origins, the source of truth should live in workflow tables such as `data_origin`.
   Do not add source-root fields to the per-user HPC/settings panel.
@@ -42,7 +43,7 @@ existing simulation workflows.
   - `Adapter layer`: thin bindings from the core tools into GUI, MCP, REST, or other interfaces
   - `AI platform layer`: provider-specific prompts, model wiring, and platform integration
 - Put workflow logic in the lowest reasonable layer.
-  If a capability may be needed by both the GUI and a future AI platform, do not leave it embedded only in `gui/app.py`.
+  If a capability may be needed by both the GUI and a future AI platform, do not leave it embedded only in `datamak/gui/app.py`.
   Factor it into a reusable typed tool/helper module first.
 - Keep adapter layers thin.
   Flask routes, MCP handlers, and platform-specific integrations should translate requests and responses, not own workflow semantics.
@@ -51,17 +52,17 @@ existing simulation workflows.
 - Do not couple Datamak's workflow logic to one vendor SDK or prompt format.
   Platform-specific code should remain replaceable outer-layer code.
 - For DB schema changes, update:
-  - `database/create_gyrokinetic_db.py`
-  - Relevant tests in `tests/`
+  - `datamak/database/create_gyrokinetic_db.py`
+  - Relevant tests in `datamak/tests/` or `datamak_lite/tests/`
 - For surrogate features/targets changes, keep these aligned:
-  - `db_surrogate/train_gamma_surrogate.py`
-  - `db_surrogate/estimate_gamma_surrogate.py`
-  - GUI surrogate views in `gui/app.py` and `gui/templates/index.html`
+  - `datamak/db_surrogate/train_gamma_surrogate.py`
+  - `datamak/db_surrogate/estimate_gamma_surrogate.py`
+  - GUI surrogate views in `datamak/gui/app.py` and `datamak/gui/templates/index.html`
 - For batch/HPC flow changes, keep state transitions consistent across:
-  - `batch/create_batch_database.py`
+  - `datamak/batch/create_batch_database.py`
   - `batch/deploy_batch*.py`
-  - `batch/check_launched_batches.py`
-  - `batch/monitor_remote_runs.py`
+  - `datamak/batch/check_launched_batches.py`
+  - `datamak/batch/monitor_remote_runs.py`
 
 ## Datamak Lite Project Discovery
 
@@ -101,18 +102,18 @@ Any change to status names or transitions should be treated as a breaking contra
 ## Preferred Commands
 
 - Create/refresh schema:
-  - `python3 database/create_gyrokinetic_db.py --db gyrokinetic_simulations.db`
+  - `python3 datamak/database/create_gyrokinetic_db.py`
 - Run tests:
-  - `.venv/bin/python tests/run_tests.py`
-  - `.venv/bin/python -m unittest discover -s tests -p "test_*.py" -v`
+  - `.venv/bin/python common/tests/run_tests.py`
+  - `.venv/bin/python common/tests/run_tests.py --start-dir datamak/tests --no-report`
 - Start GUI:
-  - `python3 gui/app.py`
+  - `python3 datamak/gui/app.py`
 
 ## Safety Rules
 
 - Do not run destructive git commands unless explicitly requested.
 - Do not delete or rename batch DB files manually unless the workflow script marks them as empty/archive targets.
-- For remote operations (`ssh`, `rsync`, `sbatch`), prefer existing scripts under `batch/` and `db_update/Transp_full_auto/`.
+- For remote operations (`ssh`, `rsync`, `sbatch`), prefer existing scripts under `datamak/batch/` and `datamak/db_update/Transp_full_auto/`.
 - If a workflow needs source paths for ingestion, prefer database-backed metadata.
   CLI/env source-path overrides are transitional helpers, not the preferred ownership model.
 - Validate with targeted tests after changes to:
@@ -124,6 +125,8 @@ Any change to status names or transitions should be treated as a breaking contra
 
 - Code builds/runs in the local project environment.
 - Affected tests pass (or a clear reason is documented if not run).
-- Any schema/status behavior changes are documented in `docs/ARCHITECTURE.md` and/or `TASKS.md`.
+- Document schema and status behavior changes in the affected product's
+  architecture guide or `TASKS.md`. [Datamak](datamak/docs/ARCHITECTURE.md) ·
+  [Datamak Lite](datamak_lite/docs/ARCHITECTURE.md)
 - AIML-facing changes preserve or improve the four-layer separation:
   core tools -> policy -> adapters -> platform-specific code.

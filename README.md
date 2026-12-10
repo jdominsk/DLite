@@ -26,6 +26,21 @@ Datamak Lite is deliberately code-agnostic. Project-specific names, physics
 context, machine names, and project identifiers belong in sidecar metadata or
 SQLite databases, not in the generic Lite code or documentation.
 
+## Repository layout
+
+- `datamak/` contains the full workflow, its Flask GUI, database and batch tools,
+  and tests. [Datamak architecture](datamak/docs/ARCHITECTURE.md)
+- `datamak_lite/` contains the Lite CLI, macOS app, project catalog, and tests.
+  [Datamak Lite architecture](datamak_lite/docs/ARCHITECTURE.md)
+- `common/` contains the [wiki home](common/wiki/Home.md) and the
+  [combined test runner](common/tests/README.md).
+- `datamak_data/` holds the local full Datamak database, batch workspace,
+  generated inputs, models, reports, and backups. Git ignores this directory.
+
+Run the commands below from the checkout root. Full Datamak reads the main
+database and runtime directories relative to `DATAMAK_ROOT`, which defaults
+to `datamak_data/` in the checkout.
+
 ## Start Here
 
 ### Set up Datamak Lite with an AI assistant
@@ -33,15 +48,15 @@ SQLite databases, not in the generic Lite code or documentation.
 After cloning or downloading this repository, open it with Codex, Claude Code,
 or another coding assistant and ask:
 
-> Read AGENTS.md and agents/setup.md. Set up Datamak Lite for my environment
+> Read AGENTS.md and datamak_lite/agents/setup.md. Set up Datamak Lite for my environment
 > and research workspace, install or adapt its reusable agent skill, and
 > suggest the persistent instructions that will make you use it in future
 > sessions.
 
-The [agent setup guide](agents/setup.md) starts with local Python and existing
+The [agent setup guide](datamak_lite/agents/setup.md) starts with local Python and existing
 project records; it runs without an HPC allocation or the full Datamak
 dependency stack. It includes a portable
-[Datamak Lite skill](skills/datamak-lite/SKILL.md) and the recommended
+[Datamak Lite skill](datamak_lite/skills/datamak-lite/SKILL.md) and the recommended
 "Use Datamak Lite first" instruction. The assistant should adapt paths to your
 machine and propose persistent settings changes for your review.
 
@@ -49,35 +64,35 @@ machine and propose persistent settings changes for your review.
 
 For the full Datamak workflow, start with:
 
-- `database/create_gyrokinetic_db.py`: database bootstrap and schema evolution.
-- `gui/app.py`: Flask entry point for the operator GUI.
-- `batch/`: batch DB creation, remote deployment, sync, and monitoring
+- `datamak/database/create_gyrokinetic_db.py`: database bootstrap and schema evolution.
+- `datamak/gui/app.py`: Flask entry point for the operator GUI.
+- `datamak/batch/`: batch DB creation, remote deployment, sync, and monitoring
   utilities.
-- `db_update/`: source-ingestion and GK-input creation workflows.
-- `db_surrogate/`: surrogate-model training, prediction, estimation, and
+- `datamak/db_update/`: source-ingestion and GK-input creation workflows.
+- `datamak/db_surrogate/`: surrogate-model training, prediction, estimation, and
   cleanup tools.
-- `tests/run_tests.py`: main full-Datamak test runner.
+- `datamak/tests/`: full Datamak workflow tests.
 
 For Datamak Lite, start with:
 
-- `design/design_plan.md`: product direction and data model.
-- `design/sidecar_packet_v1.md`: `datamak_lite.json` sidecar format.
-- `agents/workflow.md`: agent-facing development and maintenance workflow.
-- `agents/maintenance_protocol.md`: how humans and agents keep Lite metadata
+- `datamak_lite/design/design_plan.md`: product direction and data model.
+- `datamak_lite/design/sidecar_packet_v1.md`: `datamak_lite.json` sidecar format.
+- `datamak_lite/agents/workflow.md`: agent-facing development and maintenance workflow.
+- `datamak_lite/agents/maintenance_protocol.md`: how humans and agents keep Lite metadata
   updated during daily work.
-- `docs/lite_overview.md`: overview and relationship to external campaign
+- `datamak_lite/docs/lite_overview.md`: overview and relationship to external campaign
   data-management tools.
-- `docs/figure_metadata_policy.md`: requirement that generated figures write
+- `datamak_lite/docs/figure_metadata_policy.md`: requirement that generated figures write
   importable metadata.
-- `docs/new_code_onboarding.md`: how to integrate another simulation or
+- `datamak_lite/docs/new_code_onboarding.md`: how to integrate another simulation or
   analysis code.
-- `presentations/lite_overview/presentation.tex`: Lite overview slide deck.
+- `datamak_lite/presentations/lite_overview/presentation.tex`: Lite overview slide deck.
 
 ## Prerequisites
 
 - Python 3
 - A local virtual environment for this repo
-- Python packages from `requirements.txt`
+- Python packages from `datamak/requirements.txt`
 - `pyrokinetics` installed separately if you need GK-input generation workflows
 - Access to Flux and/or Perlmutter only if you need remote workflow execution
 
@@ -87,31 +102,31 @@ The base Python requirements are:
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install --upgrade pip
-python3 -m pip install -r requirements.txt
+python3 -m pip install -r datamak/requirements.txt
 ```
 
-`pyrokinetics` is not installed by `requirements.txt`. Install it from your own
+`pyrokinetics` is not installed by `datamak/requirements.txt`. Install it from your own
 checkout or shared environment if you plan to run input-generation workflows.
 
 ## Environment Setup
 
-Datamak expects `DATAMAK_ROOT` to point at the repository root. From the repo
-root:
+Full Datamak uses `datamak_data/` by default. To select a different working
+data directory, set `DATAMAK_ROOT` to its absolute path:
 
 ```bash
-export DATAMAK_ROOT="$(pwd)"
+export DATAMAK_ROOT="/absolute/path/to/datamak_data"
 ```
 
-You can also print the command with:
+Print the export command for this checkout's default data directory with:
 
 ```bash
-bash set_datamak_root.sh
+bash datamak/set_datamak_root.sh
 ```
 
 To persist it in your shell profile:
 
 ```bash
-echo 'export DATAMAK_ROOT="/absolute/path/to/Datamak"' >> ~/.zshrc
+echo 'export DATAMAK_ROOT="/absolute/path/to/datamak_data"' >> ~/.zshrc
 ```
 
 `DTWIN_ROOT` is still accepted as a compatibility fallback, but new setups should
@@ -122,14 +137,13 @@ use `DATAMAK_ROOT`.
 Create or refresh the main Datamak database:
 
 ```bash
-.venv/bin/python database/create_gyrokinetic_db.py --db gyrokinetic_simulations.db
+.venv/bin/python datamak/database/create_gyrokinetic_db.py
 ```
 
 Start the full Datamak Flask GUI:
 
 ```bash
-export DATAMAK_ROOT="$(pwd)"
-.venv/bin/python gui/app.py
+.venv/bin/python datamak/gui/app.py
 ```
 
 Open:
@@ -141,15 +155,15 @@ http://127.0.0.1:5000/
 Run the full Datamak test suite:
 
 ```bash
-.venv/bin/python tests/run_tests.py
+.venv/bin/python common/tests/run_tests.py
 ```
 
 ## First GUI Steps
 
-1. Start the server with `.venv/bin/python gui/app.py`.
+1. Start the server with `.venv/bin/python datamak/gui/app.py`.
 2. Open `http://127.0.0.1:5000/` in your browser.
-3. If you are starting from scratch, make sure `gyrokinetic_simulations.db`
-   exists.
+3. If you are starting from scratch, create `datamak_data/gyrokinetic_simulations.db`
+   with the database command above.
 4. Use the GUI workflow and database panels to inspect rows and run supported
    actions.
 5. Enter per-user Perlmutter and Flux settings in the GUI only if you need
@@ -237,7 +251,7 @@ Run the machine-level acceptance checks before trusting Datamak-style worker
 pools on a new HPC system or after changing the scheduler/runtime wrapper:
 
 ```bash
-python3 tools/datamak_hpc_acceptance.py run \
+python3 datamak_lite/tools/datamak_hpc_acceptance.py run \
   --machine MACHINE_NAME \
   --scheduler pbs \
   --datamak-root "$(pwd)" \
@@ -365,7 +379,7 @@ configuration only when the local workflow is working.
 ## Tests
 
 ```bash
-.venv/bin/python tests/run_tests.py
-python3 -m unittest discover -s tests -p 'test_datamak_lite_core.py'
-python3 -m unittest discover -s tests -p 'test_datamak_hpc_acceptance.py' -v
+.venv/bin/python common/tests/run_tests.py
+python3 -m unittest discover -s datamak_lite/tests -p 'test_datamak_lite_core.py'
+python3 -m unittest discover -s datamak_lite/tests -p 'test_datamak_hpc_acceptance.py' -v
 ```

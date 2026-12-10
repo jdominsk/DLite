@@ -4,8 +4,7 @@ import sqlite3
 from pathlib import Path
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SCHEMA = REPO_ROOT / "schema" / "datamak_lite_schema.sql"
+DEFAULT_SCHEMA = Path(__file__).resolve().parents[1] / "schema" / "datamak_lite_schema.sql"
 PROJECT_ENTITY_SCHEMA_VERSION = 1
 
 

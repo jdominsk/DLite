@@ -1,16 +1,25 @@
 # Datamak Task Backlog
 
-Last updated: 2026-11-25
+Last updated: 2026-12-10
 
 This file is the prioritized engineering backlog and working upgrade log for the repository.
 
 ## How To Use This File
 
-- Use `docs/ARCHITECTURE.md` as the central workflow reference before changing pipeline behavior.
+- Consult the architecture guide before changing pipeline behavior.
+  [Datamak](datamak/docs/ARCHITECTURE.md) · [Datamak Lite](datamak_lite/docs/ARCHITECTURE.md)
 - Add new upgrade proposals to the "Upgrade Intake Log" section first, then promote them into priority buckets once scoped.
 - For each upgrade, capture the motivation, likely files, workflow/status contracts touched, and validation plan.
 
 ## Upgrade Intake Log
+
+- [x] **Separate Datamak and Datamak Lite in the repository.** Full Datamak
+  source lives in `datamak/` and Lite source in `datamak_lite/`, each with its
+  own architecture guide. The wiki home and combined test runner live in
+  `common/`. Full Datamak working data lives in
+  Git-ignored `datamak_data/`. The 188-test run reproduced the two baseline failures in the
+  multi-user source audit and SSH identity selection test. Local database, GUI,
+  batch archive, and Lite demo bundle checks passed.
 
 - [ ] Template for new upgrade entries
   - Goal: one-sentence description of the intended improvement.
@@ -18,6 +27,26 @@ This file is the prioritized engineering backlog and working upgrade log for the
   - Candidate files: scripts, tests, and docs likely to change.
   - Workflow impact: note any affected status transitions, schema contracts, GUI actions, or remote steps.
   - Validation: list the tests or manual checks required before completion.
+
+### Full Datamak follow-ups from the original task list
+
+The original task list and design notes are kept locally in `datamak/Tasks/`.
+
+- [ ] **Task 9 — Equilibria panel.** Add GUI creation of database-backed
+  origins. Define which equilibria are ready for input generation, decide
+  whether origins need an explicit machine field, and choose a TRANSP time
+  selection policy. Verify with EFIT and TRANSP origins.
+- [ ] **Task 10 — AIML workflow management.** Extract the existing read-only
+  advisor helpers into a reusable typed tool API and record which operations
+  require approval. Verify that the GUI can use the extracted tools. Consider
+  MCP and background supervision after the tool contracts are in place.
+- [ ] **Task 11 — GUI responsiveness.** Add opt-in request and panel timing.
+  Measure origin switches, Data Statistics, and Physics Results before choosing
+  further SQL or numerical optimizations.
+
+Earlier ideas for separate decisions are batch and run ownership (Task 1),
+surrogate prediction from a GX input file (Task 4), MDSplus equilibrium import
+(Task 5), and full Datamak support for PIC workflows (Task 6).
 
 ### Datamak Lite agent integration
 
@@ -126,7 +155,7 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 - [ ] Normalize `DATAMAK_ROOT` defaults to this repo (`Datamak`) across all scripts.
   - Why: several scripts still default to `.../Digital_twin`, which can silently point to the wrong workspace.
-  - Candidate files: `db_update/Transp_full_auto/MainSteps_1_launch_on_laptop.sh`, `db_update/Transp_full_auto/MainSteps_3_launch_on_laptop.sh`.
+  - Candidate files: `datamak/db_update/Transp_full_auto/MainSteps_1_launch_on_laptop.sh`, `datamak/db_update/Transp_full_auto/MainSteps_3_launch_on_laptop.sh`.
   - Acceptance criteria:
     - All scripts resolve project paths from `DATAMAK_ROOT` or script-relative paths.
     - No default points to a different repo.
@@ -134,7 +163,7 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 - [ ] Formalize status transition checks for batch lifecycle.
   - Why: status values are used as contracts between local DB, remote jobs, and GUI actions.
-  - Candidate files: `batch/create_batch_database.py`, `batch/deploy_batch_large.py`, `batch/check_launched_batches.py`, `gui/app.py`.
+  - Candidate files: `datamak/batch/create_batch_database.py`, `datamak/batch/deploy_batch_large.py`, `datamak/batch/check_launched_batches.py`, `datamak/gui/app.py`.
   - Acceptance criteria:
     - Tests assert allowed transitions for `gk_input`, `gk_batch`, `gk_run`.
     - Invalid or skipped transitions are surfaced as warnings/errors.
@@ -142,22 +171,22 @@ This file is the prioritized engineering backlog and working upgrade log for the
 ## P1 - Important
 
 - [ ] Bootstrap surrogate schema in DB creation flow.
-  - Why: `gk_surrogate` is currently created lazily in GUI code, while other core tables are bootstrapped in `database/create_gyrokinetic_db.py`.
-  - Candidate files: `database/create_gyrokinetic_db.py`, `gui/app.py`, `tests/test_database_schema.py`.
+  - Why: `gk_surrogate` is currently created lazily in GUI code, while other core tables are bootstrapped in `datamak/database/create_gyrokinetic_db.py`.
+  - Candidate files: `datamak/database/create_gyrokinetic_db.py`, `datamak/gui/app.py`, `datamak/tests/test_database_schema.py`.
   - Acceptance criteria:
     - `gk_surrogate` (and optional surrogate metadata columns) exists after DB bootstrap.
     - GUI still handles backward compatibility for older DBs.
 
 - [ ] Add tests for Flux full-auto sync path.
-  - Why: `db_update/Transp_full_auto` scripts are a key pipeline but have limited automated coverage.
-  - Candidate files: `db_update/Transp_full_auto/build_flux_equil_inputs.py`, `db_update/Transp_full_auto/sync_flux_equil_inputs_to_main.py`, new tests under `tests/`.
+  - Why: `datamak/db_update/Transp_full_auto` scripts are a key pipeline but have limited automated coverage.
+  - Candidate files: `datamak/db_update/Transp_full_auto/build_flux_equil_inputs.py`, `datamak/db_update/Transp_full_auto/sync_flux_equil_inputs_to_main.py`, new tests under `tests/`.
   - Acceptance criteria:
     - Tests cover upsert behavior for `transp_timeseries`, `data_equil`, `gk_study`, and `gk_input`.
     - Tests verify empty-content handling (`gk_input.status -> ERROR` where applicable).
 
 - [ ] Document and validate remote prerequisites for Flux and Perlmutter workflows.
   - Why: remote execution requires non-obvious assumptions (SSH control sockets, identities, directories, Pyrokinetics venv).
-  - Candidate files: `batch/README.md`, `db_update/Transp_full_auto/README.md`, `docs/ARCHITECTURE.md`.
+  - Candidate files: `datamak/batch/README.md`, `datamak/db_update/Transp_full_auto/README.md`, `datamak/docs/ARCHITECTURE.md`.
   - Acceptance criteria:
     - One checklist for required remote paths, auth setup, and runtime dependencies.
     - Scripts fail fast with actionable messages when prerequisites are missing.
@@ -166,14 +195,14 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 - [ ] Add lightweight migration/version tracking for schema changes.
   - Why: schema evolves via conditional `ALTER TABLE`; explicit versioning would improve reproducibility.
-  - Candidate files: `database/create_gyrokinetic_db.py`, potential new `database/migrations/`.
+  - Candidate files: `datamak/database/create_gyrokinetic_db.py`, potential new `database/migrations/`.
   - Acceptance criteria:
     - DB exposes a schema version table or pragma-backed version.
     - Startup scripts can report current and expected schema versions.
 
 - [ ] Expand architecture docs with sequence diagrams for major workflows.
   - Why: onboarding and maintenance are easier with visualized pipeline steps.
-  - Candidate files: `docs/ARCHITECTURE.md`, optional Mermaid diagrams.
+  - Candidate files: `datamak/docs/ARCHITECTURE.md`, optional Mermaid diagrams.
   - Acceptance criteria:
     - At least one sequence diagram each for:
       - batch deploy and sync

@@ -28,6 +28,8 @@ reported HPSS percentage when several projects are available.
 
 Use `./datamak_lite/menubar/launch.sh --window` to see your registered projects in a standalone window, or `./datamak_lite/menubar/launch.sh --demo` to explore a sample scheduler mismatch and storage records. Use `--build-only` to build the app without opening it. From the workspace root, reopen the dashboard with `open "tmp/datamak-menubar/Datamak Lite Dashboard.app"` or double-click it in Finder.
 
+Swift uses the installed toolchain’s default module cache outside the checkout.
+
 Drag the grip at the bottom of the menu bar panel to change its height.
 
 The prototype uses the project registry under `$DATAMAK_HOME` or `~/.datamak`. `DATAMAK_LITE_ROOT` selects the Datamak Lite checkout and `DATAMAK_PYTHON` selects the Python interpreter. The app reads local metadata and flags recorded running or queued activity for review when its last observation is missing or older than 24 hours.

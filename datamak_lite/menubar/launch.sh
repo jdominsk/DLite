@@ -80,7 +80,6 @@ contents="$staging_app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 
 /usr/bin/swiftc -swift-version 5 -O -target "$(uname -m)-apple-macosx14.0" \
-    -module-cache-path "$build_dir/module-cache" \
     "$source_dir/DatamakMenuBar.swift" "$source_dir/Dashboard.swift" \
     "$source_dir/ArchiveQueue.swift" "$source_dir/AppUpdate.swift" \
     "$source_dir/RemoteQuota.swift" "$source_dir/StatusSync.swift" \
@@ -90,7 +89,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 # Keep the helpers paired with their metadata reader even when a User build
 # already points to a separate checkout with an older registry interface.
 /usr/bin/tar -C "$repo" --exclude='__pycache__' -cf - \
-    datamak_lite/__init__.py datamak_lite/core schema/datamak_lite_schema.sql \
+    datamak_lite/__init__.py datamak_lite/core datamak_lite/schema/datamak_lite_schema.sql \
     | /usr/bin/tar -C "$contents/Resources" -xf -
 if ! "$demo"; then
     /bin/cp "$source_dir/remote_quota.py" "$source_dir/status_sync.py" "$source_dir/run_review.py" \
