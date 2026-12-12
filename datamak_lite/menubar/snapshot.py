@@ -8,6 +8,7 @@ import math
 import posixpath
 import re
 import sqlite3
+import stat
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -43,6 +44,8 @@ RUN_STATES = {
                   "started_then_stopped_before_f3d", "walltime_stopped_medium_debug_variant",
                   "walltime_stopped_xgca_outputs_present", "restart_available_output_missing"},
 }
+CRASHED_STATUSES = {"crashed", "crashed_partial_output"}
+FAILED_STATUSES = CRASHED_STATUSES | {"failed", "error"}
 QUEUED_STATUSES = {"queued", "queued_from_pbs", "submitted", "submitted_pending", "pd", "q"}
 STATUS_DISPOSITIONS = {
     "accepted_failure": "accepted_failure", "failure_accepted": "accepted_failure",
@@ -405,9 +408,13 @@ def project_details(
     for pool in pools:
         members = [by_uid[row["uid"]] for row in members_by_pool.get(pool["id"], [])]
         if members:
+            failures = Counter(run["status"].strip().casefold() for run in members
+                               if run["state"] == "attention" and run["disposition"] is None)
             groups.append({"uid": pool["uid"], "name": pool["name"],
                            "goal": pool_goal(pool, metadata[pool["id"]]),
                            "member_uids": [run["uid"] for run in sorted(members, key=simulation_order)],
+                           "crashed_count": sum(failures[status] for status in CRASHED_STATUSES),
+                           "failed_count": sum(failures[status] for status in FAILED_STATUSES),
                            "review_version": pool_review_version(members)})
     individual_kinds = {simulation["kind"] for simulation in simulations}
     pool_only_kinds = {"GX-R", "Tracer"} - individual_kinds
@@ -758,10 +765,31 @@ def machine_summary(
     return sorted(machines.values(), key=lambda item: item["name"])
 
 
+def database_file_bytes(path: Path | None) -> int | None:
+    """Measure a SQLite database and its current companion files."""
+    if path is None:
+        return None
+    try:
+        database = path.stat()
+        if not stat.S_ISREG(database.st_mode):
+            return None
+        size = database.st_size
+        for suffix in ("-wal", "-shm", "-journal"):
+            try:
+                companion = path.with_name(path.name + suffix).stat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(companion.st_mode):
+                size += companion.st_size
+        return size
+    except (OSError, ValueError):
+        return None
+
+
 def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
     snapshot = {
         "generated_at": utc_stamp(now.isoformat()), "mode": "local",
-        "projects": [], "machines": [], "alerts": [], "hpc_status": "unchecked",
+        "projects": [], "machines": [], "alerts": [], "hpc_status": "unchecked", "database_bytes": None,
     }
     alerts = snapshot["alerts"]
     try:
@@ -780,6 +808,9 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
             "uid": entry["uid"], "name": str(entry.get("name") or entry["uid"]),
             "profile_path": entry.get("profile") if isinstance(entry.get("profile"), str) else None,
             "database_path": entry.get("database") if isinstance(entry.get("database"), str) else None,
+            "is_datamak_database": entry.get("project_type") == "datamak_database",
+            "is_treasurer": entry.get("activity_kind") == "treasurer",
+            "is_private": entry.get("visibility") == "private",
         }
     if unregistered:
         alerts.append({
@@ -807,8 +838,13 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
 
     projects, storage, quotas = [], [], []
     seen_machines = set()
+    database_sizes = []
     for path, registered in by_database.items():
+        database_bytes = database_file_bytes(path)
+        if database_bytes is not None:
+            database_sizes.append(database_bytes)
         for entry in registered:
+            entry.update(database_bytes=database_bytes, database_shared=path is not None and len(registered) > 1)
             if path is not None:
                 entry["database_key"] = str(path)
         remaining = registered.copy()
@@ -827,6 +863,9 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                         add_unavailable(projects, alerts, entry, "Registered project is missing from its database.")
                         remaining.remove(entry)
                         continue
+                    project_metadata = object_json(entity["metadata_json"])
+                    entry["is_treasurer"] |= project_metadata.get("activity_kind") == "treasurer"
+                    entry["is_private"] |= project_metadata.get("visibility") == "private"
                     rows = repo.list_entities(project_uid=entry["uid"])
                     for row in rows:
                         row_id = row["id"]
@@ -891,6 +930,8 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
     snapshot["projects"] = sorted(projects, key=lambda item: (state_order[item["state"]], item["name"].casefold()))
     alerts.sort(key=lambda alert: not alert["id"].endswith(":check-status"))
     snapshot["machines"] = machine_summary(seen_machines, storage, quotas)
+    if database_sizes or not registry:
+        snapshot["database_bytes"] = sum(database_sizes)
     if any(project["checked_at"] for project in projects):
         snapshot["hpc_status"] = "cached"
     return snapshot
@@ -955,6 +996,7 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
         dismissed = sum(simulation["disposition"] is not None for simulation in simulations)
         projects.append({
             "uid": uid, "name": name, "profile_path": None, "database_path": None,
+            "database_bytes": (64 + 32 * len(simulations)) * 1024,
             "machines": [host], **{key: counts[key] for key in RUN_STATES},
             "successful": counts["completed"] - dismissed, "dismissed": dismissed, "stale": counts["running"],
             "simulations": sorted(simulations, key=simulation_order), "simulation_pools": [],
@@ -1022,6 +1064,7 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
     ]
     return {
         "generated_at": generated, "mode": "demo", "projects": projects, "machines": machines,
+        "database_bytes": sum(project["database_bytes"] for project in projects),
         "alerts": [{
             "id": "demo_replay:check-status", "title": "Scheduler mismatch",
             "detail": "Slurm job 4821071 reached its time limit. Datamak still shows one case running.",

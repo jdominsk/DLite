@@ -78,6 +78,12 @@ surrogate prediction from a GX input file (Task 4), MDSplus equilibrium import
 
 ### Datamak Lite app updates
 
+- [x] **Identify projects in the Projects list.** The menu bar app uses the
+  Datamak mark for database projects and a dollar sign for Treasurer activity.
+  Snapshot tests cover empty and unavailable catalogs.
+- [x] **Group simulation feeds by pool.** Use the recorded pool membership,
+  show matching runs on expansion, and keep the position of the first
+  matching run in the recent-first feed.
 - [x] **Restart from the dashboard.** Reopen the same Datamak Lite bundle
   after a local rebuild, once the current app has quit.
 - [x] **Filter the Simulations feed.** Combine status with a project checklist,
@@ -104,6 +110,11 @@ surrogate prediction from a GX input file (Task 4), MDSplus equilibrium import
 
 ### Datamak Lite storage refresh
 
+- [x] **Show local database sizes in the dashboard.** The header totals
+  registered campaign databases and their SQLite companion files. Campaign
+  rows show their backing database size and identify shared databases.
+  The Developer app builds, and a snapshot fixture covers shared files,
+  an active SQLite write-ahead log, and a missing database.
 - [x] **Fetch remote quotas from the dashboard Refresh button.** A manual
   refresh reloads the catalog and checks each supported machine shown in
   Storage. The Developer app builds with the updated action.
@@ -150,6 +161,15 @@ surrogate prediction from a GX input file (Task 4), MDSplus equilibrium import
   pools, current activity, and a membership change before confirmation.
 - [ ] **Extend status coverage to Aurora.** Account for tracked jobs that have
   left the active queue and surface uncertain cases for review.
+
+### Datamak repository privacy
+
+- [ ] **Complete GitHub cleanup of the historical SQLite backup.**
+  - **Status** All published branches were verified clean and a private backup
+    was saved locally. A read-only pull-request reference retains the old history.
+  - **Next step** With approval, ask GitHub Support to remove the retained
+    reference and cached copy. Verify that the old backup is no longer
+    accessible through GitHub.
 
 ## P0 - High Priority
 

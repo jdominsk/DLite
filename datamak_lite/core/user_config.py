@@ -111,6 +111,9 @@ def register_project_profile(
         "registered_at": registered_at,
         "updated_at": now,
     }
+    for key in ("activity_kind", "visibility", "privacy_note"):
+        if isinstance(profile.get(key), str) and profile[key]:
+            entry[key] = profile[key]
     projects = [item for item in projects if item.get("uid") != project_uid]
     projects.append(entry)
     index["schema_version"] = USER_CONFIG_SCHEMA_VERSION

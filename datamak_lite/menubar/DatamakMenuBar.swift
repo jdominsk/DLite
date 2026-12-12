@@ -107,6 +107,7 @@ private struct MenuBarContent: View {
     let onRefresh: () -> Void
     let onHide: () -> Void
     let onRestart: () -> Void
+    let onAcknowledgeCompletion: (SimulationKey) -> Void
     let onAcknowledgeCompletions: () -> Void
     let archiveQueue: ArchiveQueue
     let remoteQuotas: RemoteQuotaStore
@@ -116,7 +117,8 @@ private struct MenuBarContent: View {
     var body: some View {
         Dashboard(snapshot: state.snapshot, error: state.error, isRefreshing: state.isRefreshing,
                   isDemo: isDemo, lastChecked: state.lastChecked, hasChanges: state.hasChanges,
-                  newCompletions: state.newCompletions, onAcknowledgeCompletions: onAcknowledgeCompletions,
+                  newCompletions: state.newCompletions, onAcknowledgeCompletion: onAcknowledgeCompletion,
+                  onAcknowledgeCompletions: onAcknowledgeCompletions,
                   onRefresh: onRefresh, onHide: onHide, onRestart: onRestart, archiveQueue: archiveQueue,
                   archiveQueueReadError: state.archiveQueueReadError, remoteQuotas: remoteQuotas,
                   statusSync: statusSync, presentation: state.presentation, resizePanel: resizePanel)
@@ -161,6 +163,8 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             self?.hideDashboard()
         }, onRestart: { [weak self] in
             self?.restartApp()
+        }, onAcknowledgeCompletion: { [weak self] key in
+            self?.acknowledgeCompletion(key)
         }, onAcknowledgeCompletions: { [weak self] in
             self?.acknowledgeCompletions()
         }, archiveQueue: archiveQueue, remoteQuotas: remoteQuotas, statusSync: statusSync,
@@ -341,6 +345,12 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         statusSync.refreshAll(snapshot.statusSyncTargets(activeOnly: true))
     }
 
+    private func acknowledgeCompletion(_ key: SimulationKey) {
+        if state.newCompletions.remove(key) != nil {
+            updateStatusItem()
+        }
+    }
+
     private func acknowledgeCompletions() {
         state.newCompletions.removeAll()
         updateStatusItem()
@@ -498,6 +508,8 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     private func projectContent(_ snapshot: Snapshot) -> [ProjectSnapshot] {
         snapshot.projects.map { project in
             var project = project
+            project.databaseBytes = nil
+            project.databaseShared = nil
             project.updatedAt = nil
             project.checkedAt = nil
             return project
@@ -546,6 +558,8 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         button.setAccessibilityLabel(tooltip.joined(separator: ". "))
     }
 }
+
+let datamakProjectMark = statusImage(requiresAttention: false, hasChanges: false, newlyFinished: false)
 
 private func statusImage(requiresAttention: Bool, hasChanges: Bool, newlyFinished: Bool) -> NSImage {
     let image = NSImage(size: NSSize(width: 26, height: 18), flipped: false) { _ in

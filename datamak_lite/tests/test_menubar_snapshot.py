@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from datamak_lite.core.repository import LiteRepository
-from datamak_lite.core.user_config import save_user_index
+from datamak_lite.core.user_config import register_project_profile, save_user_index
 from datamak_lite.menubar.run_review import save_pool_review, save_run_review
 from datamak_lite.menubar.snapshot import (
     ReadOnlyRepository, project_details, local_snapshot, object_json, review_version, run_presentation, run_state,
@@ -13,6 +13,30 @@ from datamak_lite.menubar.snapshot import (
 
 
 class ProjectCatalogTests(unittest.TestCase):
+    def test_projects_keep_their_identity_with_empty_or_unavailable_catalogs(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            database = root / "catalog.sqlite"
+            with LiteRepository(database) as repo:
+                repo.upsert_entity(uid="linked", type="project", name="Digital Twin")
+                repo.upsert_entity(uid="ordinary", type="project", name="Treasurer research")
+            for uid, path, labels in (
+                ("linked", database, {"project_type": "datamak_database"}),
+                ("treasury", root / "offline.sqlite", {"activity_kind": "treasurer", "visibility": "private"}),
+                ("ordinary", database, {}),
+            ):
+                profile = root / f"{uid}.json"
+                profile.write_text(json.dumps({"project_uid": uid, "database": str(path), **labels}))
+                register_project_profile(profile, config_dir=root)
+            projects = {p["uid"]: p for p in local_snapshot(datetime.now(timezone.utc), root)["projects"]}
+            self.assertTrue(projects["linked"]["is_datamak_database"])
+            self.assertEqual(projects["linked"]["simulations"], [])
+            self.assertTrue(projects["treasury"]["is_treasurer"])
+            self.assertTrue(projects["treasury"]["is_private"])
+            self.assertEqual(projects["treasury"]["state"], "unavailable")
+            self.assertFalse(projects["ordinary"]["is_treasurer"])
+            self.assertFalse(projects["ordinary"]["is_datamak_database"])
+
     def test_catalog_scopes_listing_and_follows_downstream_results(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
@@ -52,6 +76,45 @@ class ProjectCatalogTests(unittest.TestCase):
             run, = projects["first"]["simulations"]
             self.assertEqual(run["details"]["related_uids"], ["analysis", "figure", "slides"])
             self.assertEqual(run["details"]["touched_at"], "2026-12-08T12:34:56Z")
+
+
+class DatabaseSizeTests(unittest.TestCase):
+    def test_snapshot_counts_shared_database_once_and_includes_active_wal(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            shared = root / "shared.sqlite"
+            alias = root / "alias.sqlite"
+            alias.symlink_to(shared)
+            separate = root / "separate.sqlite"
+            config = root / "config"
+            save_user_index({"schema_version": 1, "projects": [
+                {"uid": "first", "database": str(shared)},
+                {"uid": "second", "database": str(alias)},
+                {"uid": "third", "database": str(separate)},
+                {"uid": "missing", "database": str(root / "missing.sqlite")},
+            ]}, config)
+
+            with LiteRepository(separate) as repo:
+                repo.upsert_entity(uid="third", type="project", name="Third")
+            with LiteRepository(shared) as repo:
+                repo.conn.execute("PRAGMA journal_mode=WAL")
+                repo.upsert_entity(uid="first", type="project", name="First")
+                repo.upsert_entity(uid="second", type="project", name="Second")
+                repo.conn.commit()
+                shared_bytes = sum((root / name).stat().st_size for name in (
+                    "shared.sqlite", "shared.sqlite-wal", "shared.sqlite-shm",
+                ))
+                snapshot = local_snapshot(datetime.now(timezone.utc), config)
+
+            separate_bytes = separate.stat().st_size
+            self.assertEqual(snapshot["database_bytes"], shared_bytes + separate_bytes)
+            projects = {project["uid"]: project for project in snapshot["projects"]}
+            for uid in ("first", "second"):
+                self.assertEqual(projects[uid]["database_bytes"], shared_bytes)
+                self.assertTrue(projects[uid]["database_shared"])
+            self.assertEqual(projects["third"]["database_bytes"], separate_bytes)
+            self.assertFalse(projects["third"]["database_shared"])
+            self.assertIsNone(projects["missing"]["database_bytes"])
 
 
 class CompletedProjectTests(unittest.TestCase):
@@ -202,6 +265,7 @@ class SimulationReviewTests(unittest.TestCase):
         group, = project["pool_groups"]
         self.assertEqual("Compare three shear values.", group["goal"])
         self.assertEqual({"failed", "stale", "active", "success"}, set(group["member_uids"]))
+        self.assertEqual((1, 1), (group["crashed_count"], group["failed_count"]))
         self.assertEqual({"individual"}, {run["uid"] for run in project["simulations"]} - set(group["member_uids"]))
         count = save_pool_review("project", "pool", str(self.database), group["review_version"],
                                  "put_aside", "Close old scan attempts", config_dir=self.config)
@@ -214,6 +278,8 @@ class SimulationReviewTests(unittest.TestCase):
             self.assertNotIn("status_disposition", object_json(self.row(uid)["metadata_json"]))
         project, _ = self.snapshot()
         self.assertEqual((1, 2), (project["successful"], project["dismissed"]))
+        group, = project["pool_groups"]
+        self.assertEqual((0, 0), (group["crashed_count"], group["failed_count"]))
 
     def test_pool_dismissal_rejects_a_membership_change_atomically(self):
         self.make_shared_pool()

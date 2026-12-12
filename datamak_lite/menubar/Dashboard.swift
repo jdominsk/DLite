@@ -11,6 +11,7 @@ struct Snapshot: Decodable, Equatable {
     let machines: [MachineSnapshot]
     let alerts: [SnapshotAlert]
     let hpcStatus: String
+    let databaseBytes: Int64?
 
     var hasAttention: Bool { !alerts.isEmpty || projects.contains { $0.needsReview } }
 
@@ -31,6 +32,34 @@ struct Snapshot: Decodable, Equatable {
             if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
             return (left.id.database, left.id.uid) < (right.id.database, right.id.uid)
         }
+    }
+
+    func groupedSimulationFeed(_ entries: [SimulationEntry], in projectUIDs: Set<String>?) -> [SimulationFeedRow] {
+        var pools = [SimulationKey: ProjectPool]()
+        var poolForRun = [SimulationKey: SimulationKey]()
+        for project in projects.sorted(by: { $0.uid < $1.uid }) where projectUIDs?.contains(project.uid) ?? true {
+            for pool in (project.poolGroups ?? []).sorted(by: { $0.uid < $1.uid }) {
+                let key = project.simulationKey(pool.uid)
+                pools[key] = pools[key] ?? pool
+                for memberUID in pool.memberUids {
+                    let member = project.simulationKey(memberUID)
+                    poolForRun[member] = poolForRun[member] ?? key
+                }
+            }
+        }
+
+        var members = [SimulationKey: [SimulationEntry]]()
+        for entry in entries {
+            if let key = poolForRun[entry.id] { members[key, default: []].append(entry) }
+        }
+        var shown = Set<SimulationKey>()
+        let rows = entries.compactMap { entry -> SimulationFeedRow? in
+            guard let key = poolForRun[entry.id], let pool = pools[key], let runs = members[key] else {
+                return .simulation(entry)
+            }
+            return shown.insert(key).inserted ? .pool(key, pool, runs) : nil
+        }
+        return rows.filter(\.isFailedPool) + rows.filter { !$0.isFailedPool }
     }
 
     var finishedSimulationKeys: Set<SimulationKey> {
@@ -60,6 +89,25 @@ struct Snapshot: Decodable, Equatable {
 struct SimulationKey: Hashable {
     let database: String
     let uid: String
+}
+
+enum SimulationFeedRow: Identifiable {
+    case simulation(SimulationEntry)
+    case pool(SimulationKey, ProjectPool, [SimulationEntry])
+
+    enum ID: Hashable { case simulation(SimulationKey), pool(SimulationKey) }
+
+    var id: ID {
+        switch self {
+        case .simulation(let entry): .simulation(entry.id)
+        case .pool(let key, _, _): .pool(key)
+        }
+    }
+
+    var isFailedPool: Bool {
+        if case let .pool(_, pool, _) = self { return pool.allFailed }
+        return false
+    }
 }
 
 struct SimulationEntry: Identifiable {
@@ -172,9 +220,14 @@ private struct FilterChecklist: View {
 struct ProjectSnapshot: Decodable, Equatable, Identifiable {
     let uid: String
     let name: String
+    let isDatamakDatabase: Bool?
+    let isTreasurer: Bool?
+    let isPrivate: Bool?
     let profilePath: String?
     let databasePath: String?
     let databaseKey: String?
+    var databaseBytes: Int64?
+    var databaseShared: Bool?
     var updatedAt: String?
     var checkedAt: String?
     let machines: [String]
@@ -194,6 +247,11 @@ struct ProjectSnapshot: Decodable, Equatable, Identifiable {
     let catalog: [ProjectCatalogObject]?
 
     var id: String { uid }
+    var projectIcon: Image {
+        if isTreasurer == true { return Image(systemName: "dollarsign.circle") }
+        if isDatamakDatabase == true { return Image(nsImage: datamakProjectMark).renderingMode(.template) }
+        return Image(systemName: "folder")
+    }
     var needsReview: Bool { state == "attention" || state == "unavailable" || (attention ?? 0) > 0 }
 
     func simulationKey(_ runUID: String) -> SimulationKey {
@@ -240,8 +298,18 @@ struct ProjectPool: Decodable, Equatable, Identifiable {
     let goal: String?
     let memberUids: [String]
     let reviewVersion: String
+    let crashedCount: Int?
+    let failedCount: Int?
 
     var id: String { uid }
+    var allFailed: Bool { !memberUids.isEmpty && failedCount == memberUids.count }
+
+    var failureLabel: String? {
+        guard let failedCount, failedCount > 0 else { return nil }
+        if crashedCount == memberUids.count { return "Crashed" }
+        if allFailed { return "Failed" }
+        return "\(failedCount.formatted()) failed"
+    }
 }
 
 struct ProjectSimulation: Decodable, Equatable, Identifiable {
@@ -399,6 +467,7 @@ struct Dashboard: View {
     let lastChecked: Date?
     let hasChanges: Bool
     let newCompletions: Set<SimulationKey>
+    let onAcknowledgeCompletion: (SimulationKey) -> Void
     let onAcknowledgeCompletions: () -> Void
     let onRefresh: () -> Void
     let onHide: () -> Void
@@ -418,7 +487,9 @@ struct Dashboard: View {
     @DashboardState private var simulationKind: String?
     @DashboardState private var simulationFilter: SimulationFilter = .all
     @DashboardState private var expandedSimulation: SimulationKey?
+    @DashboardState private var openedCompletion: SimulationKey?
     @DashboardState private var expandedPool: String?
+    @DashboardState private var expandedFeedPool: SimulationKey?
     @DashboardState private var reviewingPool: String?
     @DashboardState private var reviewingSimulation: String?
     @DashboardState private var reviewNote = ""
@@ -613,6 +684,7 @@ struct Dashboard: View {
             }
             expandedSimulation = nil
             expandedPool = nil
+            expandedFeedPool = nil
             reviewingPool = nil
             reviewingSimulation = nil
             expandedMachines.removeAll()
@@ -644,9 +716,10 @@ struct Dashboard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Datamak Lite")
                     .font(.system(size: 21, weight: .semibold))
-                Text(isDemo ? "Example project data" : "Local project records")
+                Text(databaseSummary)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+                    .help("Combined file size of registered project databases and their SQLite companion files. Shared databases are counted once.")
             }
             Spacer()
             if isRefreshing {
@@ -670,6 +743,14 @@ struct Dashboard: View {
         .padding(.horizontal, 20)
         .padding(.top, 17)
         .padding(.bottom, 14)
+    }
+
+    private var databaseSummary: String {
+        guard let snapshot else { return isDemo ? "Example project data" : "Local project records" }
+        guard let size = snapshot.databaseBytes else { return "Project DB size unavailable" }
+        let label = isDemo ? "Example project DBs" : "Project DBs"
+        let partial = snapshot.projects.contains { $0.databaseBytes == nil }
+        return "\(label) · \(partial ? "at least " : "")\(bytes(size))"
     }
 
     private var remoteSyncButton: some View {
@@ -777,6 +858,8 @@ struct Dashboard: View {
             }
             ForEach(projects) { project in
                 if project.id != projects.first?.id { rowDivider }
+                let labels = [project.isPrivate == true ? "Private" : nil,
+                              project.state == "unavailable" ? "Unavailable" : nil].compactMap { $0 }
                 Button {
                     detail = .project(project.uid)
                     expandedSimulation = nil
@@ -784,9 +867,12 @@ struct Dashboard: View {
                     simulationFilter = .all
                     simulationKind = nil
                 } label: {
-                    catalogRow(project.name, icon: "folder", trailing: project.state == "unavailable" ? "Unavailable" : nil)
+                    catalogRow(project.name, icon: project.projectIcon,
+                               trailing: labels.isEmpty ? nil : labels.joined(separator: " · "))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(([project.name, project.isDatamakDatabase == true ? "Datamak database" : nil]
+                    .compactMap { $0 } + labels).joined(separator: ", "))
             }
         }
         .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
@@ -807,7 +893,7 @@ struct Dashboard: View {
                     Button {
                         detail = .projectObjects(project.uid, "Simulations")
                     } label: {
-                        catalogRow("Simulations", icon: "waveform", trailing: simulationCount.formatted())
+                        catalogRow("Simulations", icon: Image(systemName: "waveform"), trailing: simulationCount.formatted())
                     }
                     .buttonStyle(.plain)
                     ForEach(categories, id: \.self) { category in
@@ -816,7 +902,7 @@ struct Dashboard: View {
                             Button {
                                 detail = .projectObjects(project.uid, category)
                             } label: {
-                                catalogRow(category, icon: catalogIcon(category), trailing: objects.count.formatted())
+                                catalogRow(category, icon: Image(systemName: catalogIcon(category)), trailing: objects.count.formatted())
                             }
                             .buttonStyle(.plain)
                         }
@@ -827,6 +913,9 @@ struct Dashboard: View {
             DisclosureGroup("Project details") {
                 VStack(alignment: .leading, spacing: 8) {
                     if let date = displayDate(project.updatedAt) { detailLine("Last record update", date) }
+                    if let size = project.databaseBytes {
+                        detailLine(project.databaseShared == true ? "Shared database size" : "Database size", bytes(size))
+                    }
                     if let path = project.databasePath { pathLine("Project database", path) }
                     if let path = project.profilePath { pathLine("Project profile", path) }
                     ForEach(snapshot.alerts.filter { $0.projectUid == project.uid }) { alertRow($0) }
@@ -844,9 +933,9 @@ struct Dashboard: View {
         }
     }
 
-    private func catalogRow(_ title: String, icon: String, trailing: String?) -> some View {
+    private func catalogRow(_ title: String, icon: Image, trailing: String?) -> some View {
         HStack(spacing: 9) {
-            Image(systemName: icon).foregroundStyle(accent).frame(width: 18)
+            icon.foregroundStyle(accent).frame(width: 24).accessibilityHidden(true)
             Text(title).font(.system(size: 13, weight: .medium)).lineLimit(2)
             Spacer(minLength: 6)
             if let trailing { Text(trailing).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
@@ -875,8 +964,14 @@ struct Dashboard: View {
         let projectChoices = projects.map { ChecklistChoice(id: $0.uid, name: $0.name) }.sorted(by: ChecklistChoice.byName)
         let scopedFeed = feedFilters.projects.map { snapshot.simulationFeed(in: $0) } ?? feed
         let matching = scopedFeed.filter { feedFilter.includes($0.run) && feedFilters.includes($0) }
-        let visible = matching.filter { newCompletions.contains($0.id) }
-            + matching.filter { !newCompletions.contains($0.id) }
+        var prioritized = newCompletions
+        if let openedCompletion, openedCompletion == expandedSimulation {
+            // Keep the row in place while its newly acknowledged details are open.
+            prioritized.insert(openedCompletion)
+        }
+        let visible = matching.filter { prioritized.contains($0.id) }
+            + matching.filter { !prioritized.contains($0.id) }
+        let rows = snapshot.groupedSimulationFeed(visible, in: feedFilters.projects)
         let projectLabel = feedFilters.projects.map { "Projects (\($0.count.formatted()))" } ?? "Projects"
         let advancedLabel = feedFilters.advancedCount == 0 ? "Advanced" : "Advanced (\(feedFilters.advancedCount))"
         return VStack(alignment: .leading, spacing: 9) {
@@ -940,12 +1035,51 @@ struct Dashboard: View {
                 .padding(12)
             } else {
                 LazyVStack(spacing: 0) {
-                    ForEach(visible) { item in
-                        if item.id != visible.first?.id { rowDivider }
-                        simulationItem(item.run, project: item.project, inFeed: true)
+                    ForEach(rows) { row in
+                        if row.id != rows.first?.id { rowDivider }
+                        switch row {
+                        case .simulation(let entry):
+                            simulationItem(entry.run, project: entry.project, inFeed: true)
+                        case .pool(let key, let pool, let members):
+                            feedPoolItem(key, pool: pool, members: members)
+                        }
                     }
                 }
                 .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+    }
+
+    private func feedPoolItem(_ key: SimulationKey, pool: ProjectPool, members: [SimulationEntry]) -> some View {
+        let expanded = expandedFeedPool == key
+        let newlyFinished = members.filter { newCompletions.contains($0.id) }.count
+        let count = members.count == 1 ? "1 simulation" : "\(members.count.formatted()) simulations"
+        let projectNames = Set(members.map { $0.project.name })
+        let subtitle = projectNames.count == 1 ? projectNames.first : "\(projectNames.count) projects"
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                expandedFeedPool = expanded ? nil : key
+                expandedSimulation = nil
+                reviewingSimulation = nil
+            } label: {
+                poolRow(name: pool.name, goal: expanded ? (pool.goal ?? subtitle) : subtitle,
+                        summary: newlyFinished > 0 ? "\(count) · \(newlyFinished.formatted()) newly finished" : count,
+                        needsReview: members.contains { $0.run.needsReview }, expanded: expanded,
+                        newlyFinished: newlyFinished > 0, failureLabel: pool.failureLabel)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            if expanded {
+                LazyVStack(spacing: 0) {
+                    ForEach(members) { entry in
+                        if entry.id != members.first?.id { rowDivider }
+                        simulationItem(entry.run, project: entry.project, inFeed: true)
+                    }
+                }
+                .background(poolSimulationFill, in: RoundedRectangle(cornerRadius: 8))
+                .padding(.leading, 15)
+                .padding(.trailing, 5)
+                .padding(.bottom, 5)
             }
         }
     }
@@ -1092,7 +1226,7 @@ struct Dashboard: View {
             } label: {
                 poolRow(name: pool.name, goal: pool.goal,
                         summary: needsReview == 0 ? count : "\(count) · \(needsReview.formatted()) to review",
-                        needsReview: needsReview > 0, expanded: expanded)
+                        needsReview: needsReview > 0, expanded: expanded, failureLabel: pool.failureLabel)
             }
             .buttonStyle(.plain)
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
@@ -1103,6 +1237,7 @@ struct Dashboard: View {
                                      eligible: eligible, total: members.count)
                 }
                 simulationList(matching, project: project)
+                    .background(poolSimulationFill, in: RoundedRectangle(cornerRadius: 8))
                     .padding(.leading, 15)
                     .padding(.trailing, 5)
                     .padding(.bottom, 5)
@@ -1132,7 +1267,8 @@ struct Dashboard: View {
     }
 
     private func poolRow(name: String, goal: String?, summary: String,
-                         needsReview: Bool, expanded: Bool) -> some View {
+                         needsReview: Bool, expanded: Bool, newlyFinished: Bool = false,
+                         failureLabel: String? = nil) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.system(size: 12, weight: .medium)).lineLimit(2)
@@ -1140,11 +1276,15 @@ struct Dashboard: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(expanded ? nil : 2)
                 Text(summary)
-                    .font(.caption).foregroundStyle(needsReview ? amber : Color.secondary)
+                    .font(.caption).foregroundStyle(newlyFinished ? .green : (needsReview ? amber : .secondary))
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 4)
-            statusPill("idle", title: "Pool")
+            if let failureLabel {
+                statusPill("failed", title: failureLabel)
+            } else {
+                statusPill("idle", title: "Pool")
+            }
             projectChevron(expanded)
         }
         .padding(.horizontal, 10)
@@ -1202,6 +1342,10 @@ struct Dashboard: View {
         return VStack(alignment: .leading, spacing: 0) {
             Button {
                 expandedSimulation = expanded ? nil : key
+                openedCompletion = !expanded && isNew ? key : nil
+                if !expanded && newCompletions.contains(key) {
+                    onAcknowledgeCompletion(key)
+                }
                 reviewingSimulation = nil
                 reviewingPool = nil
             } label: {
@@ -2196,6 +2340,7 @@ struct Dashboard: View {
         case "pending": (label, color) = ("Pending", blue)
         case "completed": (label, color) = ("Completed", accent)
         case "dismissed": (label, color) = ("Dismissed", Color.secondary)
+        case "failed": (label, color) = ("Failed", .red)
         case "attention": (label, color) = ("Review", amber)
         case "unavailable": (label, color) = ("Unavailable", Color.secondary)
         case "idle": (label, color) = ("Idle", Color.secondary)
@@ -2211,6 +2356,10 @@ struct Dashboard: View {
 
     private var panelFill: Color {
         scheme == .dark ? .white.opacity(0.055) : .black.opacity(0.035)
+    }
+
+    private var poolSimulationFill: Color {
+        blue.opacity(scheme == .dark ? 0.16 : 0.095)
     }
 
     private var rowDivider: some View { Divider().padding(.horizontal, 11) }
