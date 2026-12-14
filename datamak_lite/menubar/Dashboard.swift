@@ -53,13 +53,12 @@ struct Snapshot: Decodable, Equatable {
             if let key = poolForRun[entry.id] { members[key, default: []].append(entry) }
         }
         var shown = Set<SimulationKey>()
-        let rows = entries.compactMap { entry -> SimulationFeedRow? in
+        return entries.compactMap { entry -> SimulationFeedRow? in
             guard let key = poolForRun[entry.id], let pool = pools[key], let runs = members[key] else {
                 return .simulation(entry)
             }
             return shown.insert(key).inserted ? .pool(key, pool, runs) : nil
         }
-        return rows.filter(\.isFailedPool) + rows.filter { !$0.isFailedPool }
     }
 
     var finishedSimulationKeys: Set<SimulationKey> {
@@ -102,11 +101,6 @@ enum SimulationFeedRow: Identifiable {
         case .simulation(let entry): .simulation(entry.id)
         case .pool(let key, _, _): .pool(key)
         }
-    }
-
-    var isFailedPool: Bool {
-        if case let .pool(_, pool, _) = self { return pool.allFailed }
-        return false
     }
 }
 
@@ -487,7 +481,6 @@ struct Dashboard: View {
     @DashboardState private var simulationKind: String?
     @DashboardState private var simulationFilter: SimulationFilter = .all
     @DashboardState private var expandedSimulation: SimulationKey?
-    @DashboardState private var openedCompletion: SimulationKey?
     @DashboardState private var expandedPool: String?
     @DashboardState private var expandedFeedPool: SimulationKey?
     @DashboardState private var reviewingPool: String?
@@ -708,12 +701,14 @@ struct Dashboard: View {
                 RoundedRectangle(cornerRadius: 11)
                     .fill(accent.opacity(0.13))
                     .frame(width: 41, height: 41)
-                Image("DLiteMark")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 26, height: 24)
-                    .foregroundStyle(accent)
+                if let dliteMark {
+                    Image(nsImage: dliteMark)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 26, height: 24)
+                        .foregroundStyle(accent)
+                }
             }
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -967,14 +962,7 @@ struct Dashboard: View {
         let projectChoices = projects.map { ChecklistChoice(id: $0.uid, name: $0.name) }.sorted(by: ChecklistChoice.byName)
         let scopedFeed = feedFilters.projects.map { snapshot.simulationFeed(in: $0) } ?? feed
         let matching = scopedFeed.filter { feedFilter.includes($0.run) && feedFilters.includes($0) }
-        var prioritized = newCompletions
-        if let openedCompletion, openedCompletion == expandedSimulation {
-            // Keep the row in place while its newly acknowledged details are open.
-            prioritized.insert(openedCompletion)
-        }
-        let visible = matching.filter { prioritized.contains($0.id) }
-            + matching.filter { !prioritized.contains($0.id) }
-        let rows = snapshot.groupedSimulationFeed(visible, in: feedFilters.projects)
+        let rows = snapshot.groupedSimulationFeed(matching, in: feedFilters.projects)
         let projectLabel = feedFilters.projects.map { "Projects (\($0.count.formatted()))" } ?? "Projects"
         let advancedLabel = feedFilters.advancedCount == 0 ? "Advanced" : "Advanced (\(feedFilters.advancedCount))"
         return VStack(alignment: .leading, spacing: 9) {
@@ -1023,7 +1011,7 @@ struct Dashboard: View {
                 }
                 .font(.caption)
             }
-            if visible.isEmpty {
+            if rows.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(feed.isEmpty ? "No simulations are recorded." : "No simulations match these filters.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -1345,7 +1333,6 @@ struct Dashboard: View {
         return VStack(alignment: .leading, spacing: 0) {
             Button {
                 expandedSimulation = expanded ? nil : key
-                openedCompletion = !expanded && isNew ? key : nil
                 if !expanded && newCompletions.contains(key) {
                     onAcknowledgeCompletion(key)
                 }

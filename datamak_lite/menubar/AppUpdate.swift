@@ -4,12 +4,14 @@ struct AppUpdateResult: Decodable, Sendable {
     let state: String
     let message: String
     let stagedApp: String?
+    let revision: String?
 }
 
 struct AppUpdate: Sendable {
     private static let interval: TimeInterval = 24 * 60 * 60
     private static let lastCheckKey = "DatamakLastUpdateCheck"
     private static let pendingAppKey = "DatamakPendingUpdate"
+    private static let promptedRevisionKey = "DatamakPromptedUpdateRevision"
 
     private let appURL: URL
     private let helper: URL?
@@ -50,6 +52,12 @@ struct AppUpdate: Sendable {
 
     func rememberPendingApp(_ path: String) {
         UserDefaults.standard.set(path, forKey: Self.pendingAppKey)
+    }
+
+    func beginPrompt(for revision: String, defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.string(forKey: Self.promptedRevisionKey) != revision else { return false }
+        defaults.set(revision, forKey: Self.promptedRevisionKey)
+        return true
     }
 
     func check() throws -> AppUpdateResult {

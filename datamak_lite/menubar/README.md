@@ -13,7 +13,7 @@ Hover over the DLite icon for a status summary, then click it to open the panel.
 After rebuilding DLite, use **Restart** beside **Hide** to quit and reopen the same app bundle.
 
 - **Projects** lists registered projects. Open one to browse its simulations, figures, analyses, presentations, papers, and other cataloged objects. Expand a simulation to see its files and linked results. Use the open button beside an available figure or document to view it.
-- **Simulations** lists runs across projects in reverse chronological order, with newly finished runs highlighted first. Pool members share one collapsed row. The row follows the most recent matching member in the feed. Open it to see matching runs on a tinted background. Choose a status and use **Projects** to adjust the visible projects. **All** selects every project and **Only** selects the project on that row. **Advanced** filters by code, machine, or an inclusive range of last-updated dates. **Mark seen** clears the completion highlights and green menu bar icon.
+- **Simulations** lists runs across projects by most recent recorded activity. Newly finished runs are highlighted in green. Pool members share one collapsed row. The row follows the most recent matching member in the feed. Open it to see matching runs on a tinted background. Choose a status and use **Projects** to adjust the visible projects. **All** selects every project and **Only** selects the project on that row. **Advanced** filters by code, machine, or an inclusive range of last-updated dates. **Mark seen** clears the completion highlights and green menu bar icon.
 - **Storage & Archives** shows quota, remote run, and archive records by machine. Click **Filesystem** or **Archives** to expand the relevant records.
 
 The app checks supported active Perlmutter and Polaris runs once an hour while it is open. Choose **Check now** in **Simulations** to run the remote checks on demand. The app refreshes the local catalog as verified observations are saved. Use the check details and **Connect…** when SSH sign-in is needed.
@@ -43,8 +43,9 @@ local project registry and archive flags.
 
 The User app checks `jdominsk/Datamak` for a newer published menu-bar source
 revision once a day while it runs. It builds an available update in a separate
-directory and offers **Relaunch to Update** when the build is ready. This updates
-the installed User app. Your Git checkouts remain separate.
+directory, then prompts once for that revision. Choose **Relaunch to Update**
+to install it or **Later** to leave it ready in the app menu. This updates the
+installed User app. Your Git checkouts remain separate.
 
 Source updates require a User build that records a committed menu-bar source
 revision and a newer revision on GitHub. Use two published revisions to

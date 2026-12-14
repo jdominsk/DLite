@@ -419,6 +419,13 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
                 guard let self else { return }
                 if case let .success(update) = result, update.state == "staged", let path = update.stagedApp {
                     appUpdate.rememberPendingApp(path)
+                    self.setUpdateInProgress(false)
+                    if let revision = update.revision, appUpdate.beginPrompt(for: revision) {
+                        self.promptForUpdate(appUpdate, stagedApp: path)
+                    } else if manual {
+                        self.showAppMessage(update.message)
+                    }
+                    return
                 }
                 self.setUpdateInProgress(false)
                 if manual {
@@ -428,6 +435,18 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
                     }
                 }
             }
+        }
+    }
+
+    private func promptForUpdate(_ appUpdate: AppUpdate, stagedApp: String) {
+        let alert = NSAlert()
+        alert.messageText = "DLite update available"
+        alert.informativeText = "A newer version from GitHub is ready to install."
+        alert.addButton(withTitle: "Relaunch to Update")
+        alert.addButton(withTitle: "Later").keyEquivalent = "\u{1b}"
+        presentAppAlert(alert) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn, !self.updateInProgress else { return }
+            self.prepareRelaunch(appUpdate: appUpdate, stagedApp: stagedApp)
         }
     }
 
@@ -460,11 +479,15 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         alert.messageText = title
         alert.informativeText = message
         alert.addButton(withTitle: "OK")
+        presentAppAlert(alert) { _ in }
+    }
+
+    private func presentAppAlert(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
         if let dashboardWindow, dashboardWindow.isVisible, dashboardWindow.attachedSheet == nil {
-            alert.beginSheetModal(for: dashboardWindow)
+            alert.beginSheetModal(for: dashboardWindow, completionHandler: completion)
         } else {
             NSApp.activate()
-            alert.runModal()
+            completion(alert.runModal())
         }
     }
 
@@ -583,7 +606,10 @@ let datamakProjectMark = NSImage(size: NSSize(width: 26, height: 18), flipped: f
     return true
 }
 
-private let dliteMarkMask = NSImage(named: "DLiteMark")?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+let dliteMark = Bundle.main.url(forResource: "DLiteMark", withExtension: "png")
+    .flatMap { NSImage(contentsOf: $0) }
+
+private let dliteMarkMask = dliteMark?.cgImage(forProposedRect: nil, context: nil, hints: nil)
 
 private func statusImage(requiresAttention: Bool, hasChanges: Bool, newlyFinished: Bool) -> NSImage {
     let image = NSImage(size: NSSize(width: 26, height: 18), flipped: false) { _ in
