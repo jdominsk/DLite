@@ -9,7 +9,7 @@ Datamak supports two workflows for simulation research. Start with **Datamak Lit
 - [Explore the Datamak Lite architecture](../../datamak_lite/docs/ARCHITECTURE.md).
 - [Run the local demo or browse the CLI commands](../../README.md#datamak-lite-commands) to inspect an example project in a report or the browser.
 
-## Datamak Lite App
+## DLite app
 
 Use the [macOS app](../../datamak_lite/docs/wiki/Datamak-Lite-App.md) to browse projects, monitor simulations, and review storage and archive records from the menu bar or a standalone dashboard. The guide walks through these views with screenshots and shows how to launch the demo.
 

@@ -287,7 +287,7 @@ def preview_status_sync(
     if changes:
         state, message = "ready", "Remote status changes are ready to review."
     elif records:
-        state, message = "current", "Verified remote statuses match Datamak."
+        state, message = "current", "Verified remote statuses match DLite."
     unverified = plan.skipped + skipped + len(observations) - len(records)
     return {
         "state": state,
@@ -358,7 +358,7 @@ def apply_status_sync(
     return {
         "state": "applied" if recorded else "unchanged",
         "source": plan.source,
-        "message": "Verified statuses saved to Datamak." if recorded else "The local records changed during the check. Check again.",
+        "message": "Verified statuses saved to DLite." if recorded else "The local records changed during the check. Check again.",
         "applied": len(changes),
         "recorded": recorded,
         "skipped": len(records) - recorded,

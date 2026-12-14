@@ -56,7 +56,7 @@ or another coding assistant and ask:
 The [agent setup guide](datamak_lite/agents/setup.md) starts with local Python and existing
 project records; it runs without an HPC allocation or the full Datamak
 dependency stack. It includes a portable
-[Datamak Lite skill](datamak_lite/skills/datamak-lite/SKILL.md) and the recommended
+[DLite skill](datamak_lite/skills/dlite/SKILL.md) and the recommended
 "Use Datamak Lite first" instruction. The assistant should adapt paths to your
 machine and propose persistent settings changes for your review.
 

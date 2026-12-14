@@ -1,4 +1,4 @@
-# Datamak Lite in the Mac menu bar
+# DLite in the Mac menu bar
 
 ## Try the prototype
 
@@ -8,9 +8,9 @@ On macOS 14 or later with Python 3.10 or later and the Xcode Command Line Tools,
 ./datamak_lite/menubar/launch.sh
 ```
 
-Hover over the Datamak icon for a status summary, then click it to open the panel. The icon turns green when a previously recorded simulation finishes successfully. Use **Hide** to dismiss the panel and keep Datamak running. Right-click the icon to find **Quit Datamak Lite**. The app reloads the local catalog every minute. Click the dashboard’s refresh icon or press **⌘R** to reload it and fetch quotas for supported machines.
+Hover over the DLite icon for a status summary, then click it to open the panel. The icon turns green when a previously recorded simulation finishes successfully. Use **Hide** to dismiss the panel and keep DLite running. Right-click the icon to find **Quit DLite**. The app reloads the local catalog every minute. Click the dashboard’s refresh icon or press **⌘R** to reload it and fetch quotas for supported machines.
 
-After rebuilding Datamak Lite, use **Restart** beside **Hide** to quit and reopen the same app bundle.
+After rebuilding DLite, use **Restart** beside **Hide** to quit and reopen the same app bundle.
 
 - **Projects** lists registered projects. Open one to browse its simulations, figures, analyses, presentations, papers, and other cataloged objects. Expand a simulation to see its files and linked results. Use the open button beside an available figure or document to view it.
 - **Simulations** lists runs across projects in reverse chronological order, with newly finished runs highlighted first. Pool members share one collapsed row. The row follows the most recent matching member in the feed. Open it to see matching runs on a tinted background. Choose a status and use **Projects** to adjust the visible projects. **All** selects every project and **Only** selects the project on that row. **Advanced** filters by code, machine, or an inclusive range of last-updated dates. **Mark seen** clears the completion highlights and green menu bar icon.
@@ -19,7 +19,7 @@ After rebuilding Datamak Lite, use **Restart** beside **Hide** to quit and reope
 The app checks supported active Perlmutter and Polaris runs once an hour while it is open. Choose **Check now** in **Simulations** to run the remote checks on demand. The app refreshes the local catalog as verified observations are saved. Use the check details and **Connect…** when SSH sign-in is needed.
 
 Click the refresh icon beside a machine in **Storage** to query its quota.
-Datamak uses the existing SSH configuration and shares an authenticated connection
+DLite uses the existing SSH configuration and shares an authenticated connection
 when one is available. If sign-in is needed, choose **Connect…**, finish signing
 in through Terminal, then click Refresh again. A successful check is cached
 locally with its observation time and filesystem or project scope. Perlmutter
@@ -37,7 +37,7 @@ The prototype uses the project registry under `$DATAMAK_HOME` or `~/.datamak`. `
 ## Developer and User builds
 
 The launcher defaults to **Developer** for local work. Run
-`./datamak_lite/menubar/launch.sh --role user` to build the separate **Datamak Lite User** app.
+`./datamak_lite/menubar/launch.sh --role user` to build the separate **DLite User** app.
 Add `--window` for a standalone User dashboard. The two builds use the same
 local project registry and archive flags.
 

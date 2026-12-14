@@ -1,6 +1,6 @@
-# Datamak Lite App
+# DLite app
 
-The Datamak Lite macOS app brings registered projects, simulation activity, and storage records into one dashboard. Open it from the menu bar or in a standalone window.
+DLite, the Datamak Lite macOS app, brings registered projects, simulation activity, and storage records into one dashboard. Open it from the menu bar or in a standalone window.
 
 ## Open the app
 

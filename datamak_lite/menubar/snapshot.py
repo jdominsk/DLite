@@ -820,7 +820,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
     if not entries and not unregistered:
         alerts.append({
             "id": "registry-empty", "title": "No registered projects",
-            "detail": "Datamak Lite uses the project registry to find local project databases.",
+            "detail": "DLite uses the project registry to find local project databases.",
         })
 
     by_database: dict[Path | None, list[dict[str, Any]]] = {}
@@ -919,7 +919,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
         except (OSError, ValueError, sqlite3.Error) as error:
             message = (
                 "Registered database file is missing." if isinstance(error, FileNotFoundError)
-                else "Datamak Lite database could not be read."
+                else "DLite could not read the project database."
             )
             if not remaining:
                 alerts.append({"id": f"storage:{path}", "title": "Storage records unavailable", "detail": message})
@@ -1067,7 +1067,7 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
         "database_bytes": sum(project["database_bytes"] for project in projects),
         "alerts": [{
             "id": "demo_replay:check-status", "title": "Scheduler mismatch",
-            "detail": "Slurm job 4821071 reached its time limit. Datamak still shows one case running.",
+            "detail": "Slurm job 4821071 reached its time limit. DLite still shows one case running.",
             "project_uid": "demo_replay",
         }],
         "hpc_status": "cached",

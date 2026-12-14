@@ -69,7 +69,7 @@ def registered_project(project_uid: str, config_dir: Path | None) -> tuple[dict[
     entries = [entry for entry in load_user_index(config_dir)['projects']
                if isinstance(entry, dict) and entry.get('uid') == project_uid]
     if len(entries) != 1 or not project_uid:
-        raise ValueError('Select a uniquely registered Datamak project.')
+        raise ValueError('Select a uniquely registered DLite project.')
     entry = entries[0]
     configured_database = entry.get('database')
     if not isinstance(configured_database, str) or not configured_database:

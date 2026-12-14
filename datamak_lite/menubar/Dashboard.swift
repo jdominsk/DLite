@@ -708,13 +708,16 @@ struct Dashboard: View {
                 RoundedRectangle(cornerRadius: 11)
                     .fill(accent.opacity(0.13))
                     .frame(width: 41, height: 41)
-                Image(systemName: "cylinder.split.1x2")
-                    .font(.system(size: 20, weight: .medium))
+                Image("DLiteMark")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 26, height: 24)
                     .foregroundStyle(accent)
             }
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Datamak Lite")
+                Text("DLite")
                     .font(.system(size: 21, weight: .semibold))
                 Text(databaseSummary)
                     .font(.system(size: 11))
@@ -805,15 +808,15 @@ struct Dashboard: View {
                 Spacer()
                 if let snapshot, !isDemo {
                     Text(snapshot.hpcStatus == "cached" ? "Recorded HPC status" : "HPC unchecked")
-                        .help("Project activity comes from Datamak records. This app checks the local registry.")
+                        .help("Project activity comes from DLite records. This app checks the local registry.")
                     Text("·").accessibilityHidden(true)
                 }
                 Button("Restart", action: onRestart)
                     .buttonStyle(.borderless)
-                    .help("Quit and reopen this Datamak Lite app")
+                    .help("Quit and reopen DLite")
                 Button("Hide", action: onHide)
                     .buttonStyle(.borderless)
-                    .help("Hide the panel and keep Datamak running")
+                    .help("Hide the panel and keep DLite running")
             }
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
@@ -852,7 +855,7 @@ struct Dashboard: View {
         let projects = snapshot.projects.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return LazyVStack(alignment: .leading, spacing: 0) {
             if projects.isEmpty {
-                Text("No Datamak Lite projects are registered.")
+                Text("No DLite projects are registered.")
                     .font(.callout).foregroundStyle(.secondary).padding(12)
                 ForEach(snapshot.alerts) { alertRow($0) }
             }

@@ -78,6 +78,8 @@ surrogate prediction from a GX input file (Task 4), MDSplus equilibrium import
 
 ### Datamak Lite app updates
 
+- [x] Use the open-loop D icon and DLite display name in the macOS app. The matching agent skill is `dlite`.
+
 - [x] **Identify projects in the Projects list.** The menu bar app uses the
   Datamak mark for database projects and a dollar sign for Treasurer activity.
   Snapshot tests cover empty and unavailable catalogs.

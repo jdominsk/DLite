@@ -7,7 +7,7 @@ This file defines persistent rules and conventions for AI/code agents working in
 When a user asks to install or set up Datamak in their environment, start with
 `datamak_lite/agents/setup.md`. For research provenance and campaign tracking, use Datamak
 Lite unless the user requests the full workflow system. Adapt and install
-`datamak_lite/skills/datamak-lite/SKILL.md` in the assistant's supported skill location,
+`datamak_lite/skills/dlite/SKILL.md` in the assistant's supported skill location,
 using verified local paths and preserving any existing Datamak skill.
 
 As part of setup, suggest the exact persistent "Use Datamak Lite first" rule

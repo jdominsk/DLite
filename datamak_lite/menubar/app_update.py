@@ -1,4 +1,4 @@
-"""Stage and apply source updates for the Datamak Lite User app."""
+"""Stage and apply source updates for the DLite User app."""
 
 from __future__ import annotations
 
@@ -169,19 +169,19 @@ def stage_source(args, app, installed, newest):
 def check(args, app, installed):
     newest = newest_app_revision()
     if newest is None:
-        return result("unpublished", "The Datamak Lite app source has not been published on GitHub.")
+        return result("unpublished", "The DLite app source has not been published on GitHub.")
     current = installed.get(REVISION)
     if not revision_is_valid(current) or args.revision != current:
         return result("local", "This local build has no published source revision to update from.")
     if newest == current:
-        return result("current", "Datamak Lite is up to date.", revision=current)
+        return result("current", "DLite is up to date.", revision=current)
     comparison = github_json(f"compare/{current}...{newest}")
     if (not isinstance(comparison, dict) or comparison.get("status") != "ahead"
             or comparison.get("behind_by") != 0):
         return result("unavailable", "GitHub has no newer app source descending from this build.")
     staged = stage_source(args, app, installed, newest)
     return result(
-        "staged", "A Datamak Lite update is ready. Relaunch to install it.",
+        "staged", "A DLite update is ready. Relaunch to install it.",
         revision=newest, staged_app=str(staged),
     )
 
@@ -198,7 +198,7 @@ def wait_for_exit(pid):
     deadline = time.monotonic() + 30
     while process_exists(pid):
         if time.monotonic() >= deadline:
-            raise UpdateError("The running Datamak Lite app did not close for the update.")
+            raise UpdateError("The running DLite app did not close for the update.")
         time.sleep(0.2)
 
 
@@ -217,7 +217,7 @@ def apply(args, app, installed):
         if not revision_is_valid(newest) or newest == current:
             raise UpdateError("The staged revision is invalid.")
         validate_stage(staged, newest, args.window)
-        print(json.dumps(result("ready", "Datamak Lite is ready to relaunch.")), flush=True)
+        print(json.dumps(result("ready", "DLite is ready to relaunch.")), flush=True)
         wait_for_exit(args.wait_pid)
         try:
             if bundle_info(app).get(REVISION) != current:
@@ -235,14 +235,14 @@ def apply(args, app, installed):
                 pass
             raise
         shutil.rmtree(staged, ignore_errors=True)
-    return result("installed", "Datamak Lite updated.", revision=newest)
+    return result("installed", "DLite updated.", revision=newest)
 
 
 def run(args):
     app = args.app.resolve(strict=True)
     installed = bundle_info(app)
     if not user_bundle(installed, args.window):
-        return result("disabled", "Automatic updates are available in the Datamak Lite User app.")
+        return result("disabled", "Automatic updates are available in the DLite User app.")
     if args.apply is None:
         return check(args, app, installed)
     return apply(args, app, installed)
@@ -260,7 +260,7 @@ def main():
     try:
         outcome = run(parser.parse_args())
     except (OSError, ValueError, subprocess.SubprocessError, UpdateError) as error:
-        outcome = result("unavailable", f"Datamak Lite update failed: {error}")
+        outcome = result("unavailable", f"DLite update failed: {error}")
     if outcome["state"] != "installed":
         print(json.dumps(outcome))
 

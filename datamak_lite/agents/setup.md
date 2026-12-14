@@ -72,13 +72,13 @@ broad filesystem scans or raw simulation-data imports as an installation step.
 
 ## 3. Create or adapt the reusable skill
 
-Use `datamak_lite/skills/datamak-lite/SKILL.md` as the instruction-only starting point.
+The `$dlite` skill uses `datamak_lite/skills/dlite/SKILL.md` as its starting point.
 Create the local skill in a location supported by the user's assistant:
 
 | Assistant | Project skill | Personal skill |
 | --- | --- | --- |
-| Codex | `.agents/skills/datamak-lite/SKILL.md` | `~/.agents/skills/datamak-lite/SKILL.md` |
-| Claude Code | `.claude/skills/datamak-lite/SKILL.md` | `~/.claude/skills/datamak-lite/SKILL.md` |
+| Codex | `.agents/skills/dlite/SKILL.md` | `~/.agents/skills/dlite/SKILL.md` |
+| Claude Code | `.claude/skills/dlite/SKILL.md` | `~/.claude/skills/dlite/SKILL.md` |
 
 Honor the user's chosen scope and any configured skill roots. For another
 assistant or a different version, check its supported convention rather than

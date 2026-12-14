@@ -290,7 +290,7 @@ final class StatusSyncStore: ObservableObject {
             switch self {
             case .helperUnavailable: "This build is missing the run status helper."
             case .interrupted: "The run status request timed out or was interrupted."
-            case .invalidResponse: "Datamak could not read the run status response."
+            case .invalidResponse: "DLite could not read the run status response."
             }
         }
     }

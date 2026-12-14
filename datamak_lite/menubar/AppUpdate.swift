@@ -84,7 +84,7 @@ struct AppUpdate: Sendable {
                 return process
             }
         }
-        throw UpdateError.installFailed("Datamak could not prepare the update. The app is still running.")
+        throw UpdateError.installFailed("DLite could not prepare the update. The app is still running.")
     }
 
     private func decodeResult(_ data: Data) throws -> AppUpdateResult {
@@ -118,8 +118,8 @@ struct AppUpdate: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .missingHelper: "This build is missing its Datamak update helper."
-            case .checkFailed: "Datamak could not check for app updates."
+            case .missingHelper: "This build is missing its DLite update helper."
+            case .checkFailed: "DLite could not check for app updates."
             case .installFailed(let message): message
             }
         }

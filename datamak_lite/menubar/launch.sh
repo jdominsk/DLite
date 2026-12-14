@@ -71,6 +71,8 @@ if [[ "$role" == user ]]; then
     if "$window"; then app_name='Datamak Lite User Dashboard'; fi
     bundle_id="$bundle_id.user"
 fi
+# User updaters and saved launch paths use the original bundle filenames.
+display_name=${app_name/Datamak Lite/DLite}
 app="$build_dir/$app_name.app"
 mkdir -p "$build_dir"
 staging_dir=$(mktemp -d "$build_dir/.build.XXXXXX")
@@ -85,7 +87,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
     "$source_dir/RemoteQuota.swift" "$source_dir/StatusSync.swift" \
     -o "$contents/MacOS/DatamakMenuBar"
 /bin/cp "$source_dir/snapshot.py" "$contents/Resources/snapshot.py"
-/bin/cp "$source_dir/Datamak.icns" "$contents/Resources/Datamak.icns"
+/bin/cp "$source_dir/Datamak.icns" "$source_dir/DLiteMark.png" "$contents/Resources/"
 # Keep the helpers paired with their metadata reader even when a User build
 # already points to a separate checkout with an older registry interface.
 /usr/bin/tar -C "$repo" --exclude='__pycache__' -cf - \
@@ -103,8 +105,8 @@ plist="$contents/Info.plist"
 /usr/bin/plutil -insert CFBundleIdentifier -string "$bundle_id" "$plist"
 /usr/bin/plutil -insert CFBundleExecutable -string DatamakMenuBar "$plist"
 /usr/bin/plutil -insert CFBundlePackageType -string APPL "$plist"
-/usr/bin/plutil -insert CFBundleName -string "$app_name" "$plist"
-/usr/bin/plutil -insert CFBundleDisplayName -string "$app_name" "$plist"
+/usr/bin/plutil -insert CFBundleName -string "$display_name" "$plist"
+/usr/bin/plutil -insert CFBundleDisplayName -string "$display_name" "$plist"
 /usr/bin/plutil -insert CFBundleIconFile -string Datamak.icns "$plist"
 /usr/bin/plutil -insert CFBundleVersion -string 1 "$plist"
 /usr/bin/plutil -insert CFBundleShortVersionString -string 0.1.0 "$plist"

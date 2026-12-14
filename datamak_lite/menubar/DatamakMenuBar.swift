@@ -27,9 +27,9 @@ private struct SnapshotReader {
         var errorDescription: String? {
             switch self {
             case .missingScript:
-                return "The menu bar app is missing its Datamak snapshot reader."
+                return "The menu bar app is missing its DLite snapshot reader."
             case .processFailed(let detail):
-                return detail.isEmpty ? "The Datamak snapshot reader stopped." : detail
+                return detail.isEmpty ? "The DLite snapshot reader stopped." : detail
             }
         }
     }
@@ -78,7 +78,7 @@ private struct SnapshotReader {
             let diagnostic = String(decoding: data, as: UTF8.self)
                 .split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
             let message = process.terminationReason == .uncaughtSignal
-                ? "The local Datamak read timed out or was interrupted."
+                ? "The local DLite read timed out or was interrupted."
                 : String(diagnostic.prefix(240))
             throw ReadError.processFailed(message)
         }
@@ -177,7 +177,7 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             }
             controller.sizingOptions = [.minSize, .maxSize]
             let window = NSWindow(contentViewController: controller)
-            let title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Datamak Lite"
+            let title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "DLite"
             window.title = title
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.setContentSize(Dashboard.defaultSize)
@@ -241,8 +241,8 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         guard restartProcess == nil, installer == nil else { return }
         guard let executable = Bundle.main.executableURL,
               FileManager.default.isExecutableFile(atPath: executable.path) else {
-            showAppMessage("The app bundle could not be found. Build Datamak Lite again and reopen it.",
-                           title: "Couldn’t restart Datamak Lite")
+            showAppMessage("The app bundle could not be found. Build DLite again and reopen it.",
+                           title: "Couldn’t restart DLite")
             return
         }
 
@@ -266,7 +266,7 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             restartProcess = process
             NSApp.terminate(nil)
         } catch {
-            showAppMessage(error.localizedDescription, title: "Couldn’t restart Datamak Lite")
+            showAppMessage(error.localizedDescription, title: "Couldn’t restart DLite")
         }
     }
 
@@ -310,7 +310,7 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
                 addUpdateItem(to: menu)
                 menu.addItem(.separator())
             }
-            let quit = menu.addItem(withTitle: "Quit Datamak Lite", action: #selector(NSApplication.terminate(_:)),
+            let quit = menu.addItem(withTitle: "Quit DLite", action: #selector(NSApplication.terminate(_:)),
                                     keyEquivalent: "")
             quit.target = NSApp
             menu.popUp(positioning: nil, at: .init(x: button.bounds.minX,
@@ -455,7 +455,7 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         updateStatusItem()
     }
 
-    private func showAppMessage(_ message: String, title: String = "Datamak Lite Updates") {
+    private func showAppMessage(_ message: String, title: String = "DLite Updates") {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
@@ -532,9 +532,9 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         button.image = statusImage(requiresAttention: requiresAttention, hasChanges: state.hasChanges || updateReady,
                                    newlyFinished: newlyFinished > 0)
 
-        var tooltip = [appUpdate == nil ? "Datamak Lite · Developer" : "Datamak Lite · User"]
+        var tooltip = [appUpdate == nil ? "DLite · Developer" : "DLite · User"]
         if state.error != nil {
-            tooltip.append("Local refresh failed. Open Datamak for details.")
+            tooltip.append("Local refresh failed. Open DLite for details.")
         } else if let snapshot = state.snapshot {
             let simulations = snapshot.simulationFeed
             let running = simulations.filter { $0.run.state == "running" }.count
@@ -549,7 +549,7 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         if newlyFinished > 0 { tooltip.append("\(newlyFinished) newly finished") }
         if state.hasChanges {
             let names = changedProjectNames.prefix(2).joined(separator: ", ")
-            tooltip.append(names.isEmpty ? "Datamak records changed" : "Updated: \(names)")
+            tooltip.append(names.isEmpty ? "DLite records changed" : "Updated: \(names)")
         }
         if updateReady {
             tooltip.append("App update ready. Right-click to relaunch.")
@@ -559,33 +559,48 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     }
 }
 
-let datamakProjectMark = statusImage(requiresAttention: false, hasChanges: false, newlyFinished: false)
+let datamakProjectMark = NSImage(size: NSSize(width: 26, height: 18), flipped: false) { _ in
+    NSColor.black.set()
+    // The torus and three pixels come from the Datamak mark.
+    let torus = NSBezierPath()
+    torus.move(to: NSPoint(x: 4, y: 3.4))
+    torus.curve(to: NSPoint(x: 17, y: 15), controlPoint1: NSPoint(x: 0, y: 8.2),
+                controlPoint2: NSPoint(x: 8, y: 14.9))
+    torus.move(to: NSPoint(x: 4, y: 3.4))
+    torus.curve(to: NSPoint(x: 17, y: 6.7), controlPoint1: NSPoint(x: 7.6, y: 2.4),
+                controlPoint2: NSPoint(x: 9, y: 6.5))
+    torus.move(to: NSPoint(x: 9.2, y: 8.2))
+    torus.curve(to: NSPoint(x: 17, y: 11.3), controlPoint1: NSPoint(x: 11, y: 10.3),
+                controlPoint2: NSPoint(x: 13, y: 11.1))
+    torus.appendOval(in: NSRect(x: 2.6, y: 3.6, width: 7.5, height: 7.5))
+    torus.lineWidth = 1.8
+    torus.lineCapStyle = .round
+    torus.stroke()
+
+    for dot in [NSPoint(x: 18.5, y: 14), NSPoint(x: 18.5, y: 10.4), NSPoint(x: 21.7, y: 12.2)] {
+        NSBezierPath(rect: NSRect(origin: dot, size: NSSize(width: 2, height: 2))).fill()
+    }
+    return true
+}
+
+private let dliteMarkMask = NSImage(named: "DLiteMark")?.cgImage(forProposedRect: nil, context: nil, hints: nil)
 
 private func statusImage(requiresAttention: Bool, hasChanges: Bool, newlyFinished: Bool) -> NSImage {
     let image = NSImage(size: NSSize(width: 26, height: 18), flipped: false) { _ in
         let color = newlyFinished ? NSColor.systemGreen : .black
+        if let mask = dliteMarkMask, let context = NSGraphicsContext.current?.cgContext {
+            let height: CGFloat = 16
+            let width = height * CGFloat(mask.width) / CGFloat(mask.height)
+            let frame = CGRect(x: 0.5, y: 1, width: width, height: height)
+            context.saveGState()
+            context.clip(to: frame, mask: mask)
+            context.setFillColor(color.cgColor)
+            context.fill(frame)
+            context.restoreGState()
+        }
+
         color.setStroke()
         color.setFill()
-
-        // The torus and three pixels come from the Datamak mark.
-        let torus = NSBezierPath()
-        torus.move(to: NSPoint(x: 4, y: 3.4))
-        torus.curve(to: NSPoint(x: 17, y: 15), controlPoint1: NSPoint(x: 0, y: 8.2),
-                    controlPoint2: NSPoint(x: 8, y: 14.9))
-        torus.move(to: NSPoint(x: 4, y: 3.4))
-        torus.curve(to: NSPoint(x: 17, y: 6.7), controlPoint1: NSPoint(x: 7.6, y: 2.4),
-                    controlPoint2: NSPoint(x: 9, y: 6.5))
-        torus.move(to: NSPoint(x: 9.2, y: 8.2))
-        torus.curve(to: NSPoint(x: 17, y: 11.3), controlPoint1: NSPoint(x: 11, y: 10.3),
-                    controlPoint2: NSPoint(x: 13, y: 11.1))
-        torus.appendOval(in: NSRect(x: 2.6, y: 3.6, width: 7.5, height: 7.5))
-        torus.lineWidth = 1.8
-        torus.lineCapStyle = .round
-        torus.stroke()
-
-        for dot in [NSPoint(x: 18.5, y: 14), NSPoint(x: 18.5, y: 10.4), NSPoint(x: 21.7, y: 12.2)] {
-            NSBezierPath(rect: NSRect(origin: dot, size: NSSize(width: 2, height: 2))).fill()
-        }
         if hasChanges {
             let ring = NSBezierPath(ovalIn: NSRect(x: 19.4, y: 1.8, width: 5.8, height: 5.8))
             ring.lineWidth = 1.4

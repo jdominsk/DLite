@@ -1,9 +1,9 @@
 ---
-name: datamak-lite
-description: Find and maintain simulation and analysis provenance with Datamak Lite, including literature catalogue lookup and registration, project discovery, run status, input/output and restart/history availability, figure lineage, source-code links, and compact metadata updates. Use for research-record lookup and maintenance, not scientific calculations or interpretation.
+name: dlite
+description: Find and maintain simulation and analysis provenance with DLite (Datamak Lite), including literature catalogue lookup and registration, project discovery, run status, input/output and restart/history availability, figure lineage, source-code links, and compact metadata updates. Use for research-record lookup and maintenance, not scientific calculations or interpretation.
 ---
 
-# Datamak Lite
+# DLite
 
 ## Local installation
 

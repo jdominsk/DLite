@@ -156,7 +156,7 @@ final class RemoteQuotaStore: ObservableObject {
         }
 
         let files = FileManager.default
-        let launcher = files.temporaryDirectory.appendingPathComponent("Datamak Login \(UUID()).command")
+        let launcher = files.temporaryDirectory.appendingPathComponent("DLite Login \(UUID()).command")
         let command = """
         #!/bin/sh
         /bin/rm -f -- "$0"
@@ -221,7 +221,7 @@ final class RemoteQuotaStore: ObservableObject {
         var errorDescription: String? {
             switch self {
             case .helperUnavailable: "This build is missing the remote quota helper."
-            case .refreshFailed: "Datamak could not read the quota response."
+            case .refreshFailed: "DLite could not read the quota response."
             }
         }
     }
