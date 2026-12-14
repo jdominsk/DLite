@@ -1,14 +1,21 @@
 # DLite in the Mac menu bar
 
-## Try the prototype
+## Install and open DLite User
 
-On macOS 14 or later with Python 3.10 or later and the Xcode Command Line Tools, run this from the workspace root.
+On macOS 14 or later with Python 3.10 or later and the Xcode Command Line Tools,
+run this from the root of your local Datamak clone. Use the
+[setup guide](../agents/setup.md) to register a project and install the agent skill.
 
 ```bash
-./datamak_lite/menubar/launch.sh
+./datamak_lite/menubar/launch.sh --role user
 ```
 
-Hover over the DLite icon for a status summary, then click it to open the panel. The icon turns green when a previously recorded simulation finishes successfully. Use **Hide** to dismiss the panel and keep DLite running. Right-click the icon to find **Quit DLite**. The app reloads the local catalog every minute. Click the dashboard’s refresh icon or press **⌘R** to reload it and fetch quotas for supported machines.
+The launcher builds and opens `tmp/datamak-menubar/Datamak Lite User.app`.
+Click the **D** in the Mac menu bar and confirm your registered project appears
+under **Projects**. To reopen the app later, double-click the bundle in Finder
+or run `open "tmp/datamak-menubar/Datamak Lite User.app"` from the checkout.
+
+Hover over the DLite icon for a status summary. The icon turns green when a previously recorded simulation finishes successfully. Use **Hide** to dismiss the panel and keep DLite running. Right-click the icon to find **Quit DLite**. The app reloads the local catalog every minute. Click the dashboard’s refresh icon or press **⌘R** to reload it and fetch quotas for supported machines.
 
 After rebuilding DLite, use **Restart** beside **Hide** to quit and reopen the same app bundle.
 
@@ -36,10 +43,9 @@ The prototype uses the project registry under `$DATAMAK_HOME` or `~/.datamak`. `
 
 ## Developer and User builds
 
-The launcher defaults to **Developer** for local work. Run
-`./datamak_lite/menubar/launch.sh --role user` to build the separate **DLite User** app.
-Add `--window` for a standalone User dashboard. The two builds use the same
-local project registry and archive flags.
+The launcher defaults to **Developer** for local work. Add `--window` to
+`--role user` for a standalone User dashboard. The two builds use the same local
+project registry and archive flags.
 
 The User app checks `jdominsk/Datamak` for a newer published menu-bar source
 revision once a day while it runs. It builds an available update in a separate
@@ -47,9 +53,10 @@ directory, then prompts once for that revision. Choose **Relaunch to Update**
 to install it or **Later** to leave it ready in the app menu. This updates the
 installed User app. Your Git checkouts remain separate.
 
-Source updates require a User build that records a committed menu-bar source
-revision and a newer revision on GitHub. Use two published revisions to
-validate an end-to-end update.
+For source updates, build DLite User from a Git clone with a clean
+`datamak_lite/menubar/` directory so the launcher can record its starting
+revision. The updater uses that revision to check for newer menu-bar source on
+GitHub.
 
 ## Flag runs for archive
 

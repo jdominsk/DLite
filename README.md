@@ -43,22 +43,34 @@ to `datamak_data/` in the checkout.
 
 ## Start Here
 
-### Set up Datamak Lite with an AI assistant
+### Install DLite (Datamak Lite)
 
-After cloning or downloading this repository, open it with Codex, Claude Code,
-or another coding assistant and ask:
+Clone the repository on the computer where you want to use DLite.
 
-> Read AGENTS.md and datamak_lite/agents/setup.md. Set up Datamak Lite for my environment
-> and research workspace, install or adapt its reusable agent skill, and
-> suggest the persistent instructions that will make you use it in future
-> sessions.
+```bash
+git clone --branch main https://github.com/jdominsk/Datamak.git
+cd Datamak
+python3 --version
+python3 -m datamak_lite.cli --help
+```
 
-The [agent setup guide](datamak_lite/agents/setup.md) starts with local Python and existing
-project records; it runs without an HPC allocation or the full Datamak
-dependency stack. It includes a portable
-[DLite skill](datamak_lite/skills/dlite/SKILL.md) and the recommended
-"Use Datamak Lite first" instruction. The assistant should adapt paths to your
-machine and propose persistent settings changes for your review.
+The CLI uses Python 3.10 or later and its standard library. The optional
+[Mac menu-bar app](datamak_lite/menubar/README.md) also needs macOS 14 or later
+and the Xcode Command Line Tools.
+
+Open this checkout in VS Code with Codex, or in your preferred coding assistant.
+Give the assistant the path to your research workspace and ask:
+
+> Read `AGENTS.md` and `datamak_lite/agents/setup.md`. Set up DLite for my
+> research workspace, install or adapt the `$dlite` skill, and suggest the
+> persistent instructions for future sessions. On my Mac, build and launch
+> DLite User and help me verify that my project appears in the menu bar.
+
+The [agent setup guide](datamak_lite/agents/setup.md) also covers project
+registration, skill discovery, and a first provenance check. If you are setting
+up DLite by hand, use the same guide for the CLI and project registry and the
+[Mac app instructions](datamak_lite/menubar/README.md#install-and-open-dlite-user)
+to build and launch the dashboard.
 
 ### Choose a workflow
 
@@ -88,7 +100,7 @@ For Datamak Lite, start with:
   analysis code.
 - `datamak_lite/presentations/lite_overview/presentation.tex`: Lite overview slide deck.
 
-## Prerequisites
+## Full Datamak Prerequisites
 
 - Python 3
 - A local virtual environment for this repo

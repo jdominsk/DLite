@@ -8,16 +8,17 @@ or existing data.
 
 ## 1. Find the local installation and research workspace
 
-Read this checkout's `AGENTS.md`, `datamak_lite/docs/lite_overview.md`, and
-`datamak_lite/agents/maintenance_protocol.md`. Use the checkout the user downloaded, not
-paths copied from the original author's environment. Distinguish the Datamak
-source checkout from the user's research workspace.
+Start from a local clone of `main` using the
+[repository quick start](../../README.md#install-dlite-datamak-lite). Read this
+checkout's `AGENTS.md`, [Lite overview](../docs/lite_overview.md), and
+[maintenance protocol](maintenance_protocol.md). Identify the Datamak source
+checkout and the user's research workspace.
 
 Inspect the existing assistant skills and instructions before creating new
 ones. Reuse an applicable Datamak skill instead of installing a duplicate or
 replacing user-maintained guidance.
 
-Choose an available Python interpreter and run this from the checkout:
+Choose Python 3.10 or later and run this from the checkout:
 
 ```bash
 python3 -m datamak_lite.cli --help
@@ -80,6 +81,7 @@ Create the local skill in a location supported by the user's assistant:
 | Codex | `.agents/skills/dlite/SKILL.md` | `~/.agents/skills/dlite/SKILL.md` |
 | Claude Code | `.claude/skills/dlite/SKILL.md` | `~/.claude/skills/dlite/SKILL.md` |
 
+For a project skill, use the research workspace where the assistant will run.
 Honor the user's chosen scope and any configured skill roots. For another
 assistant or a different version, check its supported convention rather than
 assuming these paths apply. Do not install into both scopes by default.
@@ -120,7 +122,29 @@ These are workflow instructions, not a guarantee that an assistant will
 always select the tool. They do not expand permissions to launch jobs, change
 research data, or import ambiguous provenance.
 
-## 5. Verify and hand off
+## 5. Launch the Mac menu-bar app
+
+If the user requested the Mac app, build it on their Mac from the Datamak
+checkout. In a remote VS Code session, use a local Mac terminal for this step.
+The app needs macOS 14 or later, Python 3.10 or later, and the Xcode Command
+Line Tools. Check for the tools with `xcode-select -p`. If they are missing,
+run `xcode-select --install` and complete the macOS installation prompt.
+
+```bash
+./datamak_lite/menubar/launch.sh --role user
+```
+
+The launcher uses `python3` by default. If you selected another interpreter
+for the CLI, set `DATAMAK_PYTHON` to its absolute path when running the launcher.
+If the CLI uses a custom `DATAMAK_HOME`, pass the same value at build time so
+the app opens the same registry.
+
+Click the **D** in the Mac menu bar, open **Projects**, and confirm the
+registered project appears. The
+[menu-bar guide](../menubar/README.md#install-and-open-dlite-user) shows where
+the bundle is saved and how to reopen it.
+
+## 6. Verify and hand off
 
 Use the smallest local check: list the registered project, resolve its
 database, and inspect one existing entity report if available. Report an
@@ -130,11 +154,15 @@ skill, or explain how to reload its skill list. No simulation or scheduler
 job is needed.
 
 Tell the user the checkout, interpreter, skill location, project profile and
-database, what was verified, and whether persistent instructions were only
-suggested or actually added with authorization. A useful next prompt is:
+database, the outcome of the Mac app check if applicable, and whether
+persistent instructions were suggested or added with authorization.
 
-> Use Datamak Lite to find what produced this figure, and record any verified
-> provenance gaps you resolve.
+On `main`, the assistant records provenance by writing or updating a sidecar
+and importing it into the project catalog. Try this with an existing research
+artifact after setup:
+
+> Use `$dlite` to record the verified provenance for this figure and show me
+> its catalog entry.
 
 ## Assistant documentation
 
