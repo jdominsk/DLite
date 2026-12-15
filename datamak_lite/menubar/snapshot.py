@@ -31,6 +31,9 @@ CATALOG_CATEGORIES = {
     "simulation_history_directory": "Datasets & restarts", "gx_step_history_collection": "Datasets & restarts",
     "step_history_dataset": "Datasets & restarts", "gx_r_step_history": "Datasets & restarts",
     "pool": "Pools", "simulation_pool": "Pools",
+    "development_component": "Code development",
+    "development_change": "Code development",
+    "development_verification": "Code development",
 }
 RESULT_CATEGORIES = {"Figures", "Analyses", "Slides & presentations", "Papers & documents"}
 MACHINE_NAMES = {"perlmutter": "Perlmutter", "polaris": "Polaris", "aurora": "Aurora", "frontier": "Frontier"}
@@ -338,7 +341,7 @@ def catalog_objects(repo: ReadOnlyRepository, rows: dict[int, sqlite3.Row]) -> t
     objects = {
         row_id: {"uid": row["uid"], "name": row["name"], "kind": row["type"],
                  "category": CATALOG_CATEGORIES.get(row["type"], "Other records"),
-                 "path": row["path"], "files": []}
+                 "status": row["status"], "path": row["path"], "files": []}
         for row_id, row in rows.items()
         if row["type"] not in excluded
     }

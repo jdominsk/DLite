@@ -13,6 +13,34 @@ from datamak_lite.menubar.snapshot import (
 
 
 class ProjectCatalogTests(unittest.TestCase):
+    def test_catalog_groups_code_development_and_preserves_change_stages(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            database = root / "development.sqlite"
+            save_user_index({"schema_version": 1, "projects": [
+                {"uid": "project", "database": str(database)},
+            ]}, root)
+            stages = ("idea", "implemented", "tested", "production", "retired")
+            with LiteRepository(database) as repo:
+                repo.upsert_entity(uid="project", type="project", name="Code")
+                for uid, kind, status in (
+                    ("component", "development_component", "active"),
+                    ("verification", "development_verification", "success"),
+                    *((stage, "development_change", stage) for stage in stages),
+                    ("unclassified", "unknown_kind", "active"),
+                ):
+                    repo.upsert_entity(uid=uid, type=kind, name=uid, status=status)
+                    repo.add_relation(source_uid=uid, relation_type="member_of", target_uid="project")
+
+            project, = local_snapshot(datetime.now(timezone.utc), root)["projects"]
+            catalog = {item["uid"]: item for item in project["catalog"]}
+            self.assertEqual(
+                {uid for uid, item in catalog.items() if item["category"] == "Code development"},
+                {*stages, "component", "verification"},
+            )
+            self.assertEqual([catalog[stage]["status"] for stage in stages], list(stages))
+            self.assertEqual(catalog["unclassified"]["category"], "Other records")
+
     def test_projects_keep_their_identity_with_empty_or_unavailable_catalogs(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

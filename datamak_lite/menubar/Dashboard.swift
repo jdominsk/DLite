@@ -390,6 +390,7 @@ struct ProjectCatalogObject: Decodable, Equatable, Identifiable {
     let name: String
     let kind: String
     let category: String
+    let status: String?
     let path: String?
     let files: [ProjectSimulationFile]
 
@@ -879,7 +880,7 @@ struct Dashboard: View {
     private func projectCatalog(_ project: ProjectSnapshot, in snapshot: Snapshot) -> some View {
         let catalog = Dictionary(grouping: project.catalog ?? [], by: \.category)
         let categories = ["Figures", "Analyses", "Slides & presentations", "Papers & documents",
-                          "Inputs", "Datasets & restarts", "Pools", "Other records"]
+                          "Inputs", "Datasets & restarts", "Pools", "Code development", "Other records"]
         let simulationCount = (project.simulations ?? []).count
         return VStack(alignment: .leading, spacing: 11) {
             Text(project.name).font(.title2.weight(.semibold))
@@ -952,6 +953,7 @@ struct Dashboard: View {
         case "Analyses": "chart.bar.xaxis"
         case "Datasets & restarts": "cylinder"
         case "Pools": "square.grid.2x2"
+        case "Code development": "chevron.left.forwardslash.chevron.right"
         default: "doc"
         }
     }
@@ -1449,6 +1451,9 @@ struct Dashboard: View {
                         .padding(.top, 6)
                     } label: {
                         Text(object.name).font(.system(size: 12, weight: .medium)).lineLimit(2)
+                    }
+                    if object.kind == "development_change", let stage = object.status, !stage.isEmpty {
+                        statusPill("idle", title: stage.capitalized)
                     }
                     if let url = primaryCatalogURL(object) {
                         openCatalogFile(url, title: object.name)

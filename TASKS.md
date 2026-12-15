@@ -13,6 +13,10 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Show code development stages in the DLite app.** Group development
+  records under Code development and show each change’s recorded stage.
+  The snapshot test covers all five stages and the category fallback.
+
 - [x] **Separate Datamak and Datamak Lite in the repository.** Full Datamak
   source lives in `datamak/` and Lite source in `datamak_lite/`, each with its
   own architecture guide. The wiki home and combined test runner live in

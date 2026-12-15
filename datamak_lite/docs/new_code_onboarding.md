@@ -270,6 +270,42 @@ When an agent supports a new code, it should follow this sequence:
 6. Add a short test using a fake run root.
 7. Update this guide or add a code-specific guide if the workflow is reusable.
 
+## Track code development and verification
+
+Register a development project for the code. Place Git-tracked packets in
+the code repository and import them with the existing project profile and
+`refresh-project`. Use components as parents of changes and put each
+change's verification records under it with `member_of`. Link changes directly
+to the project as well so the DLite project view can list them under
+**Code development** with their recorded stages.
+
+- Use `development_component`, `development_change`, and
+  `development_verification` entity types. A change gets one stable UID
+  when the idea is recorded. Carry it into issue, PR, and verification
+  provenance when those records exist.
+- For a change, use `status` for `idea`, `implemented`, `tested`,
+  `production`, or `retired`. Store adoption, rejection, or deferral in
+  `metadata.decision`. A new current revision can return the change to
+  Implemented while earlier verification records retain their outcomes.
+  Keep the normal operational statuses for verification and simulation
+  entities, and use scientific status for scientific curation.
+- Record the code repository, branch and base revision when
+  implementation begins. Attach the tested candidate and control commits,
+  input, execution context and result to each verification. Record the
+  adopted or removed revision and a follow-up question when applicable.
+  Reference source by commit, path and routine or line.
+- Link design documents by path. A change or an individual verification
+  can cite more than one paper. Sample paper metadata uses the catalogue
+  UID or DOI, the paper's role, and a locator such as a section or figure.
+  If the test lives in another DLite database, reference its project UID,
+  entity UID and packet path as artifact metadata. Keep the simulation
+  record in its own project.
+- Set the trigger in the code's agent instructions. When starting a
+  tracked change, look for an existing record and create one if needed.
+  A source-host integration can use the same UID and packet for issue,
+  pull-request and CI updates. Record outcomes from the exact tested
+  revisions. Adoption and retirement decisions come from the project owner.
+
 ## GUI Readiness
 
 The GUI should not need to know the code.  It should read entities, relations,
