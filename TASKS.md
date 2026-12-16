@@ -82,6 +82,10 @@ surrogate prediction from a GX input file (Task 4), MDSplus equilibrium import
 
 ### Datamak Lite app updates
 
+- [x] **Sort the Projects list.** Use Recent for the latest catalog record
+  update or A–Z for the project name. Snapshot tests verify that catalog
+  updates are scoped to each project in a shared database.
+
 - [x] Use the open-loop D icon and DLite display name in the macOS app. The matching agent skill is `dlite`.
 
 - [x] **Identify projects in the Projects list.** The menu bar app uses the

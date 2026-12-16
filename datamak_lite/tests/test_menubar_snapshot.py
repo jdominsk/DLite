@@ -91,11 +91,16 @@ class ProjectCatalogTests(unittest.TestCase):
                 ):
                     repo.add_relation(source_uid=source, relation_type=relation, target_uid=target)
                 repo.add_artifact(entity_uid="figure", kind="figure_png", path=str(root / "figure.png"))
+                repo.conn.execute("UPDATE entity SET updated_at='2026-12-08 00:00:00'")
                 repo.conn.execute("UPDATE entity SET created_at='2026-12-07 12:34:56', "
                                   "updated_at='2026-12-08 12:34:56' WHERE uid='run'")
+                repo.conn.execute("UPDATE entity SET updated_at='2026-12-09 00:00:00' WHERE uid='figure'")
+                repo.conn.execute("UPDATE entity SET updated_at='2026-12-10 00:00:00' WHERE uid='unrelated'")
                 repo.conn.commit()
 
             projects = {p["uid"]: p for p in local_snapshot(datetime.now(timezone.utc), root)["projects"]}
+            self.assertEqual(projects["first"]["updated_at"], "2026-12-09T00:00:00Z")
+            self.assertEqual(projects["second"]["updated_at"], "2026-12-10T00:00:00Z")
             catalog = {item["uid"]: item for item in projects["first"]["catalog"]}
             self.assertEqual(set(catalog), {"history", "analysis", "figure", "slides"})
             self.assertEqual(catalog["figure"]["category"], "Figures")

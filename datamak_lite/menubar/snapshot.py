@@ -473,7 +473,7 @@ def project_details(
         "simulation_pools": sorted(simulation_pools, key=simulation_order),
         "catalog_uids": [row["uid"] for row in rows if row["type"] not in catalog_types],
         "machines": machines,
-        "updated_at": latest([utc_stamp(row["updated_at"], sqlite=True) for row in counted]),
+        "updated_at": latest([utc_stamp(row["updated_at"], sqlite=True) for row in rows]),
         "checked_at": latest(active_dates or dates),
         "state": state,
         "count_kind": kind if counted else None,

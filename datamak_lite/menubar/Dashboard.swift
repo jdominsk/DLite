@@ -475,6 +475,7 @@ struct Dashboard: View {
     let resizePanel: ((CGFloat) -> Void)?
 
     @DashboardState private var tab: Tab = .projects
+    @DashboardState private var projectSort: ProjectSort = .recent
     @DashboardState private var feedFilter: FeedFilter = .all
     @DashboardState private var feedFilters = SimulationFeedFilters()
     @DashboardState private var showingProjectFilter = false
@@ -498,6 +499,9 @@ struct Dashboard: View {
 
     private enum Tab: String, CaseIterable {
         case projects = "Projects", simulations = "Simulations", storage = "Storage & Archives"
+    }
+    private enum ProjectSort {
+        case recent, alphabetical
     }
     private enum Detail: Hashable {
         case project(String), projectObjects(String, String), machine(String), archiveQueue, remoteSync
@@ -630,6 +634,21 @@ struct Dashboard: View {
                     .controlSize(.large)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
+
+                    if tab == .projects, !snapshot.projects.isEmpty {
+                        Picker("Project sort order", selection: $projectSort) {
+                            Text("Recent").tag(ProjectSort.recent)
+                            Text("A–Z").tag(ProjectSort.alphabetical)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help("Sort projects by latest record update or by name")
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 4)
+                    }
 
                     ScrollView {
                         VStack(alignment: .leading, spacing: 15) {
@@ -848,7 +867,17 @@ struct Dashboard: View {
     }
 
     private func projectsView(_ snapshot: Snapshot) -> some View {
-        let projects = snapshot.projects.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let projects = snapshot.projects.sorted { left, right in
+            if projectSort == .recent {
+                // Snapshot timestamps use the same UTC format, so string order is chronological.
+                let leftUpdate = left.updatedAt ?? ""
+                let rightUpdate = right.updatedAt ?? ""
+                if leftUpdate != rightUpdate { return leftUpdate > rightUpdate }
+            }
+            let order = left.name.localizedStandardCompare(right.name)
+            if order != .orderedSame { return order == .orderedAscending }
+            return left.uid < right.uid
+        }
         return LazyVStack(alignment: .leading, spacing: 0) {
             if projects.isEmpty {
                 Text("No DLite projects are registered.")
