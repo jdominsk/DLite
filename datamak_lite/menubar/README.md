@@ -66,8 +66,10 @@ The launcher defaults to **Developer** for local work. Add `--window` to
 `--role user` for a standalone User dashboard. The two builds use the same local
 project registry and archive flags.
 
-The User app checks `jdominsk/Datamak` for a newer published menu-bar source
-revision once a day while it runs. It builds an available update in a separate
+The User app checks `main` on the Git `origin` of the checkout used to build it
+for a newer menu-bar source revision once a day while it runs. The updater
+uses Git's configured credentials for private repositories. Keep the source
+checkout available to the app. The updater builds an available update in a separate
 directory, then prompts once for that revision. Choose **Relaunch to Update**
 to install it or **Later** to leave it ready in the app menu. This updates the
 installed User app. Your Git checkouts remain separate.

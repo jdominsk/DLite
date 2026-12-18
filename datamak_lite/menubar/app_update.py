@@ -16,15 +16,12 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 
 
-REPOSITORY = "jdominsk/Datamak"
-ORIGIN = f"https://github.com/{REPOSITORY}.git"
-API = f"https://api.github.com/repos/{REPOSITORY}"
 SOURCE = Path("datamak_lite/menubar")
 REVISION = "DatamakSourceRevision"
+UPDATE_CHECKOUT = "DLiteUpdateCheckout"
+GIT = "/usr/bin/git"
 
 
 class UpdateError(Exception):
@@ -37,27 +34,6 @@ def result(state, message, **details):
 
 def revision_is_valid(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) is not None
-
-
-def github_json(path, **query):
-    url = f"{API}/{path}"
-    if query:
-        url += "?" + urlencode(query)
-    request = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "Datamak-Lite"})
-    with urlopen(request, timeout=10) as response:
-        return json.load(response)
-
-
-def newest_app_revision():
-    commits = github_json("commits", sha="main", path=str(SOURCE), per_page=1)
-    if commits == []:
-        return None
-    if (
-        not isinstance(commits, list) or not isinstance(commits[0], dict)
-        or not revision_is_valid(commits[0].get("sha"))
-    ):
-        raise UpdateError("GitHub did not return an app source revision.")
-    return commits[0]["sha"]
 
 
 def bundle_info(bundle):
@@ -113,18 +89,6 @@ def validate_stage(candidate, expected_revision, window):
     command("/usr/bin/codesign", "--verify", "--strict", str(candidate), timeout=15)
 
 
-def checkout(source, revision):
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
-    command("/usr/bin/git", "init", "--quiet", str(source), timeout=15, env=env)
-    git = ("/usr/bin/git", "-C", str(source))
-    command(*git, "fetch", "--quiet", "--depth=1", ORIGIN, revision, timeout=120, env=env)
-    command(*git, "checkout", "--quiet", "--detach", "FETCH_HEAD", timeout=30, env=env)
-    if command(*git, "rev-parse", "HEAD", timeout=15, env=env) != revision:
-        raise UpdateError("The downloaded source did not match the selected GitHub revision.")
-    return env
-
-
 def swap_bundles(left, right):
     rename = ctypes.CDLL(None, use_errno=True).renamex_np
     rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
@@ -156,7 +120,7 @@ def install_user_bundle(candidate, app):
             candidate.rename(app)
 
 
-def stage_source(args, app, installed, newest):
+def stage_source(args, app, installed, source, newest, env):
     current = installed[REVISION]
     staged = staged_path(app, current)
     with update_lock(app):
@@ -167,40 +131,58 @@ def stage_source(args, app, installed, newest):
             validate_stage(staged, newest, args.window)
             return staged
 
-        with tempfile.TemporaryDirectory(prefix=".datamak-source-", dir=staged.parent) as directory:
-            source = Path(directory) / "source"
-            env = checkout(source, newest)
-            env.update(DATAMAK_LITE_ROOT=args.lite_root, DATAMAK_PYTHON=args.python)
-            if installed.get("DatamakHome"):
-                env["DATAMAK_HOME"] = installed["DatamakHome"]
-            flags = ["--role", "user", "--build-only"]
-            if args.window:
-                flags.append("--window")
-            command("/bin/bash", str(source / SOURCE / "launch.sh"), *flags, timeout=300, env=env)
-            name = "Datamak Lite User Dashboard.app" if args.window else "Datamak Lite User.app"
-            candidate = source / "tmp/datamak-menubar" / name
-            validate_stage(candidate, newest, args.window)
-            if staged.exists():
-                swap_bundles(staged, candidate)
-            else:
-                candidate.rename(staged)
+        command(GIT, "-C", str(source), "checkout", "--quiet", "--detach", newest, timeout=120, env=env)
+        env.update(
+            DATAMAK_LITE_ROOT=args.lite_root,
+            DATAMAK_PYTHON=args.python,
+            DLITE_UPDATE_CHECKOUT=installed[UPDATE_CHECKOUT],
+        )
+        if installed.get("DatamakHome"):
+            env["DATAMAK_HOME"] = installed["DatamakHome"]
+        flags = ["--role", "user", "--build-only"]
+        if args.window:
+            flags.append("--window")
+        command("/bin/bash", str(source / SOURCE / "launch.sh"), *flags, timeout=300, env=env)
+        name = "Datamak Lite User Dashboard.app" if args.window else "Datamak Lite User.app"
+        candidate = source / "tmp/datamak-menubar" / name
+        validate_stage(candidate, newest, args.window)
+        if staged.exists():
+            swap_bundles(staged, candidate)
+        else:
+            candidate.rename(staged)
     return staged
 
 
 def check(args, app, installed):
-    newest = newest_app_revision()
-    if newest is None:
-        return result("unpublished", "The DLite app source has not been published on GitHub.")
     current = installed.get(REVISION)
     if not revision_is_valid(current) or args.revision != current:
         return result("local", "This local build has no published source revision to update from.")
-    if newest == current:
-        return result("current", "DLite is up to date.", revision=current)
-    comparison = github_json(f"compare/{current}...{newest}")
-    if (not isinstance(comparison, dict) or comparison.get("status") != "ahead"
-            or comparison.get("behind_by") != 0):
-        return result("unavailable", "GitHub has no newer app source descending from this build.")
-    staged = stage_source(args, app, installed, newest)
+    checkout = installed.get(UPDATE_CHECKOUT)
+    if not isinstance(checkout, str) or not Path(checkout).is_dir():
+        return result("local", "Rebuild DLite User from its Git checkout to enable updates.")
+
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    remote = command(GIT, "-C", checkout, "remote", "get-url", "origin", timeout=15, env=env)
+    with tempfile.TemporaryDirectory(prefix=".dlite-source-", dir=app.parent) as directory:
+        source = Path(directory) / "source"
+        command(
+            GIT, "-C", checkout, "clone", "--quiet", "--no-checkout", "--single-branch", "--branch", "main",
+            "--filter=blob:none", "--", remote, str(source), timeout=120, env=env,
+        )
+        git = (GIT, "-C", str(source))
+        newest = command(*git, "log", "-1", "--format=%H", "HEAD", "--", str(SOURCE), timeout=15, env=env)
+        if not newest:
+            return result("unpublished", "The source repository has no DLite app revision on main.")
+        if newest == current:
+            return result("current", "DLite is up to date.", revision=current)
+        try:
+            ancestor = command(*git, "merge-base", current, newest, timeout=15, env=env)
+        except UpdateError:
+            ancestor = None
+        if ancestor != current:
+            return result("unavailable", "The source repository has no newer app revision descending from this build.")
+        staged = stage_source(args, app, installed, source, newest, env)
     return result(
         "staged", "A DLite update is ready. Relaunch to install it.",
         revision=newest, staged_app=str(staged),

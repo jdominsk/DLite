@@ -22,6 +22,7 @@ from datamak_lite.core.repository import LiteRepository
 from datamak_lite.core.sync import cached_packet_path, is_remote_packet_spec, sync_and_import_packet
 from datamak_lite.core.user_config import (
     list_registered_projects,
+    locate_project_profile,
     register_project_profile,
     resolve_registered_project,
     user_index_path,
@@ -458,6 +459,21 @@ class DatamakLiteCoreTest(unittest.TestCase):
             self.assertEqual(Path(entry["packet_roots"][0]), (workspace / ".datamak_lite" / "packets").resolve())
             self.assertEqual(resolved_by_uid["profile"], str(profile.resolve()))
             self.assertEqual(resolved_default["uid"], "project_west57929")
+
+            self.assertEqual(locate_project_profile(workspace), profile)
+            new_profile = workspace / ".DLite" / "project_profile.json"
+            new_profile.parent.mkdir()
+            new_profile.write_text(json.dumps({
+                "schema_version": 1, "project_uid": "project_new", "database": "project.sqlite",
+            }))
+            with self.assertRaisesRegex(ValueError, "Multiple profiles found"):
+                locate_project_profile(workspace)
+            self.assertEqual(locate_project_profile(workspace, project_dir=".datamak_lite"), profile)
+            self.assertEqual(locate_project_profile(workspace, project_dir=".DLite"), new_profile)
+            self.assertEqual(locate_project_profile(new_profile), new_profile)
+            new_entry = register_project_profile(new_profile, config_dir=config_dir)
+            self.assertEqual(Path(new_entry["workspace"]), workspace.resolve())
+            self.assertEqual(Path(new_entry["database"]), new_profile.parent.resolve() / "project.sqlite")
 
     def test_gui_index_renders_project_health(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

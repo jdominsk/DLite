@@ -45,11 +45,13 @@ to `datamak_data/` in the checkout.
 
 ### Install DLite (Datamak Lite)
 
-Clone the repository on the computer where you want to use DLite.
+Set `DLITE_REPO_URL` to the DLite repository's clone URL and run these
+commands on the computer where you want to use it. For a private repository,
+sign in to Git with an account that has access.
 
 ```bash
-git clone --branch main https://github.com/jdominsk/Datamak.git
-cd Datamak
+git clone --branch main "$DLITE_REPO_URL" DLite
+cd DLite
 python3 --version
 python3 -m datamak_lite.cli --help
 ```
@@ -58,8 +60,10 @@ The CLI uses Python 3.10 or later and its standard library. The optional
 [Mac menu-bar app](datamak_lite/menubar/README.md) also needs macOS 14 or later
 and the Xcode Command Line Tools.
 
-Give your assistant the path to your research workspace. For a full Mac setup
-with Codex, this request authorizes Personalization and Open at Login.
+You can also give a local coding assistant the DLite repository URL and ask it
+to install DLite for your current workspace. Give the assistant your research
+workspace path. For a full Mac setup with Codex, this request authorizes
+Personalization and Open at Login.
 
 > Read `AGENTS.md` and `datamak_lite/agents/setup.md`. Set up DLite for my
 > research workspace and install or adapt the `$dlite` skill. I authorize adding
@@ -291,8 +295,17 @@ python3 -m datamak_lite.cli import-figure-audits project.sqlite path/to/figure_d
 
 ## User-Level Project Index
 
-Datamak Lite keeps project databases inside their project workspaces, but it
-can register their locations in a user-level index:
+New DLite workspaces save their project profile and database under `.DLite/`.
+Existing profiles and databases can stay where they are. When given a workspace,
+`refresh-project` and `register-project` look in both `.DLite` and `.datamak_lite`.
+Use `--project-dir` to select a directory, or pass the exact profile path
+when a workspace has multiple profiles.
+
+```bash
+python3 -m datamak_lite.cli refresh-project /path/to/workspace --project-dir .datamak_lite
+```
+
+The user-level index stores the registered paths:
 
 ```text
 ~/.datamak/projects.json

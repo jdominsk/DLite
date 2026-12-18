@@ -115,14 +115,19 @@ surrogate prediction from a GX input file (Task 4), MDSplus equilibrium import
 - [x] **Use Projects throughout Datamak Lite.** Rename the dashboard,
   CLI, and new metadata formats. Preserve existing catalog IDs and direct
   membership during migration, with tests for older SQLite and JSON records.
+- [x] **Use `.DLite` for new project setup.** Discover existing profiles in
+  `.DLite` and `.datamak_lite`, support an explicit directory choice, and
+  preserve registered paths.
 - [ ] **Deliver GitHub source updates to User builds.**
   - **Role** Developer is the local launcher default. User is an explicit
     build role and uses its own app bundle. Update checks belong to the User app.
-  - **Target** Check the published menu-bar source once a day while the User
-    app runs. Stage a newer build in isolation and apply it on relaunch. Keep
-    the project checkouts, campaign data, and archive flags outside the update.
-  - **Status** The updater passed local fixture tests. Live validation needs
-    two published app revisions.
+  - **Target** Check the checkout's Git origin for published menu-bar source
+    once a day while the User app runs. Stage a newer build in isolation and
+    apply it on relaunch. Keep project checkouts, project data, and archive
+    flags outside the update.
+  - **Status** A local Git origin verified staging a newer User build and
+    identifying the staged revision as current. Live validation needs two
+    published app revisions.
 - [x] **Resize the menu bar panel vertically.** Drag the bottom grip to change
   its height within the visible display. The Developer build and relaunch passed.
 

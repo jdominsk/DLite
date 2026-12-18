@@ -151,6 +151,7 @@ if [[ "$role" == user ]]; then
        source_revision=$(/usr/bin/git -C "$repo" log -1 --format=%H -- datamak_lite/menubar 2>/dev/null) &&
        [[ "$source_revision" =~ ^[0-9a-f]{40}$ ]]; then
         /usr/bin/plutil -insert DatamakSourceRevision -string "$source_revision" "$plist"
+        /usr/bin/plutil -insert DLiteUpdateCheckout -string "${DLITE_UPDATE_CHECKOUT:-$repo}" "$plist"
     fi
 fi
 if [[ -n "${DATAMAK_HOME:-}" ]]; then

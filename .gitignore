@@ -60,6 +60,7 @@ launchd/
 !docs/
 !docs/*.md
 .datamak_lite
+.DLite
 presentation.pdf
 presentations/*
 /datamak_lite/presentations/*

@@ -12,6 +12,9 @@ from .project_metadata import normalize_project_fields
 USER_CONFIG_SCHEMA_VERSION = 1
 DATAMAK_HOME_ENV = "DATAMAK_HOME"
 INDEX_FILENAME = "projects.json"
+WORKSPACE_PROJECT_DIR = ".DLite"
+LEGACY_WORKSPACE_PROJECT_DIR = ".datamak_lite"
+WORKSPACE_PROJECT_DIRS = (WORKSPACE_PROJECT_DIR, LEGACY_WORKSPACE_PROJECT_DIR)
 
 
 def default_config_dir() -> Path:
@@ -68,6 +71,40 @@ def list_registered_projects(config_dir: str | Path | None = None) -> list[dict[
     index = load_user_index(config_dir)
     projects = index.get("projects", [])
     return sorted((dict(item) for item in projects), key=lambda item: (item.get("name", ""), item.get("uid", "")))
+
+
+def locate_project_profile(path: Path, *, project_dir: str | None = None) -> Path:
+    """Accept a profile path or find the sole profile in a workspace."""
+    path = path.expanduser()
+    if not path.is_dir():
+        if project_dir is not None:
+            raise ValueError("--project-dir requires a workspace directory as the argument.")
+        return path
+    if project_dir is not None and (Path(project_dir).name != project_dir or project_dir in {"", ".", ".."}):
+        raise ValueError("--project-dir must be a directory name within the workspace.")
+
+    profiles = []
+    for directory in (project_dir,) if project_dir else WORKSPACE_PROJECT_DIRS:
+        root = path / directory
+        for folder in (root, root / "projects", root / "campaigns"):
+            for candidate in sorted(folder.glob("*.json")):
+                if not candidate.is_file():
+                    continue
+                try:
+                    profile = _load_profile(candidate)
+                except ValueError:
+                    if candidate.name == "project_profile.json":
+                        raise
+                    continue
+                if "project_uid" in profile and "database" in profile:
+                    profiles.append(candidate)
+    if not profiles:
+        destination = path / (project_dir or WORKSPACE_PROJECT_DIR) / "project_profile.json"
+        raise ValueError(f"No project profile was found in {path}. Pass its path or create {destination}.")
+    if len(profiles) > 1:
+        matches = "\n  ".join(str(profile) for profile in profiles)
+        raise ValueError(f"Multiple profiles found. Pass the desired profile path or use --project-dir.\n  {matches}")
+    return profiles[0]
 
 
 def register_project_profile(
@@ -216,7 +253,7 @@ def _resolve_workspace(profile_file: Path, workspace: str | Path | None) -> Path
     if workspace is not None:
         return Path(workspace).expanduser().resolve()
     for parent in profile_file.parents:
-        if parent.name == ".datamak_lite":
+        if parent.name in WORKSPACE_PROJECT_DIRS:
             return parent.parent.resolve()
     for parent in profile_file.parents:
         if (parent / ".git").exists() or (parent / "AGENTS.md").exists():

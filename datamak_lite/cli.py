@@ -26,6 +26,7 @@ from datamak_lite.core.sync import PacketSyncError, PacketValidationError, sync_
 from datamak_lite.core.user_config import (
     format_projects,
     list_registered_projects,
+    locate_project_profile,
     register_project_profile,
     resolve_registered_project,
     user_index_path,
@@ -226,7 +227,8 @@ def cmd_import_figure_audits(args: argparse.Namespace) -> None:
 
 def cmd_refresh_project(args: argparse.Namespace) -> None:
     try:
-        summary = refresh_project(args.profile, dry_run=args.dry_run)
+        profile = locate_project_profile(args.profile, project_dir=args.project_dir)
+        summary = refresh_project(profile, dry_run=args.dry_run)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
@@ -235,7 +237,8 @@ def cmd_refresh_project(args: argparse.Namespace) -> None:
         raise SystemExit(1)
     if not args.dry_run and not args.no_register:
         try:
-            entry = register_project_profile(args.profile, set_default=args.set_default)
+            workspace = args.profile if args.profile.expanduser().is_dir() else None
+            entry = register_project_profile(profile, workspace=workspace, set_default=args.set_default)
         except ValueError as exc:
             print(f"WARNING: project refresh succeeded but registration failed: {exc}", file=sys.stderr)
         else:
@@ -279,10 +282,12 @@ def cmd_serve(args: argparse.Namespace) -> None:
 
 def cmd_register_project(args: argparse.Namespace) -> None:
     try:
+        profile = locate_project_profile(args.profile, project_dir=args.project_dir)
+        workspace = args.profile if args.profile.expanduser().is_dir() else None
         entry = register_project_profile(
-            args.profile,
+            profile,
             config_dir=args.config_dir,
-            workspace=args.workspace,
+            workspace=args.workspace or workspace,
             set_default=args.set_default,
             note=args.note or "",
         )
@@ -465,7 +470,10 @@ def build_parser() -> argparse.ArgumentParser:
         "refresh-project", aliases=["refresh-campaign"],
         help="Refresh a project SQLite DB from a project profile JSON.",
     )
-    p_refresh.add_argument("profile", type=Path)
+    p_refresh.add_argument("profile", type=Path, help="Project profile JSON or workspace directory.")
+    p_refresh.add_argument(
+        "--project-dir", help="Profile directory in the workspace. Defaults to looking in .DLite and .datamak_lite.",
+    )
     p_refresh.add_argument("--dry-run", action="store_true", help="Count configured sources without importing.")
     p_refresh.add_argument("--no-register", action="store_true", help="Do not update ~/.datamak/projects.json after a successful refresh.")
     p_refresh.add_argument("--set-default", action="store_true", help="Make this the default project in the user registry.")
@@ -475,7 +483,10 @@ def build_parser() -> argparse.ArgumentParser:
         "register-project", aliases=["register-campaign"],
         help="Register a project profile in the user-level ~/.datamak project index.",
     )
-    p_register.add_argument("profile", type=Path)
+    p_register.add_argument("profile", type=Path, help="Project profile JSON or workspace directory.")
+    p_register.add_argument(
+        "--project-dir", help="Profile directory in the workspace. Defaults to looking in .DLite and .datamak_lite.",
+    )
     p_register.add_argument("--config-dir", type=Path, help="Datamak user config directory. Defaults to $DATAMAK_HOME or ~/.datamak.")
     p_register.add_argument("--workspace", type=Path, help="Workspace root to store in the project index.")
     p_register.add_argument("--set-default", action="store_true", help="Make this the default project.")

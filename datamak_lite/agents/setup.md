@@ -7,9 +7,10 @@ and verify the choices the user authorizes.
 
 ## 1. Find the local installation and research workspace
 
-Start from a local clone of `main` using the
-[repository quick start](../../README.md#install-dlite-datamak-lite). Read this
-checkout's `AGENTS.md`, [Lite overview](../docs/lite_overview.md), and
+If the user gives a DLite repository URL, clone `main` from that URL into a
+local `DLite` checkout using the
+[repository quick start](../../README.md#install-dlite-datamak-lite).
+Read this checkout's `AGENTS.md`, [Lite overview](../docs/lite_overview.md), and
 [maintenance protocol](maintenance_protocol.md). Identify the Datamak source
 checkout and the user's research workspace.
 
@@ -44,9 +45,16 @@ The index lives at `$DATAMAK_HOME/projects.json`, or
 match, resolve the relevant one before importing anything. Preserve existing
 profiles, databases, sidecars, and identifiers.
 
-If no project exists and the user requested a new workspace setup, create a
-minimal project profile inside that workspace, for example
-`.datamak_lite/project_profile.json`. Give it a project-specific UID and name:
+For an unregistered workspace, look for profiles under `.DLite` and
+`.datamak_lite` before creating one. Reuse an existing profile when it
+matches the project. If several profiles are present, identify the desired
+profile before refreshing it.
+
+If the user requested a new project, save its profile as
+`.DLite/project_profile.json` within the workspace. If the user chooses
+a different metadata directory, such as `.datamak_lite`, save the profile
+there and pass that directory name to `--project-dir`. Give the profile a
+project-specific UID and name:
 
 ```json
 {
@@ -62,11 +70,12 @@ Paths in a profile are relative to its directory. Add only known metadata
 sources; do not copy the example profile's demonstration remote paths. Then:
 
 ```bash
-python3 -m datamak_lite.cli refresh-project /absolute/path/to/project_profile.json
+python3 -m datamak_lite.cli refresh-project /absolute/path/to/workspace --project-dir .DLite
 ```
 
-This initializes the project database and registers the profile in the user
-index. Reuse this profile for later refreshes. For existing projects, inspect
+This initializes the project database beside the profile from the example and
+registers both paths in the user index. An exact profile path also works.
+Reuse the existing profile for later refreshes. For existing projects, inspect
 the configured sources before refreshing, especially remote sources. Avoid
 broad filesystem scans or raw simulation-data imports as an installation step.
 
