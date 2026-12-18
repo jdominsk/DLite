@@ -28,7 +28,7 @@ Review recent runs across projects. Choose **Warning** to see runs that need rev
 
 <img src="images/simulation-project-filter.png" width="469" alt="Simulations feed with the project filter open and one project selected">
 
-## Storage & Archives
+## Storage
 
 Browse quota, remote run, and archive records by machine. Expand **Filesystem** to see quota details or **Archives** to see archive records. On Perlmutter, **HPSS quota by project** shows the available project-level archive quotas. The app can flag runs for later archiving and export a list of eligible Perlmutter GX run directories for archive planning.
 

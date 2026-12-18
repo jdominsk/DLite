@@ -11,6 +11,7 @@ import sqlite3
 import stat
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -26,6 +27,7 @@ CATALOG_CATEGORIES = {
     "analysis_pool": "Analyses", "diagnostic_run": "Analyses",
     "presentation": "Slides & presentations", "slides": "Slides & presentations", "slide": "Slides & presentations",
     "paper": "Papers & documents", "manuscript": "Papers & documents", "document": "Papers & documents",
+    "archived_email": "Emails", "email": "Emails",
     "input": "Inputs", "gx_input": "Inputs", "equilibrium": "Inputs", "geometry_file": "Inputs", "profile": "Inputs",
     "dataset": "Datasets & restarts", "history_file": "Datasets & restarts", "restart_file": "Datasets & restarts",
     "simulation_history_directory": "Datasets & restarts", "gx_step_history_collection": "Datasets & restarts",
@@ -336,15 +338,36 @@ def simulation_details(
     }
 
 
-def catalog_objects(repo: ReadOnlyRepository, rows: dict[int, sqlite3.Row]) -> tuple[dict[int, dict], dict[int, set[int]]]:
+def email_sent_at(metadata: dict[str, Any]) -> str | None:
+    recorded = metadata.get("sent_at_as_recorded")
+    sent = utc_stamp(metadata.get("sent_at")) or utc_stamp(recorded)
+    if sent is not None or not isinstance(recorded, str):
+        return sent
+    try:
+        return utc_stamp(parsedate_to_datetime(recorded).isoformat())
+    except ValueError:
+        return None
+
+
+def catalog_objects(
+    repo: ReadOnlyRepository,
+    rows: dict[int, sqlite3.Row],
+    metadata: dict[int, dict[str, Any]],
+) -> tuple[dict[int, dict], dict[int, set[int]]]:
     excluded = RUN_TYPES | {repo.project_entity_type}
-    objects = {
-        row_id: {"uid": row["uid"], "name": row["name"], "kind": row["type"],
-                 "category": CATALOG_CATEGORIES.get(row["type"], "Other records"),
-                 "status": row["status"], "path": row["path"], "files": []}
-        for row_id, row in rows.items()
-        if row["type"] not in excluded
-    }
+    objects = {}
+    for row_id, row in rows.items():
+        if row["type"] in excluded:
+            continue
+        category = CATALOG_CATEGORIES.get(row["type"], "Other records")
+        info = metadata[row_id]
+        sent = email_sent_at(info) if category == "Emails" else None
+        item = {
+            "uid": row["uid"], "name": row["name"], "kind": row["type"], "category": category,
+            "status": row["status"], "path": row["path"], "files": [],
+            "recorded_at": sent or utc_stamp(info.get("recorded_at")) or utc_stamp(row["created_at"], sqlite=True),
+        }
+        objects[row_id] = item
     for file in repo.conn.execute("SELECT id, entity_id, kind, path FROM artifact ORDER BY id"):
         item = objects.get(file["entity_id"])
         if item is not None and file["path"] and not file["kind"].startswith("planned_"):
@@ -407,6 +430,16 @@ def project_details(
             kind = next(iter(member_kinds[row["id"]]))
         simulations.append(simulation_summary(row, kind, metadata[row["id"]], now))
     by_uid = {simulation["uid"]: simulation for simulation in simulations}
+    def pool_machines(pool: sqlite3.Row) -> list[str]:
+        machine, _ = entity_location(pool, metadata[pool["id"]])
+        if machine:
+            return [MACHINE_NAMES[machine]]
+        return sorted({
+            MACHINE_NAMES[host]
+            for member in members_by_pool.get(pool["id"], [])
+            if (host := entity_location(member, metadata[member["id"]])[0])
+        })
+
     groups = []
     for pool in pools:
         members = [by_uid[row["uid"]] for row in members_by_pool.get(pool["id"], [])]
@@ -415,6 +448,7 @@ def project_details(
                                if run["state"] == "attention" and run["disposition"] is None)
             groups.append({"uid": pool["uid"], "name": pool["name"],
                            "goal": pool_goal(pool, metadata[pool["id"]]),
+                           "machines": pool_machines(pool),
                            "member_uids": [run["uid"] for run in sorted(members, key=simulation_order)],
                            "crashed_count": sum(failures[status] for status in CRASHED_STATUSES),
                            "failed_count": sum(failures[status] for status in FAILED_STATUSES),
@@ -423,7 +457,9 @@ def project_details(
     pool_only_kinds = {"GX-R", "Tracer"} - individual_kinds
     simulation_pools = [
         {**simulation_summary(row, pool_kinds[row["id"]], metadata[row["id"]], now),
-         "pool_goal": pool_goal(row, metadata[row["id"]])}
+         "pool_goal": pool_goal(row, metadata[row["id"]]),
+         "machines": pool_machines(row),
+         "updated_at": utc_stamp(row["updated_at"], sqlite=True)}
         for row in pools if pool_kinds[row["id"]] in pool_only_kinds and row["id"] not in members_by_pool
     ]
 
@@ -882,7 +918,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                         alerts.append(alert)
                     remaining.remove(entry)
                 archives, archive_evidence = archived_sources(repo, all_rows, info)
-                objects, consumers = catalog_objects(repo, all_rows)
+                objects, consumers = catalog_objects(repo, all_rows, info)
                 objects_by_uid = {item["uid"]: item for item in objects.values()}
                 details_by_uid = {
                     row["uid"]: {**simulation_details(repo, row, info[row_id], archive_evidence.get(row_id, {})),

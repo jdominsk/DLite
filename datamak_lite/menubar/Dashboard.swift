@@ -4,6 +4,77 @@ import UniformTypeIdentifiers
 
 private typealias DashboardState<Value> = SwiftUI.State<Value>
 
+enum RecordSortOrder: String {
+    case alphabetical = "A–Z", reverseAlphabetical = "Z–A"
+    case oldestFirst = "Oldest first", newestFirst = "Newest first"
+
+    static let preferenceKey = "DLiteRecordSortOrder"
+
+    var isChronological: Bool { self == .oldestFirst || self == .newestFirst }
+    var nextNameOrder: Self { self == .alphabetical ? .reverseAlphabetical : .alphabetical }
+    var nextDateOrder: Self { self == .newestFirst ? .oldestFirst : .newestFirst }
+
+    func sorted<Item, Timestamp: Comparable>(
+        _ items: [Item], name: (Item) -> String, date: (Item) -> Timestamp?
+    ) -> [Item] {
+        items.map { (item: $0, name: name($0), date: isChronological ? date($0) : nil) }.sorted { left, right in
+            if isChronological {
+                switch (left.date, right.date) {
+                case let (first?, second?) where first != second:
+                    return self == .oldestFirst ? first < second : first > second
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: break
+                }
+            }
+            let order = left.name.localizedStandardCompare(right.name)
+            return self == .reverseAlphabetical ? order == .orderedDescending : order == .orderedAscending
+        }.map(\.item)
+    }
+}
+
+struct RecordSortButtons: View {
+    @Binding var order: RecordSortOrder
+
+    var body: some View {
+        HStack(spacing: 3) {
+            sortButton("Sort by name", selected: !order.isChronological, next: order.nextNameOrder) {
+                Text(order == .reverseAlphabetical ? "Z–A" : "A–Z")
+                    .font(.caption2.weight(.semibold))
+            }
+            sortButton("Sort by date", selected: order.isChronological, next: order.nextDateOrder) {
+                HStack(spacing: 2) {
+                    Image(systemName: "clock").font(.system(size: 11))
+                    if order.isChronological {
+                        Image(systemName: order == .oldestFirst ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 6, weight: .semibold))
+                    }
+                }
+            }
+        }
+        .fixedSize()
+    }
+
+    private func sortButton<Content: View>(
+        _ title: String, selected: Bool, next: RecordSortOrder, @ViewBuilder label: () -> Content
+    ) -> some View {
+        Button {
+            order = next
+        } label: {
+            label()
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                .frame(width: 24, height: 20)
+                .background(selected ? Color.primary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(selected ? order.rawValue : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(selected ? "Reverse order to \(next.rawValue)" : "\(title) · \(next.rawValue)")
+    }
+}
+
 struct Snapshot: Decodable, Equatable {
     let generatedAt: String
     let mode: String
@@ -102,6 +173,20 @@ enum SimulationFeedRow: Identifiable {
         case .pool(let key, _, _): .pool(key)
         }
     }
+
+    var name: String {
+        switch self {
+        case .simulation(let entry): entry.run.name
+        case .pool(_, let pool, _): pool.name
+        }
+    }
+
+    var sortDate: Date? {
+        switch self {
+        case .simulation(let entry): entry.sortDate
+        case .pool(_, _, let members): members.compactMap(\.sortDate).max()
+        }
+    }
 }
 
 struct SimulationEntry: Identifiable {
@@ -112,12 +197,13 @@ struct SimulationEntry: Identifiable {
 
     var code: String { run.kind ?? "Unspecified" }
     var machine: String { run.details?.machine ?? "Unspecified" }
+    var sortDate: Date? { touchedAt == .distantPast ? nil : touchedAt }
 
     init(id: SimulationKey, project: ProjectSnapshot, run: ProjectSimulation) {
         self.id = id
         self.project = project
         self.run = run
-        let timestamp = run.details?.touchedAt ?? run.details?.updatedAt ?? ""
+        let timestamp = run.sortDate ?? ""
         touchedAt = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp))
             ?? (try? Date.ISO8601FormatStyle().parse(timestamp)) ?? .distantPast
     }
@@ -290,6 +376,7 @@ struct ProjectPool: Decodable, Equatable, Identifiable {
     let uid: String
     let name: String
     let goal: String?
+    let machines: [String]?
     let memberUids: [String]
     let reviewVersion: String
     let crashedCount: Int?
@@ -319,20 +406,14 @@ struct ProjectSimulation: Decodable, Equatable, Identifiable {
     let canReopen: Bool?
     let reviewNote: String?
     let poolGoal: String?
+    let machines: [String]?
+    let updatedAt: String?
     let details: ProjectSimulationDetails?
 
     var id: String { uid }
     var isFinished: Bool { state == "completed" && disposition == nil }
     var needsReview: Bool { state == "attention" || staleActivity == true }
-    var listPriority: Int {
-        switch state {
-        case "running": 0
-        case "pending": 1
-        case "attention": 2
-        case "completed": 3
-        default: 4
-        }
-    }
+    var sortDate: String? { details?.touchedAt ?? details?.updatedAt ?? details?.observedAt ?? updatedAt }
 
     var reviewDecision: String? {
         switch disposition {
@@ -362,10 +443,10 @@ private enum ProjectSimulationRow: Identifiable {
         }
     }
 
-    var priority: Int {
+    var sortDate: String? {
         switch self {
-        case .pool(_, _, let matching): matching.map(\.listPriority).min() ?? 4
-        case .poolRecord(let record), .simulation(let record): record.listPriority
+        case .pool(_, _, let matching): matching.compactMap(\.sortDate).max()
+        case .poolRecord(let record), .simulation(let record): record.sortDate
         }
     }
 }
@@ -392,6 +473,7 @@ struct ProjectCatalogObject: Decodable, Equatable, Identifiable {
     let category: String
     let status: String?
     let path: String?
+    let recordedAt: String?
     let files: [ProjectSimulationFile]
 
     var id: String { uid }
@@ -475,7 +557,7 @@ struct Dashboard: View {
     let resizePanel: ((CGFloat) -> Void)?
 
     @DashboardState private var tab: Tab = .projects
-    @DashboardState private var projectSort: ProjectSort = .recent
+    @AppStorage(RecordSortOrder.preferenceKey) private var recordSort: RecordSortOrder = .newestFirst
     @DashboardState private var feedFilter: FeedFilter = .all
     @DashboardState private var feedFilters = SimulationFeedFilters()
     @DashboardState private var showingProjectFilter = false
@@ -499,10 +581,7 @@ struct Dashboard: View {
     @Environment(\.colorScheme) private var scheme
 
     private enum Tab: String, CaseIterable {
-        case projects = "Projects", simulations = "Simulations", storage = "Storage & Archives"
-    }
-    private enum ProjectSort {
-        case recent, alphabetical
+        case projects = "Projects", simulations = "Simulations", storage = "Storage"
     }
     private enum Detail: Hashable {
         case project(String), projectObjects(String, String), machine(String), archiveQueue, remoteSync
@@ -627,29 +706,17 @@ struct Dashboard: View {
                     }
                     .id(detail)
                 } else {
-                    Picker("View", selection: $tab) {
-                        ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.large)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
-
-                    if tab == .projects, !snapshot.projects.isEmpty {
-                        Picker("Project sort order", selection: $projectSort) {
-                            Text("Recent").tag(ProjectSort.recent)
-                            Text("A–Z").tag(ProjectSort.alphabetical)
+                    HStack(spacing: 10) {
+                        Picker("View", selection: $tab) {
+                            ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
-                        .controlSize(.small)
-                        .fixedSize()
-                        .help("Sort projects by latest record update or by name")
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 4)
+                        .controlSize(.large)
+                        RecordSortButtons(order: $recordSort)
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
 
                     ScrollView {
                         VStack(alignment: .leading, spacing: 15) {
@@ -868,17 +935,7 @@ struct Dashboard: View {
     }
 
     private func projectsView(_ snapshot: Snapshot) -> some View {
-        let projects = snapshot.projects.sorted { left, right in
-            if projectSort == .recent {
-                // Snapshot timestamps use the same UTC format, so string order is chronological.
-                let leftUpdate = left.updatedAt ?? ""
-                let rightUpdate = right.updatedAt ?? ""
-                if leftUpdate != rightUpdate { return leftUpdate > rightUpdate }
-            }
-            let order = left.name.localizedStandardCompare(right.name)
-            if order != .orderedSame { return order == .orderedAscending }
-            return left.uid < right.uid
-        }
+        let projects = recordSort.sorted(snapshot.projects, name: \.name, date: \.updatedAt)
         return LazyVStack(alignment: .leading, spacing: 0) {
             if projects.isEmpty {
                 Text("No DLite projects are registered.")
@@ -910,7 +967,7 @@ struct Dashboard: View {
     private func projectCatalog(_ project: ProjectSnapshot, in snapshot: Snapshot) -> some View {
         let catalog = Dictionary(grouping: project.catalog ?? [], by: \.category)
         let categories = ["Figures", "Analyses", "Slides & presentations", "Papers & documents",
-                          "Inputs", "Datasets & restarts", "Pools", "Code development", "Other records"]
+                          "Emails", "Inputs", "Datasets & restarts", "Pools", "Code development", "Other records"]
         let simulationCount = (project.simulations ?? []).count
         return VStack(alignment: .leading, spacing: 11) {
             Text(project.name).font(.title2.weight(.semibold))
@@ -980,6 +1037,7 @@ struct Dashboard: View {
         case "Figures": "chart.xyaxis.line"
         case "Slides & presentations": "rectangle.on.rectangle"
         case "Papers & documents": "doc.richtext"
+        case "Emails": "envelope"
         case "Analyses": "chart.bar.xaxis"
         case "Datasets & restarts": "cylinder"
         case "Pools": "square.grid.2x2"
@@ -995,7 +1053,8 @@ struct Dashboard: View {
         let machines = Set(feed.map(\.machine)).map { ChecklistChoice(id: $0, name: $0) }.sorted(by: ChecklistChoice.byName)
         let scopedFeed = feedFilters.projects.map { snapshot.simulationFeed(in: $0) } ?? feed
         let matching = scopedFeed.filter { feedFilter.includes($0.run) && feedFilters.includes($0) }
-        let rows = snapshot.groupedSimulationFeed(matching, in: feedFilters.projects)
+        let grouped = snapshot.groupedSimulationFeed(matching, in: feedFilters.projects)
+        let rows = recordSort.sorted(grouped, name: \.name, date: \.sortDate)
         let projectLabel = feedFilters.projects.map { "Projects (\($0.count.formatted()))" } ?? "Projects"
         let hpcLabel = feedFilters.machines.map { "HPC (\($0.count.formatted()))" } ?? "HPC"
         let advancedLabel = feedFilters.advancedCount == 0 ? "Advanced" : "Advanced (\(feedFilters.advancedCount))"
@@ -1082,6 +1141,7 @@ struct Dashboard: View {
     private func feedPoolItem(_ key: SimulationKey, pool: ProjectPool, members: [SimulationEntry]) -> some View {
         let expanded = expandedFeedPool == key
         let newlyFinished = members.filter { newCompletions.contains($0.id) }.count
+        let visible = expanded ? recordSort.sorted(members, name: \.run.name, date: \.sortDate) : []
         let count = members.count == 1 ? "1 simulation" : "\(members.count.formatted()) simulations"
         let projectNames = Set(members.map { $0.project.name })
         let subtitle = projectNames.count == 1 ? projectNames.first : "\(projectNames.count) projects"
@@ -1092,7 +1152,7 @@ struct Dashboard: View {
                 reviewingSimulation = nil
             } label: {
                 poolRow(name: pool.name, goal: expanded ? (pool.goal ?? subtitle) : subtitle,
-                        summary: newlyFinished > 0 ? "\(count) · \(newlyFinished.formatted()) newly finished" : count,
+                        machines: pool.machines, summary: newlyFinished > 0 ? "\(count) · \(newlyFinished.formatted()) newly finished" : count,
                         needsReview: members.contains { $0.run.needsReview }, expanded: expanded,
                         newlyFinished: newlyFinished > 0, failureLabel: pool.failureLabel)
             }
@@ -1100,8 +1160,8 @@ struct Dashboard: View {
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             if expanded {
                 LazyVStack(spacing: 0) {
-                    ForEach(members) { entry in
-                        if entry.id != members.first?.id { rowDivider }
+                    ForEach(visible) { entry in
+                        if entry.id != visible.first?.id { rowDivider }
                         simulationItem(entry.run, project: entry.project, inFeed: true)
                     }
                 }
@@ -1177,9 +1237,7 @@ struct Dashboard: View {
             (selectedKind == nil || ($0.kind ?? "Unspecified") == selectedKind) && simulationFilter.includes($0)
         }.map(ProjectSimulationRow.poolRecord)
         let individualRows = matching.filter { !pooledUIDs.contains($0.uid) }.map(ProjectSimulationRow.simulation)
-        let rows = (poolRows + recordRows + individualRows).sorted { lhs, rhs in
-            (lhs.priority, lhs.name.lowercased(), lhs.id) < (rhs.priority, rhs.name.lowercased(), rhs.id)
-        }
+        let rows = recordSort.sorted(poolRows + recordRows + individualRows, name: \.name, date: \.sortDate)
         return VStack(alignment: .leading, spacing: 7) {
             HStack {
                 sectionTitle("Simulations")
@@ -1256,7 +1314,7 @@ struct Dashboard: View {
                 reviewingSimulation = nil
                 reviewingPool = nil
             } label: {
-                poolRow(name: pool.name, goal: pool.goal,
+                poolRow(name: pool.name, goal: pool.goal, machines: pool.machines,
                         summary: needsReview == 0 ? count : "\(count) · \(needsReview.formatted()) to review",
                         needsReview: needsReview > 0, expanded: expanded, failureLabel: pool.failureLabel)
             }
@@ -1286,7 +1344,8 @@ struct Dashboard: View {
                 reviewingSimulation = nil
                 reviewingPool = nil
             } label: {
-                poolRow(name: pool.name, goal: pool.poolGoal, summary: "0 linked simulations",
+                poolRow(name: pool.name, goal: pool.poolGoal, machines: pool.machines,
+                        summary: "0 linked simulations",
                         needsReview: pool.needsReview, expanded: expanded)
             }
             .buttonStyle(.plain)
@@ -1298,16 +1357,17 @@ struct Dashboard: View {
         }
     }
 
-    private func poolRow(name: String, goal: String?, summary: String,
+    private func poolRow(name: String, goal: String?, machines: [String]?, summary: String,
                          needsReview: Bool, expanded: Bool, newlyFinished: Bool = false,
                          failureLabel: String? = nil) -> some View {
-        HStack(spacing: 8) {
+        let location = (machines ?? []).joined(separator: ", ")
+        return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.system(size: 12, weight: .medium)).lineLimit(2)
                 Text(goal ?? "Scan goal unrecorded")
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(expanded ? nil : 2)
-                Text(summary)
+                Text(location.isEmpty ? summary : "\(location) · \(summary)")
                     .font(.caption).foregroundStyle(newlyFinished ? .green : (needsReview ? amber : .secondary))
             }
             .multilineTextAlignment(.leading)
@@ -1356,11 +1416,12 @@ struct Dashboard: View {
     }
 
     private func simulationList(_ simulations: [ProjectSimulation], project: ProjectSnapshot) -> some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(simulations) { simulation in
+        let visible = recordSort.sorted(simulations, name: \.name, date: \.sortDate)
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(visible) { simulation in
                 simulationItem(simulation, project: project)
                     .overlay(alignment: .top) {
-                        if simulation.id != simulations.first?.id { rowDivider }
+                        if simulation.id != visible.first?.id { rowDivider }
                     }
             }
         }
@@ -1430,7 +1491,8 @@ struct Dashboard: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(simulation.name).font(.system(size: 12, weight: .medium)).lineLimit(project == nil ? 1 : 2)
                     .help(simulation.name)
-                let subtitle = [project, simulation.kind, project == nil ? nil : displayDate(simulation.details?.touchedAt, includeTime: true)]
+                let activityDate = project == nil ? nil : displayDate(simulation.details?.touchedAt, includeTime: true)
+                let subtitle = [simulation.details?.machine, project, simulation.kind, activityDate]
                     .compactMap { $0 }.joined(separator: " · ")
                 if !subtitle.isEmpty {
                     Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
@@ -1472,9 +1534,10 @@ struct Dashboard: View {
     }
 
     private func catalogList(_ objects: [ProjectCatalogObject]) -> some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(objects) { object in
-                if object.id != objects.first?.id { rowDivider }
+        let visible = recordSort.sorted(objects, name: \.name, date: \.recordedAt)
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(visible) { object in
+                if object.id != visible.first?.id { rowDivider }
                 HStack(alignment: .top, spacing: 8) {
                     DisclosureGroup {
                         VStack(alignment: .leading, spacing: 8) {
@@ -1489,7 +1552,20 @@ struct Dashboard: View {
                         .font(.caption)
                         .padding(.top, 6)
                     } label: {
-                        Text(object.name).font(.system(size: 12, weight: .medium)).lineLimit(2)
+                        HStack(alignment: .top, spacing: 7) {
+                            if object.category == "Emails" {
+                                Image(systemName: catalogIcon(object.category))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(object.name).font(.system(size: 12, weight: .medium)).lineLimit(2)
+                                if recordSort.isChronological, let date = displayDate(object.recordedAt, includeTime: true) {
+                                    Text(date).font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                     }
                     if object.kind == "development_change", let stage = object.status, !stage.isEmpty {
                         statusPill("idle", title: stage.capitalized)
@@ -1637,7 +1713,7 @@ struct Dashboard: View {
                     .foregroundStyle(.secondary)
                     .padding(12)
             }
-            ForEach(snapshot.machines) { machine in
+            ForEach(recordSort.sorted(snapshot.machines, name: \.name, date: \.updatedAt)) { machine in
                 machineCard(machine)
             }
             archiveQueueLink.frame(maxWidth: .infinity, alignment: .trailing)
@@ -1645,12 +1721,8 @@ struct Dashboard: View {
     }
 
     private func archiveDetails(_ machine: MachineSnapshot) -> some View {
-        let archives = (machine.storage ?? []).filter { $0.kind == "archive" }.sorted {
-            let first = $0.observedAt ?? ""
-            let second = $1.observedAt ?? ""
-            if first != second { return first > second }
-            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
-        }
+        let archives = recordSort.sorted((machine.storage ?? []).filter { $0.kind == "archive" },
+                                         name: \.name, date: \.observedAt)
         let simulations = archives.filter(\.isArchivedSimulation)
         let other = archives.filter { !$0.isArchivedSimulation }
         let quotas = archiveQuotas(machine)
@@ -1738,15 +1810,17 @@ struct Dashboard: View {
         case .projectObjects(let uid, let category):
             if let project = snapshot.projects.first(where: { $0.uid == uid }) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(category).font(.title2.weight(.semibold))
+                    HStack {
+                        Text(category).font(.title2.weight(.semibold))
+                        Spacer(minLength: 6)
+                        RecordSortButtons(order: $recordSort)
+                    }
                     Text(project.name).font(.caption).foregroundStyle(.secondary)
                 }
                 if category == "Simulations" {
                     projectSimulations(project.simulations ?? [], project: project)
                 } else {
-                    catalogList((project.catalog ?? []).filter { $0.category == category }.sorted {
-                        $0.name.localizedStandardCompare($1.name) == .orderedAscending
-                    })
+                    catalogList((project.catalog ?? []).filter { $0.category == category })
                 }
             } else {
                 Text("This project is unavailable.").foregroundStyle(.secondary)
@@ -1757,6 +1831,7 @@ struct Dashboard: View {
                     Text(machine.name).font(.title2.weight(.semibold))
                     quotaRefreshButton(machine)
                     Spacer()
+                    RecordSortButtons(order: $recordSort)
                     archiveQueueLink
                 }
                 machineDetails(machine)
@@ -1768,8 +1843,12 @@ struct Dashboard: View {
             archiveQueueView(snapshot)
         case .remoteSync:
             if let batch = statusSync.batch {
-                Text("Remote sync details").font(.title2.weight(.semibold))
-                ForEach(batch.targets) { target in
+                HStack {
+                    Text("Remote sync details").font(.title2.weight(.semibold))
+                    Spacer()
+                    RecordSortButtons(order: $recordSort)
+                }
+                ForEach(recordSort.sorted(batch.targets, name: \.projectName, date: { _ in nil as String? })) { target in
                     if let result = batch.results[target.id] {
                         VStack(alignment: .leading, spacing: 8) {
                             sectionTitle(target.projectName)
@@ -1850,7 +1929,7 @@ struct Dashboard: View {
             if let changes = result.changes, !changes.isEmpty {
                 DisclosureGroup("\(changes.count) saved status changes") {
                     VStack(alignment: .leading, spacing: 5) {
-                        ForEach(changes) { change in
+                        ForEach(recordSort.sorted(changes, name: \.name, date: { _ in nil as String? })) { change in
                             HStack(alignment: .firstTextBaseline) {
                                 Text(change.name)
                                 Spacer(minLength: 8)
@@ -2152,7 +2231,8 @@ struct Dashboard: View {
     }
 
     private func storageRecords(_ machine: MachineSnapshot) -> some View {
-        let records = (machine.storage ?? []).filter { $0.kind == storageFilter.rawValue }
+        let records = recordSort.sorted((machine.storage ?? []).filter { $0.kind == storageFilter.rawValue },
+                                        name: \.name, date: \.observedAt)
         return VStack(alignment: .leading, spacing: 8) {
             Picker("Storage records", selection: $storageFilter) {
                 ForEach(StorageFilter.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -2271,21 +2351,27 @@ struct Dashboard: View {
     }
 
     private func archiveQueueView(_ snapshot: Snapshot) -> some View {
-        let entries = archiveQueue.entries
         let runs = Dictionary(uniqueKeysWithValues: snapshot.machines.flatMap { machine in
             (machine.storage ?? []).filter { $0.kind == "remote" }.map { record in
                 (ArchiveQueueEntry(machineID: machine.id, machineName: machine.name,
                                    path: record.path, name: record.name).id, record)
             }
         })
-        let gxPaths = entries.compactMap { entry -> String? in
+        let entries = recordSort.sorted(archiveQueue.entries, name: \.name, date: { runs[$0.id]?.observedAt })
+        let gxPaths = archiveQueue.entries.compactMap { entry -> String? in
             guard let run = runs[entry.id], run.archivePlanEligible == true, run.archiveState != "archived" else {
                 return nil
             }
             return entry.path
         }
         return VStack(alignment: .leading, spacing: 9) {
-            Text("Archive queue").font(.title2.weight(.semibold))
+            HStack {
+                Text("Archive queue").font(.title2.weight(.semibold))
+                Spacer()
+                if !entries.isEmpty {
+                    RecordSortButtons(order: $recordSort)
+                }
+            }
             if let archiveQueueReadError {
                 Text(archiveQueueReadError).font(.caption).foregroundStyle(amber)
             }

@@ -283,6 +283,10 @@ to the project as well so the DLite project view can list them under
   `development_verification` entity types. A change gets one stable UID
   when the idea is recorded. Carry it into issue, PR, and verification
   provenance when those records exist.
+- Set `metadata.recorded_at` to the original record timestamp when known.
+  Use an ISO 8601 timestamp with a time zone, such as `2026-12-16T09:30:00-05:00`.
+  The dashboard's **Oldest first** and **Newest first** options use that
+  timestamp or the date the record was first added to the catalog.
 - For a change, use `status` for `idea`, `implemented`, `tested`,
   `production`, or `retired`. Store adoption, rejection, or deferral in
   `metadata.decision`. A new current revision can return the change to

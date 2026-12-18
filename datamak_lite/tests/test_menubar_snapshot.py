@@ -13,6 +13,37 @@ from datamak_lite.menubar.snapshot import (
 
 
 class ProjectCatalogTests(unittest.TestCase):
+    def test_catalog_groups_emails_and_uses_record_dates_across_categories(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            database = root / "catalog.sqlite"
+            save_user_index({"schema_version": 1, "projects": [
+                {"uid": "project", "database": str(database)},
+            ]}, root)
+            with LiteRepository(database) as repo:
+                repo.upsert_entity(uid="project", type="project", name="Project")
+                for uid, kind, metadata in (
+                    ("archived", "archived_email", {"sent_at_as_recorded": "Fri, 20 Nov 2026 05:41:45 +0100"}),
+                    ("email", "email", {"sent_at": "2026-12-14T15:58:04-05:00"}),
+                    ("undated_email", "archived_email", {"sent_at_as_recorded": "Unknown"}),
+                    ("paper", "paper", {"recorded_at": "2026-12-01T18:00:00Z"}),
+                    ("figure", "figure", {}),
+                ):
+                    repo.upsert_entity(uid=uid, type=kind, name=uid, metadata=metadata)
+                    repo.add_relation(source_uid=uid, relation_type="member_of", target_uid="project")
+                repo.conn.execute("UPDATE entity SET created_at='2026-12-15 03:24:49'")
+                repo.conn.commit()
+
+            project, = local_snapshot(datetime.now(timezone.utc), root)["projects"]
+            catalog = {item["uid"]: item for item in project["catalog"]}
+            self.assertEqual({item["uid"] for item in catalog.values() if item["category"] == "Emails"},
+                             {"archived", "email", "undated_email"})
+            self.assertEqual(catalog["archived"]["recorded_at"], "2026-11-20T04:41:45Z")
+            self.assertEqual(catalog["email"]["recorded_at"], "2026-12-14T20:58:04Z")
+            self.assertEqual(catalog["undated_email"]["recorded_at"], "2026-12-15T03:24:49Z")
+            self.assertEqual(catalog["paper"]["recorded_at"], "2026-12-01T18:00:00Z")
+            self.assertEqual(catalog["figure"]["recorded_at"], "2026-12-15T03:24:49Z")
+
     def test_catalog_groups_code_development_and_preserves_change_stages(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
@@ -29,8 +60,13 @@ class ProjectCatalogTests(unittest.TestCase):
                     *((stage, "development_change", stage) for stage in stages),
                     ("unclassified", "unknown_kind", "active"),
                 ):
-                    repo.upsert_entity(uid=uid, type=kind, name=uid, status=status)
+                    metadata = {"recorded_at": "2026-12-03T09:30:00-05:00"} if uid == "idea" else None
+                    repo.upsert_entity(uid=uid, type=kind, name=uid, status=status, metadata=metadata)
                     repo.add_relation(source_uid=uid, relation_type="member_of", target_uid="project")
+                repo.conn.execute(
+                    "UPDATE entity SET created_at='2026-12-15 03:24:49', updated_at='2026-12-16 10:00:00'"
+                )
+                repo.conn.commit()
 
             project, = local_snapshot(datetime.now(timezone.utc), root)["projects"]
             catalog = {item["uid"]: item for item in project["catalog"]}
@@ -39,6 +75,8 @@ class ProjectCatalogTests(unittest.TestCase):
                 {*stages, "component", "verification"},
             )
             self.assertEqual([catalog[stage]["status"] for stage in stages], list(stages))
+            self.assertEqual(catalog["idea"]["recorded_at"], "2026-12-03T14:30:00Z")
+            self.assertEqual(catalog["verification"]["recorded_at"], "2026-12-15T03:24:49Z")
             self.assertEqual(catalog["unclassified"]["category"], "Other records")
 
     def test_projects_keep_their_identity_with_empty_or_unavailable_catalogs(self):
@@ -313,6 +351,24 @@ class SimulationReviewTests(unittest.TestCase):
         self.assertEqual((1, 2), (project["successful"], project["dismissed"]))
         group, = project["pool_groups"]
         self.assertEqual((0, 0), (group["crashed_count"], group["failed_count"]))
+
+    def test_pool_machines_use_recorded_location_or_linked_runs(self):
+        self.make_shared_pool()
+        project, _ = self.snapshot()
+        group, = project["pool_groups"]
+        self.assertEqual(["Perlmutter", "Polaris"], group["machines"])
+
+        with LiteRepository(self.database) as repo:
+            repo.upsert_entity(uid="pool", type="simulation_pool", name="Shear scan",
+                               metadata={"code": "GX", "machine": "aurora"})
+            repo.upsert_entity(uid="replay", type="pool", name="Replay scan",
+                               metadata={"code": "GX-R", "machine": "polaris"})
+            repo.add_relation(source_uid="replay", relation_type="member_of", target_uid="project")
+        project, _ = self.snapshot()
+        group, = project["pool_groups"]
+        self.assertEqual(["Aurora"], group["machines"])
+        replay, = project["simulation_pools"]
+        self.assertEqual(["Polaris"], replay["machines"])
 
     def test_pool_dismissal_rejects_a_membership_change_atomically(self):
         self.make_shared_pool()

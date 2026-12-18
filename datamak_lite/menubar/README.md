@@ -22,8 +22,14 @@ Hover over the DLite icon for a status summary. The icon turns green when a prev
 After rebuilding DLite, use **Restart** beside **Hide** to quit and reopen the same app bundle.
 
 - **Projects** lists registered projects. Open one to browse its simulations, figures, analyses, presentations, papers, and other cataloged objects. Expand a simulation to see its files and linked results. Use the open button beside an available figure or document to view it.
-- **Simulations** lists runs across projects by most recent recorded activity. Newly finished runs are highlighted in green. Pool members share one collapsed row. The row follows the most recent matching member in the feed. Open it to see matching runs on a tinted background. Choose **Warning** to see runs that need review. Use **Projects** and **HPC** to filter by project and supercomputer. In either list, check several entries, choose **Only** for one, or choose **All** to clear that filter. **Advanced** filters by code or an inclusive range of last-updated dates. **Mark seen** clears the completion highlights and green menu bar icon.
-- **Storage & Archives** shows quota, remote run, and archive records by machine. Click **Filesystem** or **Archives** to expand the relevant records.
+- **Simulations** lists runs across projects, newest first by default. Run and pool rows show the supercomputer when known. Newly finished runs are highlighted in green. Pool members share one collapsed row. When sorted by date, the pool uses the latest activity of its matching runs. Open it to see matching runs on a tinted background. Choose **Warning** to see runs that need review. Use **Projects** and **HPC** to filter by project and supercomputer. In either list, check several entries, choose **Only** for one, or choose **All** to clear that filter. **Advanced** filters by code or an inclusive range of last-updated dates. **Mark seen** clears the completion highlights and green menu bar icon.
+- **Storage** shows quota, remote run, and archive records by machine. Click **Filesystem** or **Archives** to expand the relevant records.
+
+Click **A–Z** to sort by name or the clock to sort by date. Click the active
+button again to reverse the order. The app starts with newest first and
+remembers your choice across views. A project's **Emails** category uses an
+envelope icon and sorts by the message's sent time when available. Catalog
+records without an original date use the date they first entered the catalog.
 
 The app checks supported active Perlmutter and Polaris runs once an hour while it is open. Choose **Check now** in **Simulations** to run the remote checks on demand. The app refreshes the local catalog as verified observations are saved. Use the check details and **Connect…** when SSH sign-in is needed.
 

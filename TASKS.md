@@ -1,6 +1,6 @@
 # Datamak Task Backlog
 
-Last updated: 2026-12-10
+Last updated: 2026-12-18
 
 This file is the prioritized engineering backlog and working upgrade log for the repository.
 
@@ -16,6 +16,11 @@ This file is the prioritized engineering backlog and working upgrade log for the
 - [x] **Show code development stages in the DLite app.** Group development
   records under Code development and show each change’s recorded stage.
   The snapshot test covers all five stages and the category fallback.
+
+- [x] **Share record sorting across the DLite app.** Remember A–Z, Z–A,
+  oldest first, or newest first across record lists. Show archived emails
+  under Emails and use their sent timestamps when available. Catalog tests
+  cover both email date formats and the first catalog entry date fallback.
 
 - [x] **Separate Datamak and Datamak Lite in the repository.** Full Datamak
   source lives in `datamak/` and Lite source in `datamak_lite/`, each with its
@@ -88,8 +93,14 @@ surrogate prediction from a GX input file (Task 4), MDSplus equilibrium import
   bundle install and replacement checks passed. A fresh Codex session and
   sign-in after an app update are covered by the setup guide’s manual checks.
 
-- [x] **Sort the Projects list.** Use Recent for the latest catalog record
-  update or A–Z for the project name. Snapshot tests verify that catalog
+- [x] **Show execution machines in Simulations.** Pool rows show the
+  recorded machine beside the simulation count. Pools without a recorded
+  machine show the known machines of their linked runs. Individual
+  simulation rows show the machine in their subtitle. Snapshot tests cover
+  both recorded machines and the fallback to linked runs.
+
+- [x] **Sort the Projects list.** The clock sorts by the latest catalog
+  record update. A–Z sorts by project name. Snapshot tests verify that
   updates are scoped to each project in a shared database.
 
 - [x] Use the open-loop D icon and DLite display name in the macOS app. The matching agent skill is `dlite`.
