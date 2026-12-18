@@ -3,7 +3,7 @@
 ## Install and open DLite User
 
 On macOS 14 or later with Python 3.10 or later and the Xcode Command Line Tools,
-run this from the root of your local Datamak clone. Use the
+run this from the root of your local DLite clone. Use the
 [setup guide](../agents/setup.md) to register a project and install the agent skill.
 If DLite User is already running, right-click its **D** and choose **Quit DLite**
 before reinstalling, including when moving from an older checkout bundle.

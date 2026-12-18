@@ -1,6 +1,6 @@
-# Datamak Wiki
+# DLite Wiki
 
-Datamak supports two workflows for simulation research. Start with **Datamak Lite** to track the provenance of runs, datasets, analyses, and figures. Use **full Datamak** to manage a database-backed gyrokinetic workflow from equilibrium ingestion and input generation through batch execution, result syncing, and surrogate modeling.
+Use DLite to track runs, datasets, analyses, and figures in a research project.
 
 ## Get started with Datamak Lite
 
@@ -22,13 +22,6 @@ Record metadata in a `datamak_lite.json` sidecar alongside a run, pool, analysis
 - [Onboard a simulation code](../../datamak_lite/docs/new_code_onboarding.md) by recording an existing run and checking the resulting project view.
 - [Look up the sidecar format](../../datamak_lite/design/sidecar_packet_v1.md) when writing a packet or implementing an adapter.
 
-## Use full Datamak
-
-- [Install dependencies and start the GUI](../../README.md#prerequisites).
-- [Work with batch databases and remote jobs](../../datamak/batch/README.md).
-- [Train or use surrogate models](../../datamak/db_surrogate/README.md).
-- [Understand the database and workflow architecture](../../datamak/docs/ARCHITECTURE.md).
-
-## Cite Datamak
+## Citation
 
 Use the [software citation in the repository README](../../README.md#citation).

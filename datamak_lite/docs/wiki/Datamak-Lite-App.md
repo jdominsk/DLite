@@ -4,7 +4,7 @@ DLite, the Datamak Lite macOS app, brings registered projects, simulation activi
 
 ## Open the app
 
-From the Datamak checkout, run the following on macOS 14 or later with Python 3.10 or later and the Xcode Command Line Tools.
+From the DLite checkout, run the following on macOS 14 or later with Python 3.10 or later and the Xcode Command Line Tools.
 
 | To open | Run |
 | --- | --- |

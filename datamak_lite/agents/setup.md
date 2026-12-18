@@ -11,7 +11,7 @@ If the user gives a DLite repository URL, clone `main` from that URL into a
 local `DLite` checkout using the
 [repository quick start](../../README.md#install-dlite-datamak-lite).
 Read this checkout's `AGENTS.md`, [Lite overview](../docs/lite_overview.md), and
-[maintenance protocol](maintenance_protocol.md). Identify the Datamak source
+[maintenance protocol](maintenance_protocol.md). Identify the DLite source
 checkout and the user's research workspace.
 
 Inspect the existing assistant skills and instructions before creating new
@@ -24,12 +24,11 @@ Choose Python 3.10 or later and run this from the checkout:
 python3 -m datamak_lite.cli --help
 ```
 
-Use the actual interpreter path in the installed skill. The local Lite CLI
-and read-only GUI use the Python standard library; the full repository's
-`datamak/requirements.txt`, Pyrokinetics, HPC access, and scheduler tests are not
-prerequisites for this local setup. Install additional dependencies only for
-features the user requests. Do not change shell startup files just to make
-the module importable: commands can run from the checkout.
+Use the actual interpreter path in the installed skill. The local CLI and
+read-only GUI use the Python standard library. Local setup requires neither
+HPC access nor scheduler tests. Install additional dependencies only for
+features the user requests. Run commands from the checkout without changing
+shell startup files.
 
 ## 2. Connect an existing project, or start a small local one
 

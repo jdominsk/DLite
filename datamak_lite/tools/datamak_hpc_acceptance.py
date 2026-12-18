@@ -2,7 +2,7 @@
 """Datamak HPC acceptance tests and machine-local run contract capture.
 
 This tool is intentionally stdlib-only so it can be copied to an HPC login
-node or run from a checked-out Datamak tree before a full workflow is trusted.
+node or run from a DLite checkout before a full workflow is trusted.
 It writes compact metadata under DATAMAK_HOME, or ~/.datamak when DATAMAK_HOME
 is unset. It does not submit scheduler jobs; scheduler and GX smoke tests run
 only when the caller provides explicit commands, typically from an existing
@@ -843,7 +843,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--machine", required=True, help="Machine label, e.g. polaris.")
     run.add_argument("--scheduler", default="pbs", help="Scheduler label: pbs, slurm, or none.")
     run.add_argument("--datamak-home", help="Override DATAMAK_HOME/~/.datamak.")
-    run.add_argument("--datamak-root", help="Datamak checkout root. Defaults to this repo.")
+    run.add_argument("--datamak-root", help="DLite checkout root. Defaults to this repo.")
     run.add_argument("--runtime-script", help="Optional module/runtime script to source for smoke commands.")
     run.add_argument("--gx-bin", help="Optional GX executable path to check.")
     run.add_argument(

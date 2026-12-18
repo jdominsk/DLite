@@ -61,16 +61,15 @@ curated registries through the profile.
 
 ## Relationship With Datamak
 
-Datamak and Lite should share workflow discipline but solve different
-problems.
+DLite runs independently. It can track jobs from the separate Datamak
+workflow system or from other tools.
 
 - Datamak-style pools can manage execution state: run rows, worker claims,
   scheduler events, and status transitions.
 - Lite records the compact provenance and decision graph around those objects.
 
-Lite should not require a project to use Datamak for execution.  A hand-written
-sidecar, a code-specific adapter, or an external registry import can all feed
-the same Lite database.
+A hand-written sidecar, a code-specific adapter, or an external registry
+import can all feed the same Lite database.
 
 ## Relationship With External Project Tools
 

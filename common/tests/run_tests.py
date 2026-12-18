@@ -12,10 +12,7 @@ from typing import Dict, List
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_TEST_DIRS = (
-    PROJECT_ROOT / "datamak" / "tests",
-    PROJECT_ROOT / "datamak_lite" / "tests",
-)
+DEFAULT_TEST_DIR = PROJECT_ROOT / "datamak_lite" / "tests"
 DEFAULT_REPORT_DIR = Path(__file__).resolve().parent / "reports"
 
 
@@ -34,12 +31,13 @@ def _result_list(items: List[tuple[object, str]]) -> List[Dict[str, str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run all unit tests and emit centralized reports."
+        description="Run DLite unit tests and write text and JSON reports."
     )
     parser.add_argument(
         "--start-dir",
         type=Path,
-        help="Test discovery directory (default: both Datamak test suites).",
+        default=DEFAULT_TEST_DIR,
+        help="Test discovery directory (default: datamak_lite/tests).",
     )
     parser.add_argument(
         "--pattern",
@@ -69,11 +67,7 @@ def main() -> int:
 
     report_dir = Path(args.report_dir).resolve()
 
-    start_dirs = (args.start_dir.resolve(),) if args.start_dir else DEFAULT_TEST_DIRS
-    suite = unittest.TestSuite(
-        unittest.TestLoader().discover(str(start_dir), pattern=args.pattern)
-        for start_dir in start_dirs
-    )
+    suite = unittest.TestLoader().discover(str(args.start_dir.resolve()), pattern=args.pattern)
 
     stream = io.StringIO()
     runner = unittest.TextTestRunner(stream=stream, verbosity=args.verbosity)

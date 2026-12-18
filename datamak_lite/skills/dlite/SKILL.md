@@ -7,7 +7,7 @@ description: Find and maintain simulation and analysis provenance with DLite (Da
 
 ## Local installation
 
-During setup, adapt this section with the verified Datamak checkout and Python
+During setup, adapt this section with the verified DLite checkout and Python
 paths and the user's chosen skill scope. In the source distribution, the
 checkout is three levels above this file. An installed copy must use its recorded
 checkout path or `DATAMAK_LITE_ROOT`; do not assume its parent is the source tree.

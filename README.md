@@ -1,45 +1,15 @@
-# Datamak
+# DLite (Datamak Lite)
 
-## Citation
-
-If you use Datamak, please cite:
-
-Dominski, J., Churchill, R. M., Villar, A. S., & Parra Diaz, F. (2026, March 27).
-*DATAMAK* [Computer software].
-https://doi.org/10.11578/dc.20260327.2
-
-Datamak is a Python/SQLite workflow system for fusion-plasma gyrokinetic
-studies. It stores source equilibria, generated gyrokinetic inputs, remote
-batch-execution state, simulation results, and surrogate-model outputs in one
-database-backed workflow.
-
-The repository now contains two related layers:
-
-- **Datamak**: the full workflow system, with CLI scripts and a Flask GUI for
-  source ingestion, input generation, batch creation, remote execution, result
-  syncing, and surrogate workflows.
-- **Datamak Lite**: a lightweight project-monitoring layer for simulation and
-  analysis work. It tracks how runs, pools, datasets, analyses, figures, and
-  notes are connected without owning the full execution workflow.
-
-Datamak Lite is deliberately code-agnostic. Project-specific names, physics
-context, machine names, and project identifiers belong in sidecar metadata or
-SQLite databases, not in the generic Lite code or documentation.
+DLite tracks research projects in SQLite. Use it to monitor simulations and
+pools, find their inputs and outputs, and trace figures and analyses back to
+the runs that produced them. Your data stays in its existing locations.
 
 ## Repository layout
 
-- `datamak/` contains the full workflow, its Flask GUI, database and batch tools,
-  and tests. [Datamak architecture](datamak/docs/ARCHITECTURE.md)
-- `datamak_lite/` contains the Lite CLI, macOS app, project catalog, and tests.
-  [Datamak Lite architecture](datamak_lite/docs/ARCHITECTURE.md)
-- `common/` contains the [wiki home](common/wiki/Home.md) and the
-  [combined test runner](common/tests/README.md).
-- `datamak_data/` holds the local full Datamak database, batch workspace,
-  generated inputs, models, reports, and backups. Git ignores this directory.
-
-Run the commands below from the checkout root. Full Datamak reads the main
-database and runtime directories relative to `DATAMAK_ROOT`, which defaults
-to `datamak_data/` in the checkout.
+- [`datamak_lite/`](datamak_lite/) contains the CLI, project catalog, web GUI,
+  macOS app, and tests. See the [architecture guide](datamak_lite/docs/ARCHITECTURE.md).
+- [`common/`](common/) contains the [wiki home](common/wiki/Home.md) and
+  [test runner](common/tests/README.md).
 
 ## Start Here
 
@@ -79,20 +49,7 @@ setting on its own. For manual setup, see the
 [agent setup guide](datamak_lite/agents/setup.md) and the
 [Mac app instructions](datamak_lite/menubar/README.md#install-and-open-dlite-user).
 
-### Choose a workflow
-
-For the full Datamak workflow, start with:
-
-- `datamak/database/create_gyrokinetic_db.py`: database bootstrap and schema evolution.
-- `datamak/gui/app.py`: Flask entry point for the operator GUI.
-- `datamak/batch/`: batch DB creation, remote deployment, sync, and monitoring
-  utilities.
-- `datamak/db_update/`: source-ingestion and GK-input creation workflows.
-- `datamak/db_surrogate/`: surrogate-model training, prediction, estimation, and
-  cleanup tools.
-- `datamak/tests/`: full Datamak workflow tests.
-
-For Datamak Lite, start with:
+### DLite guides
 
 - `datamak_lite/design/design_plan.md`: product direction and data model.
 - `datamak_lite/design/sidecar_packet_v1.md`: `datamak_lite.json` sidecar format.
@@ -106,107 +63,6 @@ For Datamak Lite, start with:
 - `datamak_lite/docs/new_code_onboarding.md`: how to integrate another simulation or
   analysis code.
 - `datamak_lite/presentations/lite_overview/presentation.tex`: Lite overview slide deck.
-
-## Full Datamak Prerequisites
-
-- Python 3
-- A local virtual environment for this repo
-- Python packages from `datamak/requirements.txt`
-- `pyrokinetics` installed separately if you need GK-input generation workflows
-- Access to Flux and/or Perlmutter only if you need remote workflow execution
-
-The base Python requirements are:
-
-```bash
-python3 -m venv .venv
-. .venv/bin/activate
-python3 -m pip install --upgrade pip
-python3 -m pip install -r datamak/requirements.txt
-```
-
-`pyrokinetics` is not installed by `datamak/requirements.txt`. Install it from your own
-checkout or shared environment if you plan to run input-generation workflows.
-
-## Environment Setup
-
-Full Datamak uses `datamak_data/` by default. To select a different working
-data directory, set `DATAMAK_ROOT` to its absolute path:
-
-```bash
-export DATAMAK_ROOT="/absolute/path/to/datamak_data"
-```
-
-Print the export command for this checkout's default data directory with:
-
-```bash
-bash datamak/set_datamak_root.sh
-```
-
-To persist it in your shell profile:
-
-```bash
-echo 'export DATAMAK_ROOT="/absolute/path/to/datamak_data"' >> ~/.zshrc
-```
-
-`DTWIN_ROOT` is still accepted as a compatibility fallback, but new setups should
-use `DATAMAK_ROOT`.
-
-## Full Datamak Commands
-
-Create or refresh the main Datamak database:
-
-```bash
-.venv/bin/python datamak/database/create_gyrokinetic_db.py
-```
-
-Start the full Datamak Flask GUI:
-
-```bash
-.venv/bin/python datamak/gui/app.py
-```
-
-Open:
-
-```text
-http://127.0.0.1:5000/
-```
-
-Run the full Datamak test suite:
-
-```bash
-.venv/bin/python common/tests/run_tests.py
-```
-
-## First GUI Steps
-
-1. Start the server with `.venv/bin/python datamak/gui/app.py`.
-2. Open `http://127.0.0.1:5000/` in your browser.
-3. If you are starting from scratch, create `datamak_data/gyrokinetic_simulations.db`
-   with the database command above.
-4. Use the GUI workflow and database panels to inspect rows and run supported
-   actions.
-5. Enter per-user Perlmutter and Flux settings in the GUI only if you need
-   remote workflows.
-
-If the page does not load, check the terminal running Flask first.
-
-## Per-User Runtime Configuration
-
-Datamak stores per-user workflow configuration outside the main database. By
-default the config path is:
-
-```text
-~/.config/datamak/config.json
-```
-
-This path can be overridden with:
-
-- `DTWIN_CONFIG`
-- `XDG_CONFIG_HOME`
-
-The GUI writes Perlmutter and Flux runtime settings there. Source-location
-metadata should not be treated as GUI-local settings; source definitions belong
-in workflow/database state.
 
 ## Datamak Lite Core Concepts
 
@@ -391,23 +247,19 @@ copy large simulation or analysis data.
 The central SQLite database is a queryable project view. If it becomes stale,
 it can be rebuilt by running `refresh-project` on the project profile.
 
-## Remote Workflow Notes
-
-Remote execution is not required to start the project locally, but it is
-required for the full batch/HPC workflow.
-
-- Perlmutter is used for batch job launch, execution, and monitoring.
-- Flux is used by the full-auto TRANSP workflow.
-- Those flows depend on site access, SSH, and external runtime tools that are
-  not fully provisioned by this repository alone.
-
-Start with the local Flask server and local database first. Add HPC
-configuration only when the local workflow is working.
-
 ## Tests
 
+Run the [DLite test suite](common/tests/README.md) from the checkout root.
+
 ```bash
-.venv/bin/python common/tests/run_tests.py
-python3 -m unittest discover -s datamak_lite/tests -p 'test_datamak_lite_core.py'
-python3 -m unittest discover -s datamak_lite/tests -p 'test_datamak_hpc_acceptance.py' -v
+python3 common/tests/run_tests.py
+python3 common/tests/run_tests.py --pattern test_datamak_lite_core.py --no-report
 ```
+
+## Citation
+
+DLite builds on the original Datamak software.
+
+Dominski, J., Churchill, R. M., Villar, A. S., & Parra Diaz, F. (2026, March 27).
+*DATAMAK* [Computer software].
+https://doi.org/10.11578/dc.20260327.2

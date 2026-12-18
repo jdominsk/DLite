@@ -59,5 +59,5 @@ launchers supply their matching preflight inputs explicitly.
 ## Tests
 
 The [Lite tests](../tests/) cover the catalog, imports, pool state transitions,
-and app status handling. The [combined test runner](../../common/tests/README.md)
-can run them together with the full Datamak suite.
+and app status handling. The [test runner](../../common/tests/README.md)
+discovers these tests by default and can filter them by filename.

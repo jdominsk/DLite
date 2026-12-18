@@ -51,8 +51,8 @@ editable.
 
 ## Relation To Datamak And External Campaign Tools
 
-Lite should reuse Datamak's practical workflow ideas without becoming a copy of
-the full Datamak workflow database.
+DLite has its own project catalog. It can import metadata from the separate
+Datamak workflow system and from other execution tools.
 
 - Datamak-style pools can own execution state: scheduled rows, worker claims,
   status transitions, and restart policy.
