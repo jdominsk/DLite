@@ -6,10 +6,13 @@ the runs that produced them. Your data stays in its existing locations.
 
 ## Repository layout
 
-- [`datamak_lite/`](datamak_lite/) contains the CLI, project catalog, web GUI,
-  macOS app, and tests. See the [architecture guide](datamak_lite/docs/ARCHITECTURE.md).
-- [`common/`](common/) contains the [wiki home](common/wiki/Home.md) and
-  [test runner](common/tests/README.md).
+- [`dlite/`](dlite/) contains the Python package, CLI, web GUI, macOS app,
+  and tools. See the [architecture guide](docs/ARCHITECTURE.md).
+- [`docs/`](docs/) includes the [wiki](docs/wiki/Home.md) and design notes.
+- [`examples/`](examples/) provides sample project profiles and pool packets.
+- [`agents/`](agents/) and [`skills/`](skills/) provide the setup guides and
+  installable DLite skill.
+- [`tests/`](tests/README.md) contains the test suite and runner.
 
 ## Start Here
 
@@ -23,11 +26,11 @@ sign in to Git with an account that has access.
 git clone --branch main "$DLITE_REPO_URL" DLite
 cd DLite
 python3 --version
-python3 -m datamak_lite.cli --help
+python3 -m dlite.cli --help
 ```
 
 The CLI uses Python 3.10 or later and its standard library. The optional
-[Mac menu-bar app](datamak_lite/menubar/README.md) also needs macOS 14 or later
+[Mac menu-bar app](dlite/menubar/README.md) also needs macOS 14 or later
 and the Xcode Command Line Tools.
 
 You can also give a local coding assistant the DLite repository URL and ask it
@@ -35,7 +38,7 @@ to install DLite for your current workspace. Give the assistant your research
 workspace path. For a full Mac setup with Codex, this request authorizes
 Personalization and Open at Login.
 
-> Read `AGENTS.md` and `datamak_lite/agents/setup.md`. Set up DLite for my
+> Read `AGENTS.md` and `agents/setup.md`. Set up DLite for my
 > research workspace and install or adapt the `$dlite` skill. I authorize adding
 > both DLite rules from section 4 to my personal Codex instructions on this Mac.
 > Keep my existing instructions and reuse any DLite rules already present.
@@ -46,23 +49,23 @@ Personalization and Open at Login.
 For a minimal setup, ask for the CLI and skill only. You can request project-only
 instructions, install the Mac app separately, or authorize either persistent
 setting on its own. For manual setup, see the
-[agent setup guide](datamak_lite/agents/setup.md) and the
-[Mac app instructions](datamak_lite/menubar/README.md#install-and-open-dlite-user).
+[agent setup guide](agents/setup.md) and the
+[Mac app instructions](dlite/menubar/README.md#install-and-open-dlite-user).
 
 ### DLite guides
 
-- `datamak_lite/design/design_plan.md`: product direction and data model.
-- `datamak_lite/design/sidecar_packet_v1.md`: `datamak_lite.json` sidecar format.
-- `datamak_lite/agents/workflow.md`: agent-facing development and maintenance workflow.
-- `datamak_lite/agents/maintenance_protocol.md`: how humans and agents keep Lite metadata
+- `docs/design/design_plan.md`: product direction and data model.
+- `docs/design/sidecar_packet_v1.md`: `datamak_lite.json` sidecar format.
+- `agents/workflow.md`: agent-facing development and maintenance workflow.
+- `agents/maintenance_protocol.md`: how humans and agents keep Lite metadata
   updated during daily work.
-- `datamak_lite/docs/lite_overview.md`: overview and relationship to external campaign
+- `docs/lite_overview.md`: overview and relationship to external campaign
   data-management tools.
-- `datamak_lite/docs/figure_metadata_policy.md`: requirement that generated figures write
+- `docs/figure_metadata_policy.md`: requirement that generated figures write
   importable metadata.
-- `datamak_lite/docs/new_code_onboarding.md`: how to integrate another simulation or
+- `docs/new_code_onboarding.md`: how to integrate another simulation or
   analysis code.
-- `datamak_lite/presentations/lite_overview/presentation.tex`: Lite overview slide deck.
+- `docs/presentations/lite_overview/presentation.tex`: Lite overview slide deck.
 
 ## Datamak Lite Core Concepts
 
@@ -84,35 +87,35 @@ successfully while still being a candidate, superseded, or suspect result.
 Run these from this checkout:
 
 ```bash
-python3 -m datamak_lite.cli init project.sqlite
-python3 -m datamak_lite.cli seed-demo project.sqlite
-python3 -m datamak_lite.cli report project.sqlite --entity figure_demo_transport_summary
-python3 -m datamak_lite.cli serve project.sqlite
+python3 -m dlite.cli init project.sqlite
+python3 -m dlite.cli seed-demo project.sqlite
+python3 -m dlite.cli report project.sqlite --entity figure_demo_transport_summary
+python3 -m dlite.cli serve project.sqlite
 ```
 
 Refresh a full project view from one profile:
 
 ```bash
-python3 -m datamak_lite.cli refresh-project path/to/project_profile.json
-python3 -m datamak_lite.cli refresh-project path/to/project_profile.json --dry-run
+python3 -m dlite.cli refresh-project path/to/project_profile.json
+python3 -m dlite.cli refresh-project path/to/project_profile.json --dry-run
 ```
 
 A project profile centralizes project-specific paths outside the generic Lite
-package. See `datamak_lite/examples/generic_project_profile.json` for the
+package. See `examples/generic_project_profile.json` for the
 expected shape.
 
 Import a sidecar packet:
 
 ```bash
-python3 -m datamak_lite.cli validate-packet path/to/datamak_lite.json
-python3 -m datamak_lite.cli import-packet project.sqlite path/to/datamak_lite.json
+python3 -m dlite.cli validate-packet path/to/datamak_lite.json
+python3 -m dlite.cli import-packet project.sqlite path/to/datamak_lite.json
 ```
 
 Create a generic pool sidecar:
 
 ```bash
-python3 -m datamak_lite.cli create-pool-marker POOL_ROOT
-python3 -m datamak_lite.cli create-pool-packet POOL_ROOT \
+python3 -m dlite.cli create-pool-marker POOL_ROOT
+python3 -m dlite.cli create-pool-packet POOL_ROOT \
   --project-uid campaign_example \
   --uses-dataset-uid dataset_example_input \
   --dataset-path /path/to/input_dataset \
@@ -126,7 +129,7 @@ Run the machine-level acceptance checks before trusting Datamak-style worker
 pools on a new HPC system or after changing the scheduler/runtime wrapper:
 
 ```bash
-python3 datamak_lite/tools/datamak_hpc_acceptance.py run \
+python3 dlite/tools/datamak_hpc_acceptance.py run \
   --machine MACHINE_NAME \
   --scheduler pbs \
   --datamak-root "$(pwd)" \
@@ -139,14 +142,14 @@ machine-specific profile at `~/.datamak/machine_profile_MACHINE_NAME.json`.
 Import an existing project registry or folder inventory:
 
 ```bash
-python3 -m datamak_lite.cli import-project-registry project.sqlite path/to/campaign_registry.db
-python3 -m datamak_lite.cli import-folder-inventory project.sqlite path/to/folder_inventory.txt
+python3 -m dlite.cli import-project-registry project.sqlite path/to/campaign_registry.db
+python3 -m dlite.cli import-folder-inventory project.sqlite path/to/folder_inventory.txt
 ```
 
 Import figure audit metadata:
 
 ```bash
-python3 -m datamak_lite.cli import-figure-audits project.sqlite path/to/figure_directory
+python3 -m dlite.cli import-figure-audits project.sqlite path/to/figure_directory
 ```
 
 ## User-Level Project Index
@@ -158,7 +161,7 @@ Use `--project-dir` to select a directory, or pass the exact profile path
 when a workspace has multiple profiles.
 
 ```bash
-python3 -m datamak_lite.cli refresh-project /path/to/workspace --project-dir .datamak_lite
+python3 -m dlite.cli refresh-project /path/to/workspace --project-dir .datamak_lite
 ```
 
 The user-level index stores the registered paths:
@@ -171,9 +174,9 @@ Set `DATAMAK_HOME` or pass `--config-dir` to use a different config directory.
 Register a project profile explicitly:
 
 ```bash
-python3 -m datamak_lite.cli register-project path/to/project_profile.json --set-default
-python3 -m datamak_lite.cli list-projects
-python3 -m datamak_lite.cli resolve-project campaign_west57929 --field database
+python3 -m dlite.cli register-project path/to/project_profile.json --set-default
+python3 -m dlite.cli list-projects
+python3 -m dlite.cli resolve-project campaign_west57929 --field database
 ```
 
 `refresh-project` updates this index automatically after a successful
@@ -192,12 +195,12 @@ PDFs, claims, reports, and slides stay in their current folders.
 Discover and register existing reviews from explicitly supplied local roots:
 
 ```bash
-python3 -m datamak_lite.cli literature-discover /path/to/Reviewing
-python3 -m datamak_lite.cli literature-import /path/to/Reviewing/topic --dry-run
-python3 -m datamak_lite.cli literature-import /path/to/Reviewing/topic
-python3 -m datamak_lite.cli literature-reviews
-python3 -m datamak_lite.cli literature-find 'title words or DOI'
-python3 -m datamak_lite.cli literature-duplicates
+python3 -m dlite.cli literature-discover /path/to/Reviewing
+python3 -m dlite.cli literature-import /path/to/Reviewing/topic --dry-run
+python3 -m dlite.cli literature-import /path/to/Reviewing/topic
+python3 -m dlite.cli literature-reviews
+python3 -m dlite.cli literature-find 'title words or DOI'
+python3 -m dlite.cli literature-duplicates
 ```
 
 Import indexes structured `paper_notes/` fields and existing `References/` PDF
@@ -215,7 +218,7 @@ different folders do not establish paper identity.
 Register or enrich a paper using the review UID from `literature-reviews`:
 
 ```bash
-python3 -m datamak_lite.cli literature-add-paper REVIEW_UID \
+python3 -m dlite.cli literature-add-paper REVIEW_UID \
   --title 'Paper title' --doi '10.1234/example' \
   --pdf /path/to/References/paper.pdf \
   --note /path/to/paper_notes/paper.md --depth comparative
@@ -249,11 +252,11 @@ it can be rebuilt by running `refresh-project` on the project profile.
 
 ## Tests
 
-Run the [DLite test suite](common/tests/README.md) from the checkout root.
+Run the [DLite test suite](tests/README.md) from the checkout root.
 
 ```bash
-python3 common/tests/run_tests.py
-python3 common/tests/run_tests.py --pattern test_datamak_lite_core.py --no-report
+python3 tests/run_tests.py
+python3 tests/run_tests.py --pattern test_dlite_core.py --no-report
 ```
 
 ## Citation

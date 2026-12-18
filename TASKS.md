@@ -6,7 +6,7 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## How To Use This File
 
-- Consult the [DLite architecture guide](datamak_lite/docs/ARCHITECTURE.md)
+- Consult the [DLite architecture guide](docs/ARCHITECTURE.md)
   before changing pipeline behavior.
 - Add new upgrade proposals to the "Upgrade Intake Log" section first, then group them by feature once scoped.
 - For each upgrade, capture the motivation, likely files, workflow/status contracts touched, and validation plan.
@@ -22,9 +22,14 @@ This file is the prioritized engineering backlog and working upgrade log for the
   under Emails and use their sent timestamps when available. Catalog tests
   cover both email date formats and the first catalog entry date fallback.
 
+- [x] **Rename the Python package to `dlite`.** Use `python3 -m dlite.cli`
+  from the checkout. The test runner lives in `tests/` and the wiki in
+  `docs/wiki/`. Keep existing sidecar filenames and registered project paths.
+  The CLI demo and isolated menu-bar helpers passed with the new paths.
+
 - [x] **Make DLite a standalone repository.** Keep the Lite package, project
   registry, and existing database paths. The test runner discovers
-  `datamak_lite/tests` by default. The CLI help command and all 12 snapshot
+  `tests` by default. The CLI help command and all 12 snapshot
   tests passed with the full workflow package removed.
 
 - [ ] Template for new upgrade entries

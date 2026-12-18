@@ -1,0 +1,366 @@
+"""Preview and apply status observations for existing project runs only."""
+from __future__ import annotations
+
+import json
+import posixpath
+import re
+import sqlite3
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from dlite.core.repository import LiteRepository
+
+if __package__:
+    from .snapshot import (FOLLOW_UP_AFTER, RUN_TYPES, STATUS_SYNC_OBSERVATION, ReadOnlyRepository,
+                           latest, observation, review_version as _row_version, run_state, utc_stamp)
+    from .status_sync_plan import PBS_ENTITY_TYPES, resolve_plan
+else:  # Launched as a bundled helper beside snapshot.py.
+    from snapshot import (FOLLOW_UP_AFTER, RUN_TYPES, STATUS_SYNC_OBSERVATION, ReadOnlyRepository,
+                          latest, observation, review_version as _row_version, run_state, utc_stamp)
+    from status_sync_plan import PBS_ENTITY_TYPES, resolve_plan
+
+if TYPE_CHECKING:
+    from .status_sync_plan import CaseSync, StatusSyncPlan
+
+
+WORKER_STATUSES = {
+    "PENDING": "PENDING", "TORUN": "TORUN", "RESTART": "RESTART",
+    "RUNNING": "RUNNING", "CLAIMED": "RUNNING",
+    "SUCCESS": "SUCCESS", "DONE": "SUCCESS", "COMPLETED": "SUCCESS",
+    "CRASHED": "CRASHED", "ERROR": "CRASHED", "FAILED": "CRASHED",
+    "INTERRUPTED": "INTERRUPTED",
+}
+STOPPED_STEP_STATES = {"BOOT_FAIL", "CANCELLED", "DEADLINE", "NODE_FAIL", "PREEMPTED", "TIMEOUT"}
+PBS_STATES = {"R": {"RUNNING"}, "Q": {"PENDING"}, "W": {"PENDING"},
+              "F": {"SUCCESS", "CRASHED", "INTERRUPTED"}}
+
+
+class _WritableRepository(LiteRepository):
+    def __init__(self, path: Path):
+        self.db_path = path
+        self.conn = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=5)
+        self.conn.row_factory = sqlite3.Row
+
+
+def _project_runs(repo: LiteRepository, project_uid: str, source: str) -> dict[str, sqlite3.Row]:
+    project = repo.conn.execute(
+        "SELECT 1 FROM entity WHERE uid = ? AND type = ?", (project_uid, repo.project_entity_type)
+    ).fetchone()
+    if project is None:
+        return {}
+    types = PBS_ENTITY_TYPES if source == "polaris" else RUN_TYPES
+    return {
+        row["uid"]: row for row in repo.list_entities(project_uid=project_uid)
+        if row["type"] in types
+    }
+
+
+def _metadata(row: sqlite3.Row) -> dict[str, Any] | None:
+    try:
+        metadata = json.loads(row["metadata_json"])
+    except (TypeError, ValueError):
+        return None
+    return metadata if isinstance(metadata, dict) else None
+
+
+def _remote_run_dir(value: Any, pool_path: str) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    return posixpath.normpath(posixpath.join(posixpath.dirname(pool_path), value))
+
+
+def _scoped_matches(
+    plan: StatusSyncPlan, observations: list[dict[str, Any] | None],
+) -> dict[str, tuple[CaseSync, dict[str, Any]]]:
+    if plan.source == "polaris":
+        by_job_id = {case.job_id: case for case in plan.pbs_jobs}
+        pbs_matches = defaultdict(list)
+        for remote in observations:
+            if not isinstance(remote, dict) or not isinstance(job_id := remote.get("job_id"), str):
+                continue
+            case = by_job_id.get(job_id)
+            state, status = remote.get("job_state"), remote.get("status")
+            if (case is None or not isinstance(state, str) or not isinstance(status, str)
+                    or status not in PBS_STATES.get(state, ())):
+                continue
+            evidence = {**remote, "source": "polaris", "run_dir": case.run_dir, "evidence": f"PBS job {job_id}"}
+            pbs_matches[case.uid].append((case, evidence))
+        return {uid: items[0] for uid, items in pbs_matches.items() if len(items) == 1}
+
+    if plan.source == "folders":
+        by_identity = {(case.run_dir, case.case_id): case for case in plan.folders}
+        folder_matches = defaultdict(list)
+        for remote in observations:
+            if not isinstance(remote, dict) or not isinstance(directory := remote.get("run_dir"), str):
+                continue
+            case_id = remote.get("case_id")
+            if case_id is not None and not isinstance(case_id, str):
+                continue
+            case = by_identity.get((directory, case_id))
+            evidence = remote.get("evidence")
+            if case is None:
+                continue
+            if evidence == "Slurm working directory":
+                if (case_id is not None or not case.job_id or remote.get("job_id") != case.job_id
+                        or remote.get("status") not in ("PENDING", "RUNNING")
+                        or remote.get("job_state") != remote["status"]):
+                    continue
+            elif remote.get("evidence_kind") == "slurm_log_paths":
+                claimed_at = utc_stamp(case.started_at)
+                started_at = utc_stamp(remote.get("started_at"))
+                ended_at = utc_stamp(remote.get("status_at"))
+                job_id = remote.get("job_id")
+                job_state = remote.get("job_state")
+                if (case_id is not None or not case.stdout_log or not case.stderr_log
+                        or evidence != case.stdout_log or remote.get("stderr_log") != case.stderr_log
+                        or remote.get("status") != "INTERRUPTED" or not isinstance(job_state, str)
+                        or job_state not in STOPPED_STEP_STATES
+                        or not isinstance(job_id, str) or not re.fullmatch(r"\d+(?:_\d+)?\.\d+", job_id)
+                        or not claimed_at or not started_at or not ended_at or not claimed_at <= started_at <= ended_at):
+                    continue
+            elif evidence not in case.logs or remote.get("status") not in ("SUCCESS", "CRASHED", "INTERRUPTED"):
+                continue
+            folder_matches[case.uid].append((case, {**remote, "source": "folders"}))
+        return {uid: items[0] for uid, items in folder_matches.items() if len(items) == 1}
+
+    # A pool-local ID or directory can identify a run, but contradictory or
+    # ambiguous keys never do. A run with multiple candidate rows is skipped.
+    by_id: dict[tuple[str, str], list[CaseSync]] = defaultdict(list)
+    by_dir: dict[tuple[str, str], list[CaseSync]] = defaultdict(list)
+    uid_counts = Counter(case.uid for pool in plan.pools for case in pool.cases)
+    for pool in plan.pools:
+        for case in pool.cases:
+            if case.case_id:
+                by_id[pool.path, case.case_id].append(case)
+            if case.run_dir:
+                by_dir[pool.path, case.run_dir].append(case)
+
+    matches = defaultdict(list)
+    for remote in observations:
+        if not isinstance(remote, dict) or not isinstance(pool_path := remote.get("pool_path"), str):
+            continue
+        remote_id = remote.get("case_id")
+        case_id = str(remote_id) if type(remote_id) in (str, int) else None
+        run_dir = _remote_run_dir(remote.get("run_dir"), pool_path)
+        candidates = by_id.get((pool_path, case_id), []) if case_id else []
+        if run_dir:
+            candidates = candidates + by_dir.get((pool_path, run_dir), [])
+        eligible = {
+            case.uid: case for case in candidates
+            if uid_counts[case.uid] == 1
+            and (not case.case_id or not case_id or case.case_id == case_id)
+            and (not case.run_dir or not run_dir or case.run_dir == run_dir)
+        }
+        if len(eligible) == 1:
+            uid, case = next(iter(eligible.items()))
+            evidence = {
+                **{key: remote[key] for key in ("status", "observed_at", "status_at", "job_id", "job_state")
+                   if key in remote},
+                "pool_path": pool_path,
+                "case_id": case_id,
+                "run_dir": run_dir,
+            }
+            matches[uid].append((case, evidence))
+    return {uid: items[0] for uid, items in matches.items() if len(items) == 1}
+
+
+def _effective_observation(
+    row: sqlite3.Row, metadata: dict[str, Any], remote: dict[str, Any], now: datetime,
+) -> tuple[str, dict[str, Any]] | None:
+    raw_status = remote.get("status")
+    raw_status = raw_status.strip().upper() if isinstance(raw_status, str) else ""
+    status = WORKER_STATUSES.get(raw_status)
+    observed_at = utc_stamp(remote.get("observed_at"))
+    status_at = utc_stamp(remote.get("status_at"))
+    if status is None or observed_at is None:
+        return None
+    if not (utc_stamp((now - FOLLOW_UP_AFTER).isoformat()) <= observed_at <= utc_stamp(now.isoformat())):
+        return None
+    if (remote.get("status_at") is not None and status_at is None) or (status_at and status_at > observed_at):
+        return None
+
+    previous = metadata.get(STATUS_SYNC_OBSERVATION)
+    if previous is not None and not isinstance(previous, dict):
+        return None
+    current = row["status"]
+    last_confirmed = observation(metadata, status=current)
+    if last_confirmed and observed_at <= last_confirmed:
+        return None
+
+    current_key = current.strip().upper()
+    current_worker_status = WORKER_STATUSES.get(current_key)
+    unchanged = run_state(current) == run_state(status)
+    if status in {"TORUN", "RESTART"}:
+        unchanged = current_worker_status == status
+    if {current_worker_status, status} == {"CRASHED", "INTERRUPTED"}:
+        unchanged = False
+    job_id = remote.get("job_id")
+    job_state = remote.get("job_state")
+    job_id = str(job_id) if type(job_id) in (str, int) else None
+    job_state = job_state.upper() if isinstance(job_state, str) else None
+    started_at = utc_stamp(remote.get("started_at"))
+    if status == "RUNNING" and not (job_id and job_state in {"RUNNING", "R"}):
+        return None
+    if not unchanged:
+        catalog_at = utc_stamp(row["updated_at"], sqlite=True)
+        local_at = latest([last_confirmed, catalog_at])
+        transition_at = status_at
+        if remote.get("source") == "polaris":
+            if status in {"PENDING", "RUNNING"}:
+                # Live state of the exact PBS ID is current even after requeue.
+                transition_at = observed_at
+            elif last_confirmed:
+                # Compare terminal evidence with the last status observation.
+                # An import timestamp is only a fallback when none was recorded.
+                local_at = last_confirmed
+        # A timestamp on an imported Running label can postdate the actual
+        # end of the last attempt. Only exact case-specific Slurm accounting
+        # can correct that ordering, and only without a later status check.
+        accounted_stop = (
+            remote.get("source") == "folders" and remote.get("case_id")
+            and run_state(current) == "running" and status == "INTERRUPTED"
+            and job_state in STOPPED_STEP_STATES and re.fullmatch(r"\d+(?:_\d+)?\.\d+", job_id or "")
+            and started_at and status_at and started_at <= status_at
+            and (not last_confirmed or status_at > last_confirmed)
+        )
+        if not transition_at or (local_at and transition_at <= local_at and not accounted_stop):
+            return None
+
+    next_status = current if unchanged else status
+    evidence = {
+        "pool_path": remote.get("pool_path"), "status": raw_status, "observed_at": observed_at,
+        "case_id": remote.get("case_id"), "run_dir": remote.get("run_dir"),
+        "status_at": status_at, "started_at": started_at, "job_id": job_id, "job_state": job_state,
+        "source": remote.get("source"), "evidence": remote.get("evidence"),
+        "evidence_kind": remote.get("evidence_kind"), "stderr_log": remote.get("stderr_log"),
+        "exit_code": remote.get("exit_code") if type(remote.get("exit_code")) is int else None,
+    }
+    return next_status, {key: value for key, value in evidence.items() if value is not None}
+
+
+def _eligible_row(row: sqlite3.Row | None, case: CaseSync) -> bool:
+    return (
+        row is not None and row["status"] == case.status and row["updated_at"] == case.updated_at
+        and (case.metadata_json is None or row["metadata_json"] == case.metadata_json)
+    )
+
+
+def _change(row: sqlite3.Row, status: str, evidence: dict[str, Any]) -> dict[str, Any]:
+    return {"uid": row["uid"], "name": row["name"], "previous_status": row["status"], "status": status,
+            "evidence": evidence.get("evidence") or evidence.get("pool_path")}
+
+
+def preview_status_sync(
+    plan: StatusSyncPlan,
+    observations: list[dict[str, Any]],
+    *,
+    checked: int | None = None,
+    skipped: int = 0,
+) -> dict[str, Any]:
+    """Return status changes and observations eligible for a separate local apply."""
+    now = datetime.now(timezone.utc)
+    matched = _scoped_matches(plan, observations)
+    changes, records = [], []
+    with ReadOnlyRepository(plan.database) as repo:
+        rows = _project_runs(repo, plan.project_uid, plan.source)
+        for uid, (case, remote) in sorted(matched.items()):
+            row = rows.get(uid)
+            if not _eligible_row(row, case) or (metadata := _metadata(row)) is None:
+                continue
+            result = _effective_observation(row, metadata, remote, now)
+            if result is None:
+                continue
+            status, evidence = result
+            records.append({
+                "uid": uid,
+                "row_version": _row_version(row),
+                "case_id": case.case_id,
+                "run_dir": case.run_dir,
+                "observation": evidence,
+            })
+            if status != row["status"]:
+                changes.append(_change(row, status, evidence))
+
+    state, message = "unavailable", "No fresh, verifiable run status was found."
+    if changes:
+        state, message = "ready", "Remote status changes are ready to review."
+    elif records:
+        state, message = "current", "Verified remote statuses match DLite."
+    unverified = plan.skipped + skipped + len(observations) - len(records)
+    return {
+        "state": state,
+        "source": plan.source,
+        "message": message,
+        "checked": checked if checked is not None else len(observations),
+        "matched": len(matched),
+        "skipped": unverified,
+        **({"unverified": unverified} if plan.source != "database" else {}),
+        "recordable": len(records),
+        "changes": changes,
+        "preview": {"project_uid": plan.project_uid, "database": str(plan.database),
+                    "source": plan.source, "records": records}
+        if records else None,
+    }
+
+
+def apply_status_sync(
+    plan: StatusSyncPlan, preview: dict[str, Any], *, config_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Apply a preview when exact source identity, membership and row version still agree."""
+    if preview.get("project_uid") != plan.project_uid or preview.get("database") != str(plan.database):
+        raise ValueError("The status preview belongs to a different project database.")
+    if preview.get("source", "database") != plan.source:
+        raise ValueError("Check the project again to get a preview from this status source.")
+    records = preview.get("records")
+    if not isinstance(records, list) or any(not isinstance(item, dict) for item in records):
+        raise ValueError("The status preview has invalid records.")
+    observations = [item.get("observation") for item in records]
+    uid_counts = Counter(item.get("uid") for item in records if isinstance(item.get("uid"), str))
+    now = datetime.now(timezone.utc)
+    changes = []
+    recorded = 0
+    # Open an existing file only. Hold the write lock while checking project
+    # membership and comparing each row with its original preview.
+    with _WritableRepository(plan.database) as repo, repo.conn as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current_plan = resolve_plan(plan.project_uid, config_dir, repository=repo, source=plan.source)
+        matches = _scoped_matches(current_plan, observations)
+        rows = _project_runs(repo, plan.project_uid, plan.source)
+        for item in records:
+            uid = item.get("uid")
+            if not isinstance(uid, str) or uid_counts[uid] != 1 or uid not in matches:
+                continue
+            case, remote = matches[uid]
+            if (case.case_id, case.run_dir) != (item.get("case_id"), item.get("run_dir")):
+                continue
+            if any(remote.get(key) != item["observation"].get(key) for key in ("pool_path", "case_id", "run_dir")):
+                continue
+            row = rows.get(uid)
+            if not _eligible_row(row, case) or _row_version(row) != item.get("row_version"):
+                continue
+            if (metadata := _metadata(row)) is None:
+                continue
+            result = _effective_observation(row, metadata, remote, now)
+            if result is None:
+                continue
+            status, evidence = result
+            metadata[STATUS_SYNC_OBSERVATION] = {**evidence, "local_status": status}
+            conn.execute(
+                "UPDATE entity SET status = ?, metadata_json = ?, updated_at = datetime('now') WHERE id = ?",
+                (status, json.dumps(metadata, sort_keys=True), row["id"]),
+            )
+            if status != row["status"]:
+                changes.append(_change(row, status, evidence))
+            recorded += 1
+
+    return {
+        "state": "applied" if recorded else "unchanged",
+        "source": plan.source,
+        "message": "Verified statuses saved to DLite." if recorded else "The local records changed during the check. Check again.",
+        "applied": len(changes),
+        "recorded": recorded,
+        "skipped": len(records) - recorded,
+        "changes": changes,
+    }

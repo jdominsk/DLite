@@ -5,8 +5,8 @@ This file defines persistent rules and conventions for AI/code agents working in
 ## First-Time Setup With An AI Assistant
 
 When a user asks to install or set up DLite (Datamak Lite), start with
-`datamak_lite/agents/setup.md`. Adapt and install
-`datamak_lite/skills/dlite/SKILL.md` in the assistant's supported skill location,
+`agents/setup.md`. Adapt and install
+`skills/dlite/SKILL.md` in the assistant's supported skill location,
 using verified local paths and preserving any existing Datamak skill.
 
 During setup, offer both persistent rules from section 4 of the guide and
@@ -22,7 +22,7 @@ authorize launching jobs, copying large data, or changing simulation workflows.
 
 ## Scope
 
-- Resolve paths relative to this checkout. DLite lives under `datamak_lite/`.
+- Resolve paths relative to this checkout. DLite lives under `dlite/`.
 - The CLI and web GUI use Python 3.10 or later. The macOS app uses Swift.
 
 ## Core Principles
@@ -45,9 +45,9 @@ authorize launching jobs, copying large data, or changing simulation workflows.
   Models should interact through typed DLite tools only.
 - Do not couple DLite's workflow logic to one vendor SDK or prompt format.
   Platform-specific code should remain replaceable outer-layer code.
-- For schema changes, update `datamak_lite/schema/datamak_lite_schema.sql`,
-  the relevant migration code in `datamak_lite/core/`, and tests in
-  `datamak_lite/tests/`.
+- For schema changes, update `dlite/schema/dlite_schema.sql`,
+  the relevant migration code in `dlite/core/`, and tests in
+  `tests/`.
 
 ## Datamak Lite Project Discovery
 
@@ -55,9 +55,9 @@ authorize launching jobs, copying large data, or changing simulation workflows.
   check `$DATAMAK_HOME/projects.json`, or `~/.datamak/projects.json` when
   `DATAMAK_HOME` is unset. For older installations, the CLI can also read `campaigns.json`.
 - Use the Datamak Lite CLI when available:
-  - `python3 -m datamak_lite.cli list-projects`
-  - `python3 -m datamak_lite.cli resolve-project PROJECT_UID --field database`
-  - `python3 -m datamak_lite.cli register-project path/to/project_profile.json --set-default`
+  - `python3 -m dlite.cli list-projects`
+  - `python3 -m dlite.cli resolve-project PROJECT_UID --field database`
+  - `python3 -m dlite.cli register-project path/to/project_profile.json --set-default`
 - Treat this registry as a machine-level locator only.  Keep project DBs and
   profiles in their project workspaces.
 
@@ -82,10 +82,10 @@ Any change to status names or transitions should be treated as a breaking contra
 
 ## Preferred Commands
 
-- Initialize a project database with `python3 -m datamak_lite.cli init project.sqlite`.
-- Run tests with `python3 common/tests/run_tests.py`. To select one test file,
+- Initialize a project database with `python3 -m dlite.cli init project.sqlite`.
+- Run tests with `python3 tests/run_tests.py`. To select one test file,
   add `--pattern test_menubar_snapshot.py --no-report`.
-- Start the web GUI with `python3 -m datamak_lite.cli serve project.sqlite`.
+- Start the web GUI with `python3 -m dlite.cli serve project.sqlite`.
 
 ## Safety Rules
 
@@ -103,6 +103,6 @@ Any change to status names or transitions should be treated as a breaking contra
 - Code builds/runs in the local project environment.
 - Affected tests pass (or a clear reason is documented if not run).
 - Document schema and status behavior changes in the
-  [DLite architecture guide](datamak_lite/docs/ARCHITECTURE.md) or `TASKS.md`.
+  [DLite architecture guide](docs/ARCHITECTURE.md) or `TASKS.md`.
 - AIML-facing changes preserve or improve the four-layer separation:
   core tools -> policy -> adapters -> platform-specific code.
