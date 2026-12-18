@@ -664,9 +664,6 @@ struct Dashboard: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if tab == .simulations, let batch = statusSync.batch {
-                remoteSyncSummary(batch)
-            }
             if let error = statusSync.reviewError {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.caption)
@@ -683,6 +680,22 @@ struct Dashboard: View {
                         .padding(.horizontal, 20)
                         .padding(.bottom, 8)
                         .help(error ?? "")
+                }
+                if detail == nil {
+                    HStack(spacing: 10) {
+                        Picker("View", selection: $tab) {
+                            ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.large)
+                        RecordSortButtons(order: $recordSort)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+                }
+                if tab == .simulations, let batch = statusSync.batch {
+                    remoteSyncSummary(batch)
                 }
                 if let detail {
                     ScrollView {
@@ -706,18 +719,6 @@ struct Dashboard: View {
                     }
                     .id(detail)
                 } else {
-                    HStack(spacing: 10) {
-                        Picker("View", selection: $tab) {
-                            ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .controlSize(.large)
-                        RecordSortButtons(order: $recordSort)
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
-
                     ScrollView {
                         VStack(alignment: .leading, spacing: 15) {
                             switch tab {

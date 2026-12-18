@@ -95,6 +95,9 @@ This file is the prioritized engineering backlog and working upgrade log for the
   matching run in the recent-first feed.
 - [x] **Restart from the dashboard.** Reopen the same Datamak Lite bundle
   after a local rebuild, once the current app has quit.
+- [x] **Keep the dashboard tabs fixed during remote sync.** Show the sync
+  summary and **Details** between the tabs and the Simulations filters.
+  Verified the row order and retained sync progress in the details view.
 - [x] **Filter the Simulations feed.** Select **Warning** for runs needing
   review. Combine the **Projects** and **HPC** checklists with code and
   date filters under **Advanced**. Show shared runs once when any selected
