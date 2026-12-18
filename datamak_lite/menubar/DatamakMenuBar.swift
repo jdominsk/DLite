@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 @main
@@ -156,6 +157,13 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         reader.isDemo || Bundle.main.object(forInfoDictionaryKey: "DatamakDashboardWindow") as? Bool == true
     }
 
+    private var canManageOpenAtLogin: Bool {
+        let installedApp = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications/Datamak Lite User.app", isDirectory: true)
+        return Bundle.main.bundleIdentifier == "org.datamak.lite.menubar.user"
+            && Bundle.main.bundleURL.resolvingSymlinksInPath().path == installedApp.resolvingSymlinksInPath().path
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let content = MenuBarContent(state: state, isDemo: reader.isDemo, onRefresh: { [weak self] in
             self?.refreshFromDashboard()
@@ -306,6 +314,10 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             if popover.isShown { hideDashboard() }
             let menu = NSMenu()
             menu.autoenablesItems = false
+            if canManageOpenAtLogin {
+                addOpenAtLoginItems(to: menu)
+                menu.addItem(.separator())
+            }
             if appUpdate != nil {
                 addUpdateItem(to: menu)
                 menu.addItem(.separator())
@@ -379,6 +391,88 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             pendingStatusSyncRefresh = true
         } else {
             refresh()
+        }
+    }
+
+    private func addOpenAtLoginItems(to menu: NSMenu) {
+        let item = menu.addItem(withTitle: "Open at Login", action: #selector(toggleOpenAtLogin),
+                                keyEquivalent: "")
+        item.target = self
+        switch SMAppService.mainApp.status {
+        case .enabled: item.state = .on
+        case .requiresApproval:
+            item.title = "Open at Login (Approval Required)"
+            item.state = .mixed
+        case .notRegistered: item.state = .off
+        case .notFound: item.title = "Open at Login (Unavailable)"
+        @unknown default: item.title = "Open at Login (Unavailable)"
+        }
+        let settings = menu.addItem(withTitle: "Login Items Settings…", action: #selector(openLoginItemsSettings),
+                                    keyEquivalent: "")
+        settings.target = self
+    }
+
+    @objc private func openLoginItemsSettings() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
+    @objc private func toggleOpenAtLogin() {
+        switch SMAppService.mainApp.status {
+        case .enabled:
+            setOpenAtLogin(false)
+        case .notRegistered:
+            let alert = NSAlert()
+            alert.messageText = "Open DLite at Login?"
+            alert.informativeText = "DLite will open when you sign in to this Mac. If you previously added DLite to Open at Login, remove the old entry in Login Items Settings before enabling here."
+            alert.addButton(withTitle: "Enable")
+            alert.addButton(withTitle: "Login Items Settings…")
+            alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+            presentAppAlert(alert) { [weak self] response in
+                if response == .alertFirstButtonReturn { self?.setOpenAtLogin(true) }
+                if response == .alertSecondButtonReturn { self?.openLoginItemsSettings() }
+            }
+        case .requiresApproval:
+            showLoginApproval()
+        case .notFound:
+            showAppMessage("macOS could not find the DLite login item. Reinstall DLite User and try again.",
+                           title: "Open at Login unavailable")
+        @unknown default:
+            showAppMessage("Check the DLite entry in Login Items Settings.", title: "Open at Login unavailable")
+        }
+    }
+
+    private func setOpenAtLogin(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        let expected: SMAppService.Status = enabled ? .enabled : .notRegistered
+        let changeError: Error?
+        do {
+            if enabled { try service.register() } else { try service.unregister() }
+            changeError = nil
+        } catch {
+            changeError = error
+        }
+        let status = service.status
+        guard status != expected else { return }
+        if enabled && status == .requiresApproval {
+            showLoginApproval()
+        } else if let changeError {
+            showAppMessage(changeError.localizedDescription, title: "Couldn’t change Open at Login")
+        } else {
+            showAppMessage("macOS did not confirm the requested change. Check the DLite entry in Login Items Settings.",
+                           title: "Open at Login status")
+        }
+    }
+
+    private func showLoginApproval() {
+        let alert = NSAlert()
+        alert.messageText = "Open at Login needs approval"
+        alert.informativeText = "Approve DLite in Login Items Settings to start it when you sign in. You can also remove the DLite login registration."
+        alert.addButton(withTitle: "Login Items Settings…")
+        alert.addButton(withTitle: "Remove Registration")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        presentAppAlert(alert) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.openLoginItemsSettings() }
+            if response == .alertSecondButtonReturn { self?.setOpenAtLogin(false) }
         }
     }
 

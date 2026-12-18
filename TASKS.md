@@ -82,6 +82,12 @@ surrogate prediction from a GX input file (Task 4), MDSplus equilibrium import
 
 ### Datamak Lite app updates
 
+- [x] **Make DLite User setup repeatable.** Verify the chosen Codex instructions
+  and app registration in the guided handoff. Install the menu-bar bundle in
+  `~/Applications` and offer Open at Login. The signed build and temporary
+  bundle install and replacement checks passed. A fresh Codex session and
+  sign-in after an app update are covered by the setup guide’s manual checks.
+
 - [x] **Sort the Projects list.** Use Recent for the latest catalog record
   update or A–Z for the project name. Snapshot tests verify that catalog
   updates are scoped to each project in a shared database.

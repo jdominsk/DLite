@@ -58,19 +58,22 @@ The CLI uses Python 3.10 or later and its standard library. The optional
 [Mac menu-bar app](datamak_lite/menubar/README.md) also needs macOS 14 or later
 and the Xcode Command Line Tools.
 
-Open this checkout in VS Code with Codex, or in your preferred coding assistant.
-Give the assistant the path to your research workspace and ask:
+Give your assistant the path to your research workspace. For a full Mac setup
+with Codex, this request authorizes Personalization and Open at Login.
 
 > Read `AGENTS.md` and `datamak_lite/agents/setup.md`. Set up DLite for my
-> research workspace, install or adapt the `$dlite` skill, and suggest the
-> persistent instructions for future sessions. On my Mac, build and launch
-> DLite User and help me verify that my project appears in the menu bar.
+> research workspace and install or adapt the `$dlite` skill. I authorize adding
+> both DLite rules from section 4 to my personal Codex instructions on this Mac.
+> Keep my existing instructions and reuse any DLite rules already present.
+> Install and open DLite User and enable Open at Login for my macOS account.
+> Verify Personalization, the app and its project list, and login registration.
+> Tell me what still needs my attention.
 
-The [agent setup guide](datamak_lite/agents/setup.md) also covers project
-registration, skill discovery, and a first provenance check. If you are setting
-up DLite by hand, use the same guide for the CLI and project registry and the
-[Mac app instructions](datamak_lite/menubar/README.md#install-and-open-dlite-user)
-to build and launch the dashboard.
+For a minimal setup, ask for the CLI and skill only. You can request project-only
+instructions, install the Mac app separately, or authorize either persistent
+setting on its own. For manual setup, see the
+[agent setup guide](datamak_lite/agents/setup.md) and the
+[Mac app instructions](datamak_lite/menubar/README.md#install-and-open-dlite-user).
 
 ### Choose a workflow
 

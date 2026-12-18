@@ -1,10 +1,9 @@
 # Set up Datamak Lite with an AI assistant
 
 This guide is for Codex, Claude Code, and other assistants helping a new user
-adopt Datamak Lite. The goal is a working local provenance tool, a reusable
-skill, and an explicit suggestion for persistent instructions. Do the setup
-the user requested; ask only for missing choices that affect the workspace
-or existing data.
+adopt Datamak Lite. Set up the local CLI and skill in the requested scope. Offer
+persistent instructions and, for a Mac app installation, Open at Login. Apply
+and verify the choices the user authorizes.
 
 ## 1. Find the local installation and research workspace
 
@@ -96,39 +95,47 @@ normal automatic discovery.
 If the assistant has no skill mechanism, propose the same concise workflow
 in its supported project instructions instead.
 
-## 4. Suggest persistent instructions
+## 4. Configure persistent instructions
 
-Explain that the skill supplies the workflow, while a short persistent rule
-helps the assistant consult it before falling back to file searches. Suggest
-this exact text for the user's personalization or agent instructions:
+The skill supplies the workflow. Persistent instructions help the assistant
+consult it before falling back to file searches. Use these two rules for
+personalization or project instructions.
 
 > Use Datamak Lite first for simulation provenance, status, produced files, restart/history availability, case lists, and diagnostic inputs when a project database, registry, sidecar, or pool database exists.
 
-Also recommend the maintenance counterpart:
-
 > When Datamak Lite metadata is missing or stale, inspect the necessary files, record what you verified in the relevant sidecar or project database, and report remaining uncertainty. Preserve existing identifiers and update only unambiguous mappings within the authorized task.
 
-For Codex, propose the applicable project `AGENTS.md` or the effective
-user-level instruction file under `$CODEX_HOME` (normally
-`~/.codex/AGENTS.md`); check for an active `AGENTS.override.md` first. For
-Claude Code, propose the applicable project `CLAUDE.md` or personal
-`~/.claude/CLAUDE.md`. For a personalization UI, provide text to paste.
-Show the target and proposed addition before changing persistent settings,
-unless the user already explicitly authorized that change. Append without
-duplicating or replacing unrelated instructions. Do not claim to have changed
-UI settings that the assistant cannot access.
+1. Resolve the target on the machine where the assistant runs. For Codex
+   Personalization, identify the selected machine and its `CODEX_HOME` (normally
+   `~/.codex`). The personal file is `AGENTS.md` there. A nonempty
+   `AGENTS.override.md` in that directory takes precedence. If it shadows the
+   personal file, report the effective path and resolve which file the user
+   wants to edit before proceeding. For project scope, check the instruction
+   files that apply in the selected workspace. For Claude Code, use the
+   applicable project `CLAUDE.md` or personal `~/.claude/CLAUDE.md`.
+2. If the user has yet to choose a scope, show both rules and the destination
+   and offer personal, project-only, or skip. Apply a choice already authorized
+   without asking again. Append only missing rules, keep equivalent wording and
+   existing preferences, and flag conflicting instructions before editing. If
+   permissions prevent the edit, give the user the text and exact destination.
+   For Codex, point to **Settings → Personalization** on the selected machine.
+3. Read the effective file back and check that both rules appear once. When
+   possible, verify that Codex loads both in a fresh session on that machine.
+   For personal scope, use a working directory outside the original project so
+   project instructions cannot account for the result. Report a file read-back
+   and a fresh-session check as distinct results.
 
-These are workflow instructions, not a guarantee that an assistant will
-always select the tool. They do not expand permissions to launch jobs, change
-research data, or import ambiguous provenance.
+These rules guide tool selection. Existing permissions still govern job
+launches, research data changes, and provenance imports.
 
-## 5. Launch the Mac menu-bar app
+## 5. Install the Mac menu-bar app
 
 If the user requested the Mac app, build it on their Mac from the Datamak
 checkout. In a remote VS Code session, use a local Mac terminal for this step.
 The app needs macOS 14 or later, Python 3.10 or later, and the Xcode Command
 Line Tools. Check for the tools with `xcode-select -p`. If they are missing,
 run `xcode-select --install` and complete the macOS installation prompt.
+If DLite User is already running, quit it before reinstalling.
 
 ```bash
 ./datamak_lite/menubar/launch.sh --role user
@@ -139,10 +146,18 @@ for the CLI, set `DATAMAK_PYTHON` to its absolute path when running the launcher
 If the CLI uses a custom `DATAMAK_HOME`, pass the same value at build time so
 the app opens the same registry.
 
-Click the **D** in the Mac menu bar, open **Projects**, and confirm the
-registered project appears. The
-[menu-bar guide](../menubar/README.md#install-and-open-dlite-user) shows where
-the bundle is saved and how to reopen it.
+The launcher installs and opens `~/Applications/Datamak Lite User.app`. Click
+the **D** in the Mac menu bar and confirm the expected project appears under
+**Projects**. If the installation has no registered projects, confirm that the
+app opens and shows the empty project list.
+
+If the user has authorized Open at Login, use the app's menu-bar control to
+enable it. Follow the [menu-bar guide](../menubar/README.md#open-at-login) to
+review any manually added DLite entry before registering the installed app.
+Verify that macOS reports the setting enabled for the installed bundle. If the
+setting needs user approval or the assistant lacks access to the local GUI,
+report the exact step that remains. If the user has yet to choose, offer it and
+explain that the app opens when they sign in, including after a Mac restart.
 
 ## 6. Verify and hand off
 
@@ -154,8 +169,21 @@ skill, or explain how to reload its skill list. No simulation or scheduler
 job is needed.
 
 Tell the user the checkout, interpreter, skill location, project profile and
-database, the outcome of the Mac app check if applicable, and whether
-persistent instructions were suggested or added with authorization.
+database. Include an outcome for each relevant setup choice.
+
+- **Persistent instructions** — state the chosen scope and effective file.
+  Report added, already present, declined, pending, or blocked. Say whether
+  verification covered the file, instruction loading in a fresh session, or
+  both.
+- **Mac app** — give the installed path and state whether the menu bar and
+  expected project list were confirmed. Report the failing step if setup stopped.
+- **Open at Login** — report enabled, already enabled, declined, pending, or
+  blocked. Give the app path for an enabled entry. State whether an automatic
+  launch at sign-in was actually observed. An enabled setting is sufficient to
+  hand off the configuration check.
+
+Mark steps outside the selected setup as inapplicable. For a pending or blocked
+step, give the user the action that would complete it.
 
 On `main`, the assistant records provenance by writing or updating a sidecar
 and importing it into the project catalog. Try this with an existing research
@@ -164,9 +192,25 @@ artifact after setup:
 > Use `$dlite` to record the verified provenance for this figure and show me
 > its catalog entry.
 
+## Validate installer changes
+
+On a Mac test account, run the full setup with an empty Codex profile. Verify
+that both rules load in a fresh Codex session outside the research project,
+and that the DLite User app opens with the expected project list and one login
+entry. Repeat setup with a custom Codex home and preexisting instructions to
+check that unrelated text is preserved, an active override is identified, and
+both settings are safe to configure again. Also check a project-only setup with
+Open at Login declined.
+
+Quit DLite and restart the Mac. After signing in, confirm that DLite User
+appears on its own and opens the expected project list. Repeat the sign-in
+check after updating the app. With Open at Login turned off, verify that an
+update still leaves it off.
+
 ## Assistant documentation
 
 - [Codex skills](https://developers.openai.com/codex/skills)
 - [Codex instructions](https://developers.openai.com/codex/guides/agents-md)
+- [Codex Personalization](https://learn.chatgpt.com/docs/reference/settings#personalization)
 - [Claude Code skills](https://code.claude.com/docs/en/skills)
 - [Claude Code memory](https://code.claude.com/docs/en/memory)

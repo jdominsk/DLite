@@ -5,15 +5,17 @@
 On macOS 14 or later with Python 3.10 or later and the Xcode Command Line Tools,
 run this from the root of your local Datamak clone. Use the
 [setup guide](../agents/setup.md) to register a project and install the agent skill.
+If DLite User is already running, right-click its **D** and choose **Quit DLite**
+before reinstalling, including when moving from an older checkout bundle.
 
 ```bash
 ./datamak_lite/menubar/launch.sh --role user
 ```
 
-The launcher builds and opens `tmp/datamak-menubar/Datamak Lite User.app`.
+The launcher installs and opens `~/Applications/Datamak Lite User.app`.
 Click the **D** in the Mac menu bar and confirm your registered project appears
 under **Projects**. To reopen the app later, double-click the bundle in Finder
-or run `open "tmp/datamak-menubar/Datamak Lite User.app"` from the checkout.
+or run `open "$HOME/Applications/Datamak Lite User.app"`.
 
 Hover over the DLite icon for a status summary. The icon turns green when a previously recorded simulation finishes successfully. Use **Hide** to dismiss the panel and keep DLite running. Right-click the icon to find **Quit DLite**. The app reloads the local catalog every minute. Click the dashboard’s refresh icon or press **⌘R** to reload it and fetch quotas for supported machines.
 
@@ -35,11 +37,28 @@ reported HPSS percentage when several projects are available.
 
 Use `./datamak_lite/menubar/launch.sh --window` to see your registered projects in a standalone window, or `./datamak_lite/menubar/launch.sh --demo` to explore a sample scheduler mismatch and storage records. Use `--build-only` to build the app without opening it. From the workspace root, reopen the dashboard with `open "tmp/datamak-menubar/Datamak Lite Dashboard.app"` or double-click it in Finder.
 
-Swift uses the installed toolchain’s default module cache outside the checkout.
+Swift stores its module cache under `tmp/datamak-menubar/module-cache/`.
 
 Drag the grip at the bottom of the menu bar panel to change its height.
 
 The prototype uses the project registry under `$DATAMAK_HOME` or `~/.datamak`. `DATAMAK_LITE_ROOT` selects the Datamak Lite checkout and `DATAMAK_PYTHON` selects the Python interpreter. The app reads local metadata and flags recorded running or queued activity for review when its last observation is missing or older than 24 hours.
+
+## Open at Login
+
+Right-click the **D** in the installed DLite User app and select **Open at
+Login**, then confirm **Enable**. A checkmark shows that macOS has enabled
+the setting. The app will open when you sign in, including after restarting
+the Mac. Select the menu item again to turn it off. If the menu shows
+**Open at Login (Approval Required)**, use **Login Items Settings…** to review
+it in System Settings.
+
+If you previously added DLite by hand, review **System Settings → General →
+Login Items & Extensions → Open at Login**. To switch to the app's own
+registration, remove the manually added DLite User entry first. An older entry
+may point to a bundle under a checkout's `tmp/datamak-menubar/`. If you prefer
+to manage startup in System Settings, keep a single entry pointing to
+`~/Applications/Datamak Lite User.app`. See the
+[Apple guide to login items](https://support.apple.com/guide/mac-help/open-items-automatically-when-you-log-in-mh15189/mac).
 
 ## Developer and User builds
 

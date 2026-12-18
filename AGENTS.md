@@ -10,11 +10,16 @@ Lite unless the user requests the full workflow system. Adapt and install
 `datamak_lite/skills/dlite/SKILL.md` in the assistant's supported skill location,
 using verified local paths and preserving any existing Datamak skill.
 
-As part of setup, suggest the exact persistent "Use Datamak Lite first" rule
-in that guide for the user's personalization or agent instructions. Explain
-where it would go; do not silently edit global instructions or preferences.
-Setup does not authorize launching jobs, copying large data, or changing
-existing simulation workflows.
+During setup, offer both persistent rules from section 4 of the guide and
+explain where they apply. For a macOS app installation, also offer Open at Login
+for DLite User. Treat these as independent choices and apply each authorized
+choice without asking again. A request to install the skill or open the app
+leaves both choices open unless the user specifies them.
+
+Follow the verification and handoff in section 6. Include the effective
+instruction file, the Mac app check, and the state of login registration as
+applicable. Report any pending choice, approval, or verification. Setup does not
+authorize launching jobs, copying large data, or changing simulation workflows.
 
 ## Scope
 

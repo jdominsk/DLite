@@ -135,6 +135,27 @@ def swap_bundles(left, right):
         raise OSError(error, os.strerror(error))
 
 
+def install_user_bundle(candidate, app):
+    if not user_bundle(bundle_info(candidate), window=False):
+        raise UpdateError("The built bundle does not match DLite User.")
+    command("/usr/bin/codesign", "--verify", "--strict", str(candidate), timeout=15)
+    with update_lock(app):
+        running = command(
+            "/usr/bin/osascript", "-l", "JavaScript", "-e",
+            'ObjC.import("AppKit"); '
+            '$.NSRunningApplication.runningApplicationsWithBundleIdentifier("org.datamak.lite.menubar.user").count',
+            timeout=15,
+        )
+        if running != "0":
+            raise UpdateError("Quit DLite User from its menu bar icon, then run the installer again.")
+        if app.is_symlink() or (app.exists() and not user_bundle(bundle_info(app), window=False)):
+            raise UpdateError(f"DLite User cannot replace the item already at {app}.")
+        if app.exists():
+            swap_bundles(app, candidate)
+        else:
+            candidate.rename(app)
+
+
 def stage_source(args, app, installed, newest):
     current = installed[REVISION]
     staged = staged_path(app, current)

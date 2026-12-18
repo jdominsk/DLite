@@ -35,6 +35,21 @@ if "$demo" && [[ "$role" == user ]]; then
     exit 2
 fi
 
+if [[ $(uname -s) != Darwin ]]; then
+    printf '%s\n' 'Build the DLite menu-bar app on a Mac with macOS 14 or later.' >&2
+    exit 1
+fi
+macos_version=$(/usr/bin/sw_vers -productVersion)
+if (( ${macos_version%%.*} < 14 )); then
+    printf '%s\n' 'The DLite menu-bar app requires macOS 14 or later.' >&2
+    exit 1
+fi
+if ! swift_compiler=$(/usr/bin/xcrun --find swiftc) ||
+   ! macos_sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path); then
+    printf '%s\n' 'Install the Xcode Command Line Tools with xcode-select --install, then run the launcher again.' >&2
+    exit 1
+fi
+
 source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repo=$(cd "$source_dir/../.." && pwd -P)
 build_dir="$repo/tmp/datamak-menubar"
@@ -73,15 +88,23 @@ if [[ "$role" == user ]]; then
 fi
 # User updaters and saved launch paths use the original bundle filenames.
 display_name=${app_name/Datamak Lite/DLite}
-app="$build_dir/$app_name.app"
-mkdir -p "$build_dir"
-staging_dir=$(mktemp -d "$build_dir/.build.XXXXXX")
+install_user=false
+destination=$build_dir
+if [[ "$role" == user ]] && ! "$window" && ! "$build_only"; then
+    install_user=true
+    destination="$HOME/Applications"
+fi
+mkdir -p "$destination" "$build_dir/module-cache"
+destination=$(cd "$destination" && pwd -P)
+app="$destination/$app_name.app"
+staging_dir=$(mktemp -d "$destination/.build.XXXXXX")
 trap 'rm -rf "$staging_dir"' EXIT
 staging_app="$staging_dir/$app_name.app"
 contents="$staging_app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 
-/usr/bin/swiftc -swift-version 5 -O -target "$(uname -m)-apple-macosx14.0" \
+"$swift_compiler" -sdk "$macos_sdk" -module-cache-path "$build_dir/module-cache" \
+    -swift-version 5 -O -target "$(uname -m)-apple-macosx14.0" \
     "$source_dir/DatamakMenuBar.swift" "$source_dir/Dashboard.swift" \
     "$source_dir/ArchiveQueue.swift" "$source_dir/AppUpdate.swift" \
     "$source_dir/RemoteQuota.swift" "$source_dir/StatusSync.swift" \
@@ -137,7 +160,23 @@ if [[ -n "${DATAMAK_HOME:-}" ]]; then
 fi
 
 /usr/bin/codesign --force --sign - "$staging_app"
-/usr/bin/ditto "$staging_app" "$app"
+if "$install_user"; then
+    "$python_path" -I -B - "$source_dir" "$staging_app" "$app" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from app_update import UpdateError, install_user_bundle
+
+try:
+    install_user_bundle(Path(sys.argv[2]), Path(sys.argv[3]))
+except (OSError, ValueError, subprocess.SubprocessError, UpdateError) as error:
+    sys.exit(f"Could not install DLite User: {error}")
+PY
+else
+    /usr/bin/ditto "$staging_app" "$app"
+fi
 printf '%s\n' "$app"
 if ! "$build_only"; then
     /usr/bin/open "$app"
