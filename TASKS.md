@@ -102,9 +102,11 @@ surrogate prediction from a GX input file (Task 4), MDSplus equilibrium import
   matching run in the recent-first feed.
 - [x] **Restart from the dashboard.** Reopen the same Datamak Lite bundle
   after a local rebuild, once the current app has quit.
-- [x] **Filter the Simulations feed.** Combine status with a project checklist,
-  code, machine, and last-updated dates. Keep a shared run visible when any
-  selected project contains it and show it only once.
+- [x] **Filter the Simulations feed.** Select **Warning** for runs needing
+  review. Combine the **Projects** and **HPC** checklists with code and
+  date filters under **Advanced**. Show shared runs once when any selected
+  project contains them. The three-machine demo verified single and multiple
+  HPC selections combined with status, project, and code filters.
 - [x] **Separate project browsing from simulation activity.** Browse each
   project's catalog by type and follow recorded links from runs to results.
   The Simulations tab sorts by record activity and checks supported active

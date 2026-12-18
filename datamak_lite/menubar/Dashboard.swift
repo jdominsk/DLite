@@ -133,7 +133,7 @@ struct SimulationFeedFilters {
     var dateThrough = Calendar.current.startOfDay(for: Date())
 
     var advancedCount: Int {
-        (codes == nil ? 0 : 1) + (machines == nil ? 0 : 1) + (useDateRange ? 1 : 0)
+        (codes == nil ? 0 : 1) + (useDateRange ? 1 : 0)
     }
 
     func includes(_ entry: SimulationEntry, calendar: Calendar = .current) -> Bool {
@@ -479,6 +479,7 @@ struct Dashboard: View {
     @DashboardState private var feedFilter: FeedFilter = .all
     @DashboardState private var feedFilters = SimulationFeedFilters()
     @DashboardState private var showingProjectFilter = false
+    @DashboardState private var showingMachineFilter = false
     @DashboardState private var showingAdvancedFilters = false
     @DashboardState private var simulationKind: String?
     @DashboardState private var simulationFilter: SimulationFilter = .all
@@ -507,7 +508,7 @@ struct Dashboard: View {
         case project(String), projectObjects(String, String), machine(String), archiveQueue, remoteSync
     }
     private enum FeedFilter: String, CaseIterable {
-        case all = "All", running = "Running", pending = "Pending", finished = "Finished", attention = "Needs attention"
+        case all = "All", running = "Running", pending = "Pending", finished = "Finished", attention = "Warning"
 
         func includes(_ simulation: ProjectSimulation) -> Bool {
             switch self {
@@ -991,41 +992,47 @@ struct Dashboard: View {
         let feed = snapshot.simulationFeed
         let projects = snapshot.projects.filter { !($0.simulations ?? []).isEmpty }
         let projectChoices = projects.map { ChecklistChoice(id: $0.uid, name: $0.name) }.sorted(by: ChecklistChoice.byName)
+        let machines = Set(feed.map(\.machine)).map { ChecklistChoice(id: $0, name: $0) }.sorted(by: ChecklistChoice.byName)
         let scopedFeed = feedFilters.projects.map { snapshot.simulationFeed(in: $0) } ?? feed
         let matching = scopedFeed.filter { feedFilter.includes($0.run) && feedFilters.includes($0) }
         let rows = snapshot.groupedSimulationFeed(matching, in: feedFilters.projects)
         let projectLabel = feedFilters.projects.map { "Projects (\($0.count.formatted()))" } ?? "Projects"
+        let hpcLabel = feedFilters.machines.map { "HPC (\($0.count.formatted()))" } ?? "HPC"
         let advancedLabel = feedFilters.advancedCount == 0 ? "Advanced" : "Advanced (\(feedFilters.advancedCount))"
         return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Picker("Status", selection: $feedFilter) {
                     ForEach(FeedFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .labelsHidden()
-                .frame(maxWidth: 123)
+                .frame(width: 90)
                 Button { showingProjectFilter.toggle() } label: {
                     Label(projectLabel, systemImage: "folder")
                 }
                 .help("Filter simulations by project")
                 .disabled(projectChoices.isEmpty)
                 .popover(isPresented: $showingProjectFilter, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionTitle("Projects")
-                        FilterChecklist(options: projectChoices, selected: $feedFilters.projects)
-                    }
-                    .padding(12)
-                    .frame(width: 335)
+                    filterChecklist("Projects", options: projectChoices, selected: $feedFilters.projects)
+                        .frame(width: 335)
                 }
+                Button(hpcLabel) { showingMachineFilter.toggle() }
+                    .help("Filter simulations by supercomputer")
+                    .disabled(machines.isEmpty)
+                    .popover(isPresented: $showingMachineFilter, arrowEdge: .bottom) {
+                        filterChecklist("Supercomputers", options: machines, selected: $feedFilters.machines)
+                            .frame(width: 250)
+                    }
                 Button { showingAdvancedFilters.toggle() } label: {
                     Label(advancedLabel, systemImage: "line.3.horizontal.decrease")
                 }
-                .help("Filter by code, machine, or the date the run was last updated")
+                .help("Filter by code or the date the run was last updated")
                 .popover(isPresented: $showingAdvancedFilters, arrowEdge: .bottom) {
                     advancedFilters(feed)
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 if !isDemo { remoteSyncButton.labelStyle(.iconOnly) }
             }
+            .controlSize(.small)
             if !newCompletions.isEmpty {
                 HStack {
                     Button {
@@ -1106,9 +1113,17 @@ struct Dashboard: View {
         }
     }
 
+    private func filterChecklist(_ title: String, options: [ChecklistChoice],
+                                 selected: Binding<Set<String>?>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(title)
+            FilterChecklist(options: options, selected: selected)
+        }
+        .padding(12)
+    }
+
     private func advancedFilters(_ feed: [SimulationEntry]) -> some View {
         let codes = Set(feed.map(\.code)).map { ChecklistChoice(id: $0, name: $0) }.sorted(by: ChecklistChoice.byName)
-        let machines = Set(feed.map(\.machine)).map { ChecklistChoice(id: $0, name: $0) }.sorted(by: ChecklistChoice.byName)
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -1117,7 +1132,6 @@ struct Dashboard: View {
                     if feedFilters.advancedCount > 0 {
                         Button("Reset") {
                             feedFilters.codes = nil
-                            feedFilters.machines = nil
                             feedFilters.useDateRange = false
                         }
                         .buttonStyle(.borderless)
@@ -1125,10 +1139,6 @@ struct Dashboard: View {
                 }
                 DisclosureGroup("Code · \(feedFilters.codes?.count.formatted() ?? "All")") {
                     FilterChecklist(options: codes, selected: $feedFilters.codes)
-                        .padding(.top, 6)
-                }
-                DisclosureGroup("Machine · \(feedFilters.machines?.count.formatted() ?? "All")") {
-                    FilterChecklist(options: machines, selected: $feedFilters.machines)
                         .padding(.top, 6)
                 }
                 Divider()

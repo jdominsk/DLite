@@ -24,7 +24,7 @@ Choose **Simulations** inside a project to filter its entries by status or type.
 
 ## Simulations
 
-Review recent runs across projects. Open **Projects** to select several projects, choose **Only** beside one project, or choose **All** to restore the full feed. Use **Advanced** to filter by code, machine, or update date. Use **Mark seen** to clear completion highlights.
+Review recent runs across projects. Choose **Warning** to see runs that need review. Use **Projects** and **HPC** to select projects and supercomputers. Choose **Only** beside one entry or **All** to clear that filter. Use **Advanced** to filter by code or update date. Use **Mark seen** to clear completion highlights.
 
 <img src="images/simulation-project-filter.png" width="469" alt="Simulations feed with the project filter open and one project selected">
 
