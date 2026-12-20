@@ -147,7 +147,9 @@ class AgentReadTests(unittest.TestCase):
             repo.upsert_entity(uid="legacy", name="Legacy", type="project")
             for i in range(14):
                 repo.upsert_entity(uid=str(i), name="Run", type="run", status=f"state_{i}")
-            repo.add_artifact(entity_uid="0", kind="input", path="x" * 17000)
+            # Exercise the JSON limit without passing a synthetic path to the OS.
+            with patch.object(Path, "exists", return_value=False):
+                repo.add_artifact(entity_uid="0", kind="input", path="x" * 17000)
         summary = self.cli("project-summary", profile)
         self.assertEqual(summary["scope"], "legacy")
         self.assertEqual(summary["simulations"], sum(summary["operational"].values()) + summary["operational_omitted"])
