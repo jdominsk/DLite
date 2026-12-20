@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "project_uid": "project_dlite_development",
+  "project_name": "DLite Development",
+  "project_type": "code_development",
+  "overview": "Design ideas, implementation revisions, and verification for Datamak Lite.",
+  "database": "../../datamak_data/dlite_development.sqlite",
+  "packet_roots": ["records"]
+}

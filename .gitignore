@@ -12,6 +12,8 @@ DatamakAndCo.code-workspace
 .vscode
 *.json
 !/examples/*.json
+!/dlite/development/project.json
+!/dlite/development/records/**/datamak_lite.json
 *.log
 *.csv
 *.xlsx

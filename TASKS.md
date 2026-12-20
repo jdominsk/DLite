@@ -61,6 +61,13 @@ This file is the prioritized engineering backlog and working upgrade log for the
   DLite initially met 35 of 48 checks. Four integrity issues and three project
   selection issues accounted for the remaining checks.
 
+- [ ] **Archive referenced data and update DLite paths.** Let a project opt
+  into archiving selected data. After verification, update the existing
+  records to point at the archive while keeping the live DLite catalog and
+  its provenance graph in place. Start with one Perlmutter GX project and
+  validate receipt import, refresh, and restore before scheduling transfers.
+  [Feature design](docs/design/archive_referenced_data.md)
+
 - [x] **Show code development stages in the DLite app.** Group development
   records under Code development and show each change’s recorded stage.
   The snapshot test covers all five stages and the category fallback.

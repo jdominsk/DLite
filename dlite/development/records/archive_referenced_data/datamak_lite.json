@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "root_uid": "dlite_change_archive_referenced_data",
+  "entities": [
+    {
+      "uid": "dlite_component_storage_archives",
+      "type": "development_component",
+      "name": "Storage and Archives",
+      "status": "active"
+    },
+    {
+      "uid": "dlite_change_archive_referenced_data",
+      "type": "development_change",
+      "name": "Archive referenced data and update DLite paths",
+      "status": "idea",
+      "description": "Keep the live DLite project catalog in place and update existing entity and artifact paths after archive verification. Preserve identities, provenance, and import matching. Pilot a Perlmutter GX archive through receipt import, refresh, and restore."
+    }
+  ],
+  "relations": [
+    {
+      "source_uid": "dlite_component_storage_archives",
+      "relation_type": "member_of",
+      "target_uid": "project_dlite_development",
+      "metadata": {"external_target": true}
+    },
+    {
+      "source_uid": "dlite_change_archive_referenced_data",
+      "relation_type": "member_of",
+      "target_uid": "dlite_component_storage_archives"
+    },
+    {
+      "source_uid": "dlite_change_archive_referenced_data",
+      "relation_type": "member_of",
+      "target_uid": "project_dlite_development",
+      "metadata": {"external_target": true}
+    }
+  ],
+  "artifacts": [
+    {
+      "entity_uid": "dlite_change_archive_referenced_data",
+      "kind": "design_document",
+      "path": "../../../../docs/design/archive_referenced_data.md",
+      "format": "markdown"
+    }
+  ]
+}
