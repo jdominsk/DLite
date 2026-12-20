@@ -13,6 +13,12 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Reconcile verified pool finishes hidden by later catalog edits.**
+  The [status check](docs/ARCHITECTURE.md#remote-observations-and-attempts)
+  can recover a prepared simulation's completion from two agreeing worker
+  checks. Regression tests cover conflicting attempts, checkpoint protection,
+  stale checks, repeat observations and the three dashboard dates.
+
 - [x] **Separate simulation activity, status checks and database changes.**
   The simulation feed, pool dates and date filters use execution evidence.
   The [timestamp reader](dlite/core/simulation_times.py) also handles

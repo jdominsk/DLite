@@ -14,6 +14,7 @@ from dlite.core.attempt_history import progress_fields, record_attempt
 from dlite.core.repository import LiteRepository
 from dlite.core.simulation_times import execution_event
 from dlite.core.restart import PROGRESS_FIELDS, attempt_changed, attempt_id, prepare_run_update
+from dlite.core.timing_evidence import corroborates_pool_finish
 
 if __package__:
     from .snapshot import (FOLLOW_UP_AFTER, RUN_TYPES, STATUS_SYNC_OBSERVATION, ReadOnlyRepository,
@@ -172,7 +173,7 @@ def _scoped_matches(
 
 def _effective_observation(
     row: sqlite3.Row, metadata: dict[str, Any], remote: dict[str, Any], now: datetime,
-    *, worker_report: bool = False,
+    *, conn: sqlite3.Connection, case: CaseSync, worker_report: bool = False,
 ) -> tuple[str, dict[str, Any]] | None:
     raw_status = remote.get("status")
     raw_status = raw_status.strip().upper() if isinstance(raw_status, str) else ""
@@ -247,8 +248,17 @@ def _effective_observation(
             and started_at and status_at and started_at <= status_at
             and (not last_confirmed or status_at > last_confirmed)
         )
-        if not transition_at or (local_at and transition_at <= local_at and not accounted_stop):
+        if not transition_at:
             return None
+        if local_at and transition_at <= local_at and not accounted_stop:
+            # A later catalog edit can mask a completed, never-monitored pool run.
+            # Only two matching worker checks can override that edit.
+            if not (current_key == "PREPARED" and status == "SUCCESS" and not last_confirmed
+                    and remote.get("pool_path") and not remote.get("source")
+                    and case.case_id and case.case_id == remote.get("case_id")
+                    and case.run_dir and case.run_dir == remote.get("run_dir")
+                    and corroborates_pool_finish(conn, row, metadata, remote)):
+                return None
     elif previous and status_at and status_at < (utc_stamp(previous.get("status_at")) or ""):
         return None
 
@@ -329,7 +339,8 @@ def preview_status_sync(
             row = rows.get(uid)
             if not _eligible_row(row, case) or (metadata := _metadata(row)) is None:
                 continue
-            result = _effective_observation(row, metadata, remote, now, worker_report=uid in worker_uids)
+            result = _effective_observation(row, metadata, remote, now, conn=repo.conn, case=case,
+                                            worker_report=uid in worker_uids)
             if result is None:
                 continue
             status, evidence = result
@@ -410,7 +421,7 @@ def apply_status_sync(
                 continue
             if (metadata := _metadata(row)) is None:
                 continue
-            result = _effective_observation(row, metadata, remote, now)
+            result = _effective_observation(row, metadata, remote, now, conn=conn, case=case)
             if result is None:
                 continue
             status, evidence = result

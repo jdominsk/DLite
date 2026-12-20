@@ -4,11 +4,12 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
+import re
 import sqlite3
 
-from .project_metadata import latest, utc_stamp
-from .restart import attempt_id
-from .run_evidence import RUN_TYPES, current_job_id, object_json
+from .project_metadata import OBSERVATION_TIMES, STATUS_SYNC_OBSERVATION, latest, record, utc_stamp
+from .restart import ATTEMPT_FIELDS, attempt_id
+from .run_evidence import RUN_TYPES, current_job_id, object_json, recorded_job_id
 from .simulation_times import same_execution
 
 
@@ -83,6 +84,59 @@ def record_timing(conn: sqlite3.Connection, row: sqlite3.Row, evidence: TimingEv
         SELECT ?, 'simulation_timing', ? WHERE NOT EXISTS (
             SELECT 1 FROM event WHERE entity_id=? AND event_type='simulation_timing' AND metadata_json=?
         )""", (row["id"], serialized, row["id"], serialized)).rowcount == 1
+
+
+_RUN_EVIDENCE = {
+    *ATTEMPT_FIELDS, *OBSERVATION_TIMES, STATUS_SYNC_OBSERVATION, "status_review", "status_disposition",
+    "execution", "submitted_at", "submitted_at_utc", "started_at_utc", "finished_at", "finished_at_utc",
+    "start_time_utc", "last_attempt_start_utc", "last_attempt_end_utc", "progress_at", "status_at",
+    "last_status_check", "remote_status_checked_at",
+}
+
+
+def corroborates_pool_finish(
+    conn: sqlite3.Connection, row: sqlite3.Row, metadata: dict, remote: dict,
+) -> bool:
+    """Require a prior worker end for the same previously untracked execution."""
+    start = utc_stamp(remote.get("started_at"))
+    end = utc_stamp(remote.get("finished_at"))
+    checked = utc_stamp(remote.get("observed_at"))
+    created = utc_stamp(row["created_at"], sqlite=True)
+    edited = utc_stamp(row["updated_at"], sqlite=True)
+    attempt = attempt_id(remote)
+    if not (created and start and end and edited and checked and created <= start <= end <= edited < checked):
+        return False
+    if (not re.fullmatch(r"[1-9][0-9]*", attempt or "")
+            or remote.get("status_time_source") == "updated_at" or utc_stamp(remote.get("status_at")) != end
+            or type(remote.get("exit_code")) is not int or remote["exit_code"] != 0
+            or remote.get("job_state") or remote.get("stop_reason")):
+        return False
+    # Preparing another run can reuse the very same pool ID and directory.
+    scheduler = record(metadata.get("scheduler"))
+    if (recorded_job_id(metadata, row["status"]) or any(metadata.get(k) is not None for k in _RUN_EVIDENCE)
+            or any(scheduler.get(k) is not None for k in ("job_state", "checked_at", "pbs_record_checked_at"))):
+        return False
+    for key in ("prepared_at", "prepared_at_utc"):
+        if key in metadata and not created <= (utc_stamp(metadata[key], sqlite=True) or "") <= start:
+            return False
+
+    # Read again under the apply lock. Events can change without bumping the entity version.
+    confirmed = False
+    for kind, raw in conn.execute(
+        """SELECT event_type, metadata_json FROM event WHERE entity_id=?
+           AND event_type IN ('simulation_timing', 'remote_attempt', 'checkpoint_superseded')""", (row["id"],)
+    ):
+        saved = object_json(raw)
+        if (kind != "simulation_timing" or not _matches(row, metadata, saved)
+                or saved.get("source") != "worker_end" or saved.get("source_path") != remote["pool_path"]
+                or saved.get("case_id") != remote["case_id"] or attempt_id(saved) != attempt
+                or saved.get("job_id") != remote.get("job_id") or utc_stamp(saved.get("activity_at")) != end):
+            return False
+        seen = utc_stamp(saved.get("observed_at"))
+        if not seen or seen >= checked:
+            return False
+        confirmed |= seen > edited
+    return confirmed
 
 
 def recovered_times(conn: sqlite3.Connection, rows: dict, metadata: dict) -> dict[int, dict]:

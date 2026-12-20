@@ -166,6 +166,15 @@ confirmation can produce a temporary warning. Only verified evidence passes
 through the [status update](../dlite/menubar/status_sync_apply.py), which
 rechecks local row versions and timestamps before applying changes.
 
+When a pool finish predates a catalog edit, a `prepared` simulation can
+advance to `SUCCESS` only if two checks after that edit agree. The saved
+`worker_end` event and a fresh pool read must match the pool, case, run
+directory, numeric attempt, job identity and finish time. The worker must
+report a start after registration and exit code zero. Evidence of another
+attempt, a checkpoint, a local status review or a later preparation blocks
+the correction. Apply checks the events again inside the transaction.
+The worker finish remains the activity date.
+
 The [attempt recorder](../dlite/core/attempt_history.py) maintains one
 `remote_attempt` event per observed execution identified by attempt, job
 or start time in the same transaction as the status update. Repeated polls

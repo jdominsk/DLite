@@ -14,6 +14,7 @@ from dlite.core.entity_evidence import entity_evidence
 from dlite.core.packet import import_packet
 from dlite.core.project_read import CatalogSource
 from dlite.core.repository import LiteRepository
+from dlite.core.timing_evidence import TimingEvidence, record_timing
 from dlite.core.user_config import save_user_index
 from dlite.menubar import snapshot, status_sync
 from dlite.menubar.status_sync_apply import apply_status_sync, preview_status_sync
@@ -61,6 +62,72 @@ class AttemptHistoryTests(unittest.TestCase):
 
     def read(self):
         return entity_evidence(self.source, "sim", "restart")
+
+    def historical_finish(self):
+        with LiteRepository(self.db) as repo, repo.conn as conn:
+            conn.execute("""UPDATE entity SET created_at=datetime(?, '-5 days'),
+                            updated_at=datetime(?, '-1 day') WHERE uid='sim'""", (self.stamp(0), self.stamp(0)))
+        end = self.stamp(-2 * 86400)
+        return self.remote(0, status="SUCCESS", started_at=self.stamp(-2 * 86400 - 60), finished_at=end,
+                           status_at=end, job_id=None, job_state=None, exit_code=0)
+
+    def save_end(self, finish, **changes):
+        fields = {"source": "worker_end", "source_path": finish["pool_path"], "case_id": "a",
+                  "activity_at": finish["finished_at"], "observed_at": self.stamp(-60), "attempt_id": "1"}
+        with LiteRepository(self.db) as repo, repo.conn as conn:
+            conn.execute("BEGIN")
+            record_timing(conn, repo.get_entity("sim"), TimingEvidence(**{**fields, **changes}))
+
+    def test_rechecked_pool_finish_can_precede_a_catalog_edit(self):
+        finish = self.historical_finish()
+        plan = resolve_plan("study", self.config)
+        self.assertIsNone(preview_status_sync(plan, [finish])["preview"])
+        self.save_end(finish, observed_at=self.stamp(-100000))
+        self.assertIsNone(preview_status_sync(plan, [finish])["preview"])
+        self.save_end(finish)
+        self.save(finish)
+        attempt, = self.read()["attempts"]
+        self.assertEqual((attempt["status"], attempt["started_at"], attempt["finished_at"], attempt["exit_code"]),
+                         ("SUCCESS", finish["started_at"], finish["finished_at"], 0))
+        project, = snapshot.local_snapshot(self.base, self.config)["projects"]
+        details = project["simulations"][0]["details"]
+        self.assertEqual(details["activity_at"], finish["finished_at"])
+        self.assertEqual(details["observed_at"], finish["observed_at"])
+        self.assertGreater(details["updated_at"], details["activity_at"])
+        self.assertIsNone(preview_status_sync(resolve_plan("study", self.config), [finish])["preview"])
+
+    def test_catalog_edit_still_protects_ambiguous_completions_and_newer_work(self):
+        finish = self.historical_finish()
+        self.save_end(finish)
+        plan = resolve_plan("study", self.config)
+        for change in ({"exit_code": 1}, {"exit_code": None}, {"status_time_source": "updated_at"},
+                       {"job_id": "500"}, {"attempt_id": 2}, {"case_id": None}, {"run_dir": None},
+                       {"started_at": None}, {"finished_at": None}, {"status": "CRASHED"},
+                       {"observed_at": self.stamp(-60)}, {"status_at": self.stamp(-100000)},
+                       {"finished_at": self.stamp(-100000), "status_at": self.stamp(-100000)}):
+            with self.subTest(change=change):
+                self.assertIsNone(preview_status_sync(plan, [{**finish, **change}])["preview"])
+        with LiteRepository(self.db) as repo:
+            original = json.loads(repo.get_entity("sim")["metadata_json"])
+            for fields in ({"checkpoint_path": "/saved"}, {"attempt_id": 2}, {"status_review": {}},
+                           {"prepared_at": self.stamp(-300)}, {"status_observed_at": self.stamp(-200)},
+                           {"start_time_utc": self.stamp(-100)}, {"scheduler": {"job_state": "PENDING"}},
+                           {"scheduler": {"current_job_id": "201"}}):
+                with self.subTest(fields=fields):
+                    with repo.conn as conn:
+                        conn.execute("UPDATE entity SET metadata_json=? WHERE uid='sim'", (json.dumps(original | fields),))
+                    self.assertIsNone(preview_status_sync(resolve_plan("study", self.config), [finish])["preview"])
+
+    def test_conflicting_receipt_between_preview_and_apply_blocks_old_success(self):
+        finish = self.historical_finish()
+        self.save_end(finish)
+        plan = resolve_plan("study", self.config)
+        preview = preview_status_sync(plan, [finish])["preview"]
+        self.save_end(finish, attempt_id="2", activity_at=self.stamp(-500))
+        saved = apply_status_sync(plan, preview, config_dir=self.config)
+        self.assertEqual((saved["recorded"], saved["skipped"]), (0, 1))
+        with LiteRepository(self.db) as repo:
+            self.assertEqual(repo.get_entity("sim")["status"], "prepared")
 
     def test_hourly_check_exposes_worker_warning_then_records_finish_and_stops_polling(self):
         args = SimpleNamespace(action="poll", source="database", project_uid="study", config_dir=self.config)
