@@ -121,21 +121,31 @@ def entity_location(row: sqlite3.Row, metadata: dict[str, Any]) -> tuple[str | N
     return remote_location(metadata.get("remote_path") or metadata.get("remote_root") or row["path"], metadata)
 
 
-def recorded_job_id(metadata: dict[str, Any], status: str) -> str | None:
-    scheduler = record(metadata.get("scheduler"))
-    remote = record(metadata.get(STATUS_SYNC_OBSERVATION))
-    values = (
-        remote.get("job_id") if remote.get("local_status") == status else None,
-        scheduler.get("current_job_id"), metadata.get("slurm_job_id"), metadata.get("pbs_job_id"),
-        metadata.get("job_id"), scheduler.get("job_id"), scheduler.get("last_job_id"),
-        metadata.get("last_slurm_job_id"),
-    )
+def _first_job_id(*values: Any) -> str | None:
     for value in values:
         if type(value) is int and value > 0:
             return str(value)
         if isinstance(value, str) and value.strip().casefold() not in {"", "0", "none", "unknown", "null", "-"}:
             return value.strip()
     return None
+
+
+def current_job_id(metadata: dict[str, Any], status: str) -> str | None:
+    """A last-job hint alone cannot establish a new attempt."""
+    scheduler = record(metadata.get("scheduler"))
+    remote = record(metadata.get(STATUS_SYNC_OBSERVATION))
+    return _first_job_id(
+        remote.get("job_id") if remote.get("local_status") == status else None,
+        scheduler.get("current_job_id"), metadata.get("slurm_job_id"), metadata.get("pbs_job_id"),
+        metadata.get("job_id"), scheduler.get("job_id"),
+    )
+
+
+def recorded_job_id(metadata: dict[str, Any], status: str) -> str | None:
+    return current_job_id(metadata, status) or _first_job_id(
+        record(metadata.get(STATUS_SYNC_OBSERVATION)).get("last_job_id"),
+        record(metadata.get("scheduler")).get("last_job_id"), metadata.get("last_slurm_job_id"),
+    )
 
 
 def directory_fingerprint(metadata: dict[str, Any]) -> str | None:

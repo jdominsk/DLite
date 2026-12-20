@@ -32,7 +32,7 @@ class LiteRepository:
     def __exit__(self, *_exc: object) -> None:
         self.close()
 
-    def _upsert(self, table: str, key: dict[str, Any], values: dict[str, Any]) -> int:
+    def _upsert(self, table: str, key: dict[str, Any], values: dict[str, Any], *, preserve_existing: bool = False) -> int:
         """Keep the row ID and skip writes, including AUTOINCREMENT, on replay.
 
         Table and column names come only from the fixed helpers below. Bind
@@ -52,7 +52,7 @@ class LiteRepository:
                     f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", tuple(fields.values())
                 )
                 return int(cursor.lastrowid)
-            if any(row[column] != value for column, value in values.items()):
+            if not preserve_existing and any(row[column] != value for column, value in values.items()):
                 assignments = ", ".join(f"{column}=?" for column in values)
                 if table == "entity":
                     assignments += ", updated_at=datetime('now')"
@@ -166,11 +166,12 @@ class LiteRepository:
         target_uid: str,
         note: str = "",
         metadata: dict[str, Any] | None = None,
+        preserve_existing: bool = False,
     ) -> int:
         return self._upsert("relation", {
             "source_entity_id": self.get_entity(source_uid)["id"],
             "relation_type": relation_type, "target_entity_id": self.get_entity(target_uid)["id"],
-        }, {"note": note, "metadata_json": _json(metadata)})
+        }, {"note": note, "metadata_json": _json(metadata)}, preserve_existing=preserve_existing)
 
     def outgoing_relations(self, entity_id: int) -> list[sqlite3.Row]:
         return list(
@@ -209,6 +210,7 @@ class LiteRepository:
         format: str | None = None,
         description: str = "",
         metadata: dict[str, Any] | None = None,
+        preserve_existing: bool = False,
     ) -> int:
         file_path = Path(path).expanduser()
         stat = file_path.stat() if file_path.exists() else None
@@ -218,7 +220,7 @@ class LiteRepository:
         }, {
             "format": format, "description": description, "exists_on_disk": int(stat is not None),
             "size_bytes": stat.st_size if stat else None, "mtime": mtime, "metadata_json": _json(metadata),
-        })
+        }, preserve_existing=preserve_existing)
 
     def artifacts_for_entity(self, entity_id: int) -> list[sqlite3.Row]:
         return list(self.conn.execute("SELECT * FROM artifact WHERE entity_id=? ORDER BY kind, path", (entity_id,)))
@@ -232,10 +234,12 @@ class LiteRepository:
         unit: str | None = None,
         context: dict[str, Any] | None = None,
         source_artifact_id: int | None = None,
+        preserve_existing: bool = False,
     ) -> int:
         return self._upsert("metric", {
             "entity_id": self.get_entity(entity_uid)["id"], "name": name, "context_json": _json(context),
-        }, {"value": value, "unit": unit, "source_artifact_id": source_artifact_id})
+        }, {"value": value, "unit": unit, "source_artifact_id": source_artifact_id},
+            preserve_existing=preserve_existing)
 
     def metrics_for_entity(self, entity_id: int) -> list[sqlite3.Row]:
         return list(self.conn.execute("SELECT * FROM metric WHERE entity_id=? ORDER BY name", (entity_id,)))

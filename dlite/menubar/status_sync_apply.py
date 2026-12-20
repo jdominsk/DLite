@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dlite.core.repository import LiteRepository
+from dlite.core.restart import prepare_run_update
 
 if __package__:
     from .snapshot import (FOLLOW_UP_AFTER, RUN_TYPES, STATUS_SYNC_OBSERVATION, ReadOnlyRepository,
@@ -346,7 +347,17 @@ def apply_status_sync(
             if result is None:
                 continue
             status, evidence = result
-            metadata[STATUS_SYNC_OBSERVATION] = {**evidence, "local_status": status}
+            # A terminal check may omit the job. Keep its earlier ID as a
+            # historical hint only, never as a verified current assignment.
+            prior = metadata.get(STATUS_SYNC_OBSERVATION) or {}
+            if not evidence.get("job_id") and prior.get("local_status") == row["status"]:
+                last = prior.get("job_id") or prior.get("last_job_id")
+                if last:
+                    evidence["last_job_id"] = last
+            update = {STATUS_SYNC_OBSERVATION: {**evidence, "local_status": status}}
+            if row["type"] in RUN_TYPES:
+                prepare_run_update(conn, row, metadata, update, status)
+            metadata.update(update)
             conn.execute(
                 "UPDATE entity SET status = ?, metadata_json = ?, updated_at = datetime('now') WHERE id = ?",
                 (status, json.dumps(metadata, sort_keys=True), row["id"]),

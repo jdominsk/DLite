@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from pathlib import Path
 from typing import Any
 
 from .db import migrate_project_entities, write_transaction
-from .project_metadata import OBSERVATION_TIMES, STATUS_SYNC_OBSERVATION, normalize_project_fields, observation
+from .project_metadata import OBSERVATION_TIMES, STATUS_SYNC_OBSERVATION, normalize_project_fields, observation, utc_stamp
 from .repository import LiteRepository
+from .restart import ATTEMPT_FIELDS, CHECKPOINT_FIELDS, newer_matching_progress, prepare_run_update
+from .run_evidence import RUN_TYPES
 from .validate import (
     PACKET_SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, format_issues, has_errors, validate_packet_data,
 )
@@ -41,9 +44,11 @@ def import_packet(repo: LiteRepository, packet_path: str | Path, *, remote: bool
     with write_transaction(repo.conn):
         migrate_project_entities(repo.conn)
         _check_targets(repo, packet)
+        protected = set()
         for entity in packet["entities"]:
-            _import_entity(repo, entity, packet["schema_version"], path.parent)
-        _import_details(repo, packet, path.parent)
+            if _import_entity(repo, entity, packet["schema_version"], path.parent):
+                protected.add(entity["uid"])
+        _import_details(repo, packet, path.parent, protected)
     return packet.get("root_uid") or packet["entities"][0]["uid"]
 
 
@@ -67,18 +72,62 @@ def _check_targets(repo: LiteRepository, packet: dict[str, Any]) -> None:
 def _keep_observation(previous: dict, incoming: dict, old_status: str, status: str) -> bool:
     if STATUS_SYNC_OBSERVATION in previous or _REVIEW_FIELDS.intersection(previous):
         return True
-    old_status, status = old_status.strip().casefold(), status.strip().casefold()
-    if status in {"unknown", "planned", "prepared"} and old_status not in {"unknown", "planned", "prepared"}:
+    preliminary = {"unknown", "planned", "prepared"}
+    if status.strip().casefold() in preliminary and old_status.strip().casefold() not in preliminary:
         return True
     if not _OBSERVATION_FIELDS.intersection(previous):
         return False
-    prior_time = observation(previous)
+    prior_time = observation(previous, status=old_status)
+    stamp = observation(incoming, status=status)
+    if "last_progress_check_utc" in incoming:
+        # A progress check cannot make a separately dated scheduler record newer.
+        scheduler = {k: v for k, v in incoming.items() if k != "last_progress_check_utc"}
+        stamp = observation(scheduler, status=status) or stamp
     if prior_time:
-        return (observation(incoming) or "") <= prior_time
-    return status in {"unknown", "planned", "prepared"} and not observation(incoming)
+        return (stamp or "") <= prior_time
+    return status.strip().casefold() in preliminary and not stamp
 
 
-def _import_entity(repo: LiteRepository, entity: dict[str, Any], version: int, packet_dir: Path) -> None:
+def _merge_observation(
+    repo: LiteRepository, old: sqlite3.Row, previous: dict, incoming: dict, status: str,
+) -> tuple[str, bool]:
+    """Reconcile status and restart evidence before the ordinary metadata merge."""
+    is_run = old["type"] in RUN_TYPES
+    if _keep_observation(previous, incoming, old["status"], status):
+        progress = newer_matching_progress(previous, incoming, old["status"], status) if is_run else None
+        for key in _OBSERVATION_FIELDS | _REVIEW_FIELDS:
+            incoming.pop(key, None)
+        if not is_run:
+            return old["status"], False
+        for key in (ATTEMPT_FIELDS - CHECKPOINT_FIELDS if progress else ATTEMPT_FIELDS):
+            incoming.pop(key, None)
+        if not progress:
+            return old["status"], True
+        incoming["last_progress_check_utc"] = progress
+        status = old["status"]
+    elif status.strip().casefold() == "unknown":
+        status = old["status"]
+    if not is_run:
+        return status, False
+
+    # A fresh status check can carry old checkpoint evidence.
+    protected = False
+    if "last_progress_check_utc" in incoming:
+        stamp = utc_stamp(incoming["last_progress_check_utc"])
+        prior = utc_stamp(previous.get("last_progress_check_utc")) or observation(previous, status=old["status"])
+        if not stamp or (prior and stamp <= prior):
+            protected = True
+            # A stale checkpoint's attempt ID can otherwise displace the current
+            # attempt even after its path and step have been rejected.
+            stale_fields = ATTEMPT_FIELDS if CHECKPOINT_FIELDS.intersection(incoming) else {"last_progress_check_utc"}
+            for key in stale_fields:
+                incoming.pop(key, None)
+    prepare_run_update(repo.conn, old, previous, incoming, status)
+    return status, protected
+
+
+def _import_entity(repo: LiteRepository, entity: dict[str, Any], version: int, packet_dir: Path) -> bool:
+    """Apply the entity and signal whether matching restart details are protected."""
     uid, kind = entity["uid"], entity["type"]
     if version == 1 and kind == "project":
         kind = "project_group"
@@ -89,6 +138,7 @@ def _import_entity(repo: LiteRepository, entity: dict[str, Any], version: int, p
     scientific = entity.get("scientific_status") or "candidate"
     description = entity.get("description") or ""
     metadata = normalize_project_fields(entity.get("metadata", {}))
+    protected = False
     old = repo.conn.execute("SELECT * FROM entity WHERE uid=?", (uid,)).fetchone()
     if old is not None:
         if old["type"] != kind:
@@ -100,12 +150,7 @@ def _import_entity(repo: LiteRepository, entity: dict[str, Any], version: int, p
         previous = json.loads(old["metadata_json"])
         if not isinstance(previous, dict):
             raise ValueError(f"Stored metadata for {uid!r} must be an object.")
-        if _keep_observation(previous, metadata, old["status"], status):
-            status = old["status"]
-            for key in _OBSERVATION_FIELDS | _REVIEW_FIELDS:
-                metadata.pop(key, None)
-        elif status.strip().casefold() == "unknown":
-            status = old["status"]
+        status, protected = _merge_observation(repo, old, previous, metadata, status)
         metadata = {**previous, **metadata}
         if scientific.strip().casefold() in {"candidate", "unknown"}:
             scientific = old["scientific_status"]
@@ -114,9 +159,15 @@ def _import_entity(repo: LiteRepository, entity: dict[str, Any], version: int, p
                              f"{old['scientific_status']!r} and {scientific!r}.")
     repo.upsert_entity(uid=uid, type=kind, name=entity["name"], path=path, status=status,
                        scientific_status=scientific, description=description, metadata=metadata)
+    return protected
 
 
-def _import_details(repo: LiteRepository, packet: dict[str, Any], packet_dir: Path) -> None:
+def _restart_detail(name: str) -> bool:
+    name = name.casefold()
+    return "restart" in name or "checkpoint" in name or name == "saved_step"
+
+
+def _import_details(repo: LiteRepository, packet: dict[str, Any], packet_dir: Path, protected: set[str]) -> None:
     for relation in packet.get("relations", []):
         relation_id = repo.add_relation(
             source_uid=relation["source_uid"],
@@ -124,6 +175,7 @@ def _import_details(repo: LiteRepository, packet: dict[str, Any], packet_dir: Pa
             target_uid=relation["target_uid"],
             note=relation.get("note", ""),
             metadata=relation.get("metadata", {}),
+            preserve_existing=relation["source_uid"] in protected and _restart_detail(relation["relation_type"]),
         )
         if relation.get("note_markdown"):
             repo.add_note(
@@ -141,6 +193,7 @@ def _import_details(repo: LiteRepository, packet: dict[str, Any], packet_dir: Pa
             format=artifact.get("format"),
             description=artifact.get("description", ""),
             metadata=artifact.get("metadata", {}),
+            preserve_existing=artifact["entity_uid"] in protected and _restart_detail(artifact["kind"]),
         )
 
     for metric in packet.get("metrics", []):
@@ -150,6 +203,7 @@ def _import_details(repo: LiteRepository, packet: dict[str, Any], packet_dir: Pa
             value=metric.get("value"),
             unit=metric.get("unit"),
             context=metric.get("context", {}),
+            preserve_existing=metric["entity_uid"] in protected and _restart_detail(metric["name"]),
         )
 
     for note in packet.get("notes", []):

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from dlite.core.repository import LiteRepository
+from dlite.core.run_evidence import current_job_id, recorded_job_id
 from dlite.core.user_config import save_user_index
 from dlite.menubar.snapshot import STATUS_SYNC_OBSERVATION, observation, run_state
 from dlite.menubar.status_sync import run
@@ -114,6 +115,50 @@ class MenuBarStatusSyncTest(unittest.TestCase):
         restarting = preview_status_sync(plan, [self.remote(status="RESTART")])
         self.assertEqual("RESTART", restarting["changes"][0]["status"])
         self.assertEqual("pending", run_state("RESTART"))
+
+    def test_verified_job_change_preserves_the_old_checkpoint_only_in_history(self) -> None:
+        with LiteRepository(self.db) as repo, repo.conn as conn:
+            for case in ("case_a", "case_a2"):
+                metadata = {"case_id": case, "scheduler": {"current_job_id": "111"},
+                            "attempt_id": "A", "saved_step": 120, "checkpoint_path": "/old/restart"}
+                conn.execute("UPDATE entity SET status='RUNNING', metadata_json=? WHERE uid=?",
+                             (json.dumps(metadata), case))
+        plan = self.plan()
+        observations = [self.remote(case, status="RUNNING", job_id=job, job_state="RUNNING")
+                        for case, job in (("case_a", "222"), ("case_a2", "111"))]
+        result = preview_status_sync(plan, observations)
+        self.assertEqual(result["changes"], [])
+        applied = apply_status_sync(plan, result["preview"], config_dir=self.config)
+        self.assertEqual(applied["recorded"], 2)
+        with LiteRepository(self.db) as repo:
+            row = repo.get_entity("case_a")
+            changed = json.loads(row["metadata_json"])
+            self.assertEqual(changed[STATUS_SYNC_OBSERVATION]["job_id"], "222")
+            self.assertTrue({"attempt_id", "saved_step", "checkpoint_path"}.isdisjoint(changed))
+            self.assertEqual(json.loads(repo.get_entity("case_a2")["metadata_json"])["saved_step"], 120)
+            event, = repo.conn.execute("SELECT * FROM event WHERE event_type='checkpoint_superseded'")
+            self.assertEqual(event["entity_id"], row["id"])
+            previous = json.loads(event["metadata_json"])
+            self.assertEqual((previous["job_id"], previous["saved_step"]), ("111", 120))
+            self.assertEqual(repo.artifacts_for_entity(row["id"])[0]["path"], "outputs/history.nc")
+
+    def test_terminal_check_without_job_retains_only_a_historical_id(self) -> None:
+        with LiteRepository(self.db) as repo, repo.conn as conn:
+            metadata = {"case_id": "case_a", "checkpoint_path": "/run/restart", "saved_step": 120,
+                        STATUS_SYNC_OBSERVATION: {"local_status": "RUNNING", "job_id": "111",
+                                                  "observed_at": self.old.isoformat()}}
+            conn.execute("UPDATE entity SET status='RUNNING', metadata_json=? WHERE uid='case_a'",
+                         (json.dumps(metadata),))
+        plan = self.plan()
+        result = preview_status_sync(plan, [self.remote()])
+        applied = apply_status_sync(plan, result["preview"], config_dir=self.config)
+        self.assertEqual(applied["recorded"], 1)
+        with LiteRepository(self.db) as repo:
+            row = repo.get_entity("case_a")
+            metadata = json.loads(row["metadata_json"])
+            self.assertIsNone(current_job_id(metadata, row["status"]))
+            self.assertEqual(recorded_job_id(metadata, row["status"]), "111")
+            self.assertEqual(metadata["saved_step"], 120)
 
     def test_apply_rechecks_concurrent_metadata_and_pool_membership(self) -> None:
         plan = self.plan()

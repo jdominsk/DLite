@@ -120,6 +120,21 @@ review fields, including a reopened review. For other timestamped scheduler
 observations, only newer evidence can supersede the recorded status and job.
 The status vocabulary and database schema are unchanged.
 
+The [restart helper](../dlite/core/restart.py) keeps a run's checkpoint path
+and saved step with the job and attempt that produced them. A status check
+for the same attempt preserves progress. A different job or attempt starts
+without inherited progress. When a path or step changes on its own, the
+other field becomes unknown. Before replacing a checkpoint, DLite records
+the previous evidence in a `checkpoint_superseded` event in the same
+transaction as the packet import or dashboard sync.
+
+A newer scheduler check cannot promote separately dated stale progress.
+A protected dashboard status can receive newer checkpoint evidence if the
+packet identifies the same job or attempt and neither ID conflicts. Rejected
+updates preserve matching restart artifacts, metrics and links while allowing
+distinct historical records. These rules do not reconstruct previously mixed
+records or establish the order of two undated reports.
+
 ## Allocation-local SQLite pool runtime
 
 The [pool runtime](../dlite/core/pool_runtime.py) provides reusable state transitions

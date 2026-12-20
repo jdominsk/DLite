@@ -13,6 +13,14 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Keep restart evidence with its job and attempt.** Packet imports
+  and dashboard sync now share [checkpoint handling](dlite/core/restart.py).
+  Stale reports preserve current progress. Displaced checkpoints remain in
+  event history. Thirteen regression tests cover replay, partial updates,
+  job changes, restart links, dashboard sync and rollback. All 163 tests
+  passed using disposable catalogs. The oversized JSON test now isolates
+  its synthetic path from filesystem limits on Python 3.11.
+
 - [x] **Show daily DLite usage in the menu bar.** The
   [Token count panel](dlite/menubar/README.md#dlite-token-count) controls
   recording and shows today, 7 days, 30 days and lifetime totals. One
