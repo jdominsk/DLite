@@ -66,6 +66,31 @@ to manage startup in System Settings, keep a single entry pointing to
 `~/Applications/Datamak Lite User.app`. See the
 [Apple guide to login items](https://support.apple.com/guide/mac-help/open-items-automatically-when-you-log-in-mh15189/mac).
 
+## DLite token count
+
+Open **Token count** beside the project database size and turn on **Count compact
+responses**. A green check indicates counting is on. It starts off.
+Agents and manual CLI calls using the same Datamak config directory share
+one history, even when the app is closed. Turning counting off keeps the
+existing records.
+
+Choose **Today**, **Last 7 days**, **Last 30 days** or **All time** for
+estimated response tokens, successful reads, response bytes and mean lookup
+time. The last 7 and 30 calendar days include today. The Mac groups UTC
+timestamps by local date. **Refresh totals** includes new reads without
+refreshing the projects.
+
+The daily chart shows seven days for Today and Last 7 days, and 30 days
+for Last 30 days and All time. Today highlights the current day. Select a
+bar to see its date and estimate. A zero means no recorded reads that day,
+including when counting was off. Each total is estimated from its combined
+bytes, so rounding can make a sum of daily estimates differ slightly.
+
+The [local recorder](../../README.md#optional-local-usage-report) saves
+only time, operation, response size and duration. It never reads conversations.
+The estimates cover compact DLite CLI responses. They exclude full reports,
+dashboard refreshes, skill instructions, other tools and model replies.
+
 ## Developer and User builds
 
 The launcher defaults to **Developer** for local work. Add `--window` to

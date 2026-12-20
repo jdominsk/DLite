@@ -3,15 +3,19 @@ import io
 import json
 import os
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
 from dlite.cli import build_parser
 from dlite.core.agent_usage import record_read
 from dlite.core.user_config import load_user_index, save_user_index
-from tests.benchmarks.catalog import FAILED, seed_catalog
+from dlite.menubar import status_sync
+from dlite.menubar.snapshot import local_snapshot
+from tests.benchmarks.catalog import FAILED, NOW, seed_catalog
 
 
 class AgentUsageTests(unittest.TestCase):
@@ -46,6 +50,102 @@ class AgentUsageTests(unittest.TestCase):
 
     def report(self, *argv):
         return json.loads(self.cli("agent-usage", *argv))
+
+    def app(self, action, payload=None):
+        output = io.StringIO()
+        argv = ["status_sync.py", "--config-dir", str(self.root), action]
+        with patch("sys.argv", argv), patch("sys.stdin", io.StringIO(json.dumps(payload))), redirect_stdout(output):
+            status_sync.main()
+        return json.loads(output.getvalue())
+
+    def test_app_and_cli_share_counts_without_touching_registry(self):
+        registry = self.root / "projects.json"
+        before = registry.read_bytes()
+        with patch.dict(os.environ, DATAMAK_HOME=str(self.root / "other")):
+            self.assertFalse(local_snapshot(NOW, self.root)["agent_usage_enabled"])
+            self.assertFalse(self.app("agent-usage")["enabled"])
+            self.assertFalse(self.directory.exists())
+            self.assertEqual(self.app("set-agent-usage", {"enabled": True})["state"], "applied")
+            with patch("dlite.core.agent_usage._events", side_effect=AssertionError("opened log")):
+                self.assertTrue(local_snapshot(NOW, self.root)["agent_usage_enabled"])
+            self.cli("find-projects")
+            self.cli("find-projects", "--config-dir", self.root)
+            report = self.app("agent-usage")
+            self.assertEqual(report["total"]["calls"], 1)
+            cli = self.report("--config-dir", self.root)
+            self.assertEqual({key: report[key] for key in cli}, cli)
+            self.assertEqual(report["periods"]["1"], cli["total"])
+            self.assertEqual(self.app("set-agent-usage", {"enabled": False})["state"], "applied")
+            self.assertFalse(local_snapshot(NOW, self.root)["agent_usage_enabled"])
+            self.cli("find-projects", "--config-dir", self.root)
+            self.assertEqual(self.app("agent-usage")["total"], report["total"])
+        self.assertEqual(registry.read_bytes(), before)
+
+
+    def test_app_rejects_bad_setting_and_can_stop_with_unreadable_history(self):
+        for payload in (None, {}, {"enabled": "false"}, {"enabled": 1}, {"enabled": True, "extra": True}):
+            self.assertEqual(self.app("set-agent-usage", payload)["state"], "unavailable")
+        self.assertFalse(self.directory.exists())
+        self.report("--enable")
+        self.events.write_text("unrelated")
+        self.assertEqual(self.app("agent-usage")["state"], "unavailable")
+        self.assertEqual(self.app("set-agent-usage", {"enabled": False})["state"], "applied")
+        self.assertFalse(local_snapshot(NOW, self.root)["agent_usage_enabled"])
+        (self.directory / "enabled").write_text("invalid")
+        snapshot = local_snapshot(NOW, self.root)
+        self.assertIsNone(snapshot["agent_usage_enabled"])
+        self.assertEqual(len(snapshot["projects"]), 2)
+
+    def test_usage_windows_cover_local_days_and_sum_bytes_before_rounding(self):
+        # March 8, 2026 in New York starts at 05:00 UTC and ends at 04:00 UTC.
+        stamps = [
+            "2026-02-07T04:59:59Z", "2026-02-07T05:00:00Z",  # outside / inside 30 days
+            "2026-03-02T04:59:59Z", "2026-03-02T05:00:00Z",  # outside / inside 7 days
+            "2026-03-08T04:59:59Z", "2026-03-08T05:00:00Z",  # yesterday / today
+            "2026-03-09T03:59:59+00:00",                       # still today
+        ]
+        self.report("--enable")
+        with self.events.open("a") as stream:
+            for stamp in stamps:
+                event = {"utc": stamp, "operation": "find-projects", "bytes": 12, "elapsed_us": 30}
+                print(json.dumps(event), file=stream)
+        self.report("--disable")
+        try:
+            with patch.dict(os.environ, TZ="America/New_York"), patch("dlite.core.agent_usage.date") as local:
+                time.tzset()
+                local.today.return_value = date(2026, 3, 8)
+                report = self.app("agent-usage")
+        finally:
+            time.tzset()
+        self.assertFalse(report["enabled"])
+        self.assertEqual(report["total"]["calls"], 7)
+        self.assertEqual(report["skipped"], 0)
+        for days, calls in (("1", 2), ("7", 4), ("30", 6)):
+            self.assertEqual(report["periods"][days], {
+                "calls": calls, "bytes": 12 * calls, "elapsed_us": 30 * calls,
+                "estimated_response_tokens": round(12 * calls / 3.5),
+            })
+        daily = report["daily"]
+        self.assertEqual(len(daily), 30)
+        self.assertEqual((daily[0]["date"], daily[-1]["date"]), ("2026-02-07", "2026-03-08"))
+        self.assertEqual([day["calls"] for day in daily[-7:]], [1, 0, 0, 0, 0, 1, 2])
+        self.assertEqual(daily[-1]["estimated_response_tokens"], report["periods"]["1"]["estimated_response_tokens"])
+        self.assertNotIn("daily", self.report())
+
+    def test_empty_days_and_unusable_timestamps(self):
+        empty = self.app("agent-usage")
+        self.assertEqual(len(empty["daily"]), 30)
+        self.assertTrue(all(day["calls"] == 0 for day in empty["daily"]))
+        self.assertFalse(self.directory.exists())
+        self.report("--enable")
+        with self.events.open("a") as stream:
+            for stamp in (None, "wrong", "2026-01-04T00:00:00"):
+                print(json.dumps({"utc": stamp, "operation": "find-runs", "bytes": 80, "elapsed_us": 1}),
+                      file=stream)
+        report = self.app("agent-usage")
+        self.assertEqual(report["skipped"], 3)
+        self.assertEqual(self.report()["skipped"], 3)
+        self.assertEqual(report["periods"], empty["periods"])
 
     def test_default_off_and_scoped_to_config(self):
         self.cli("find-projects")

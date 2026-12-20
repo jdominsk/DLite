@@ -10,6 +10,8 @@ import sqlite3
 import subprocess
 import sys
 
+from dlite.core.agent_usage import set_usage_enabled, usage_report
+
 if __package__:
     from .remote_quota import CONNECT_OPTIONS, HOSTS, SSH_OPTIONS, connection_error, connection_options, connection_status
     from .run_review import save_pool_review, save_run_review
@@ -128,6 +130,14 @@ def refresh(plan, *, config_dir=None):
 def run(args):
     source = args.source
     try:
+        if args.action == "agent-usage":
+            return usage_report(args.config_dir, include_daily=True)
+        if args.action == "set-agent-usage":
+            payload = json.load(sys.stdin)
+            if not isinstance(payload, dict) or set(payload) != {"enabled"}:
+                raise ValueError("Invalid usage preference.")
+            set_usage_enabled(args.config_dir, payload["enabled"])
+            return {"state": "applied", "message": "DLite token counting preference saved."}
         if args.action == "review":
             payload = json.load(sys.stdin)
             keys = ("database_path", "version", "decision", "note")
@@ -187,10 +197,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-uid", "--campaign-uid")
     parser.add_argument("--config-dir", type=Path)
-    parser.add_argument("action", choices=("connection", "check", "refresh", "apply", "review"))
+    global_actions = ("connection", "agent-usage", "set-agent-usage")
+    parser.add_argument("action", choices=(*global_actions, "check", "refresh", "apply", "review"))
     parser.add_argument("--source", choices=STATUS_SOURCES, default="database")
     args = parser.parse_args()
-    if args.action != "connection" and not args.project_uid:
+    if args.action not in global_actions and not args.project_uid:
         parser.error("--project-uid is required for status checks and updates")
     print(json.dumps(run(args)))
 

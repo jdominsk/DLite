@@ -13,6 +13,14 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Show daily DLite usage in the menu bar.** The
+  [Token count panel](dlite/menubar/README.md#dlite-token-count) controls
+  recording and shows today, 7 days, 30 days and lifetime totals. One
+  history read supplies all ranges and the daily chart. The 29 focused
+  tests cover the switch, local midnight, daylight saving, empty days,
+  invalid timestamps, byte rounding and dashboard behavior. Verified the
+  Developer build and its bundled helpers with a disposable configuration.
+
 - [x] **Measure compact CLI responses and reduce lookup costs.** The
   [optional usage report](README.md#optional-local-usage-report) counts
   response bytes, estimates tokens and records lookup time per operation.

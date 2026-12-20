@@ -144,7 +144,24 @@ final class StatusSyncStore: ObservableObject {
             decision: decision, note: note))
     }
 
+    func setAgentUsage(enabled: Bool) {
+        struct UsageRequest: Encodable { let enabled: Bool }
+        saveLocalChange(projectUID: nil, action: "set-agent-usage", request: UsageRequest(enabled: enabled))
+    }
+
+    func loadAgentUsage() async throws -> AgentUsageReport {
+        let (script, python, root, directory) = (self.script, self.python, liteRoot, configDirectory)
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.run(AgentUsageReport.self, action: "agent-usage", source: .database,
+                         script: script, python: python, liteRoot: root, configDirectory: directory)
+        }.value
+    }
+
     private func saveReview(projectUID: String, request: ReviewRequest) {
+        saveLocalChange(projectUID: projectUID, action: "review", request: request)
+    }
+
+    private func saveLocalChange<Request: Encodable & Sendable>(projectUID: String?, action: String, request: Request) {
         guard !isSavingReview else { return }
         isSavingReview = true
         reviewError = nil
@@ -156,7 +173,7 @@ final class StatusSyncStore: ObservableObject {
             let outcome = Result {
                 let encoder = JSONEncoder()
                 encoder.keyEncodingStrategy = .convertToSnakeCase
-                return try Self.run(StatusSyncResult.self, action: "review", source: .database,
+                return try Self.run(StatusSyncResult.self, action: action, source: .database,
                                     projectUID: projectUID, script: script, python: python, liteRoot: liteRoot,
                                     configDirectory: configDirectory, request: encoder.encode(request), timeout: 10)
             }

@@ -15,6 +15,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
+from dlite.core.agent_usage import usage_enabled
 from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, record, utc_stamp
 from dlite.core.repository import LiteRepository, ReadOnlyRepository
 from dlite.core.run_evidence import (
@@ -618,6 +619,10 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
         "projects": [], "machines": [], "alerts": [], "hpc_status": "unchecked", "database_bytes": None,
     }
     alerts = snapshot["alerts"]
+    try:
+        snapshot["agent_usage_enabled"] = usage_enabled(config_dir)
+    except (OSError, ValueError):
+        snapshot["agent_usage_enabled"] = None
     try:
         registry = load_user_index(config_dir)["projects"]
     except (OSError, ValueError) as error:

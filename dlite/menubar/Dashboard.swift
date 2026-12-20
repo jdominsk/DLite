@@ -83,6 +83,7 @@ struct Snapshot: Decodable, Equatable {
     let alerts: [SnapshotAlert]
     let hpcStatus: String
     let databaseBytes: Int64?
+    let agentUsageEnabled: Bool?
 
     var hasAttention: Bool { !alerts.isEmpty || projects.contains { $0.needsReview } }
 
@@ -803,10 +804,17 @@ struct Dashboard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("DLite")
                     .font(.system(size: 21, weight: .semibold))
-                Text(databaseSummary)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .help("Combined file size of registered project databases and their SQLite companion files. Shared databases are counted once.")
+                HStack(spacing: 10) {
+                    Text(databaseSummary)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .help("Combined file size of registered project databases and their SQLite companion files. Shared databases are counted once.")
+                    if !isDemo {
+                        AgentUsageButton(enabled: error == nil ? snapshot?.agentUsageEnabled : nil,
+                                         refreshing: isRefreshing, store: statusSync).fixedSize()
+                    }
+                }
+                .font(.system(size: 11))
             }
             Spacer()
             if isRefreshing {

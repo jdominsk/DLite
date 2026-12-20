@@ -224,8 +224,11 @@ and the [workflow comparison](tests/benchmarks/README.md#phase-3-results).
 
 #### Optional local usage report
 
-Ask your agent to enable DLite usage tracking, show the report or stop
-tracking. The corresponding commands are `python3 -m dlite.cli agent-usage`
+In the Mac app, open **Token count** beside the project database size and turn on
+**Count compact responses**. The [daily chart and totals](dlite/menubar/README.md#dlite-token-count)
+show estimates for today, the last 7 days, the last 30 days and all time.
+You can also ask your agent for the cumulative report or to change the
+setting. The commands are `python3 -m dlite.cli agent-usage`
 with `--enable`, no flag or `--disable`. Recording starts **off**. Disabling
 preserves past measurements. Each Datamak config directory has its own
 setting and history.

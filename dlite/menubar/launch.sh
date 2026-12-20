@@ -105,7 +105,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 
 "$swift_compiler" -sdk "$macos_sdk" -module-cache-path "$build_dir/module-cache" \
     -swift-version 5 -O -target "$(uname -m)-apple-macosx14.0" \
-    "$source_dir/DatamakMenuBar.swift" "$source_dir/Dashboard.swift" \
+    "$source_dir/DatamakMenuBar.swift" "$source_dir/Dashboard.swift" "$source_dir/AgentUsage.swift" \
     "$source_dir/ArchiveQueue.swift" "$source_dir/AppUpdate.swift" \
     "$source_dir/RemoteQuota.swift" "$source_dir/StatusSync.swift" \
     -o "$contents/MacOS/DatamakMenuBar"
