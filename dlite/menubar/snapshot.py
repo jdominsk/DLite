@@ -17,6 +17,8 @@ from typing import Any
 
 from dlite.core.agent_usage import usage_enabled
 from dlite.core.attempt_history import attempt_history
+from dlite.core.simulation_times import simulation_times
+from dlite.core.timing_evidence import recovered_times
 from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, record, utc_stamp
 from dlite.core.repository import LiteRepository, ReadOnlyRepository
 from dlite.core.run_evidence import (
@@ -145,7 +147,7 @@ def recorded_simulation_files(repo: ReadOnlyRepository, row_id: int) -> tuple[li
 
 
 def simulation_details(
-    repo: ReadOnlyRepository, row: sqlite3.Row, metadata: dict[str, Any],
+    repo: ReadOnlyRepository, row: sqlite3.Row, metadata: dict[str, Any], recovered: dict | None = None,
 ) -> dict[str, Any]:
     machine, run_path = entity_location(row, metadata)
     if not run_path:
@@ -156,17 +158,14 @@ def simulation_details(
     if scientific_status.casefold() in {"", "candidate", "unknown", "not_evaluated"}:
         scientific_status = None
     files, file_count = recorded_simulation_files(repo, row["id"])
-    updated_at = utc_stamp(row["updated_at"], sqlite=True)
     remote_status = record(metadata.get(STATUS_SYNC_OBSERVATION))
+    attempts = attempt_history(repo.conn, row["id"], limit=5) if remote_status else []
     return {
         "machine": MACHINE_NAMES.get(machine),
         "run_path": run_path,
-        "updated_at": updated_at,
-        "touched_at": latest([updated_at, utc_stamp(row["created_at"], sqlite=True),
-                              utc_stamp(remote_status.get("status_at"), sqlite=True)]),
-        "observed_at": observation(metadata, status=row["status"]),
+        **simulation_times(row, metadata, attempts=attempts, recovered=recovered),
         "job_id": recorded_job_id(metadata, row["status"]),
-        "attempts": attempt_history(repo.conn, row["id"], limit=5) if remote_status else [],
+        "attempts": attempts,
         "scientific_status": scientific_status,
         "files": files,
         "file_count": file_count,
@@ -296,6 +295,7 @@ def project_details(
         {**simulation_summary(row, pool_kinds[row["id"]], metadata[row["id"]], now),
          "pool_goal": pool_goal(row, metadata[row["id"]]),
          "machines": pool_machines(row),
+         "details": simulation_times(row, metadata[row["id"]]),
          "updated_at": utc_stamp(row["updated_at"], sqlite=True)}
         for row in pools if pool_kinds[row["id"]] in pool_only_kinds and row["id"] not in members_by_pool
     ]
@@ -733,8 +733,9 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                 objects, consumers = catalog_objects(repo, all_rows, info)
                 objects_by_uid = {item["uid"]: item for item in objects.values()}
                 # Read files once for a shared run. Its linked evidence depends on the selected project.
+                recovered = recovered_times(repo.conn, all_rows, info)
                 runs = {
-                    row["uid"]: (row_id, simulation_details(repo, row, info[row_id]))
+                    row["uid"]: (row_id, simulation_details(repo, row, info[row_id], recovered.get(row_id)))
                     for row_id, row in all_rows.items() if row["type"] in RUN_TYPES
                 }
                 for project in database_projects:
@@ -841,7 +842,7 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
             run_path = f"/scratch/demo/{simulation['uid']}"
             details = {
                 "machine": host, "run_path": run_path, "updated_at": updated, "observed_at": observed,
-                "touched_at": utc_stamp((now - timedelta(hours=i)).isoformat()),
+                "activity_at": utc_stamp((now - timedelta(hours=i)).isoformat()),
                 "related_uids": [figure["uid"]] if state == "completed" and disposition is None else [],
                 "files": [{"id": f"{simulation['uid']}-input", "kind": "input", "path": f"{run_path}/input"}],
                 "file_count": 1,

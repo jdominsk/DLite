@@ -137,6 +137,21 @@ records or establish the order of two undated reports.
 
 ## Remote observations and attempts
 
+The [simulation clock reader](../dlite/core/simulation_times.py) separates
+execution activity (`activity_at`), status observation (`observed_at`) and
+last local record modification (`updated_at`). Use an explicitly dated
+submission, start, progress or finish for the activity date. Repeated checks
+preserve known progress for the same attempt. A worker's generic row update
+time alone cannot establish activity. Unknown dates stay empty.
+
+Recovered dates use `simulation_timing` events in the existing project
+database. Each event records its source, timestamp and available case,
+job and attempt identity. The dashboard reads these events once per database.
+A saved timing record contributes to the displayed database modification
+date while leaving the simulation row and status transition checks intact.
+An output or log modification time is a labeled fallback estimate. It cannot
+establish a finish, a status check or a restart. No schema changes are needed.
+
 The [sync plan](../dlite/menubar/status_sync_plan.py) scopes each case to
 its registered project and machine. The hourly plan filters after resolving
 identities so even a hidden duplicate keeps a match ambiguous. Perlmutter

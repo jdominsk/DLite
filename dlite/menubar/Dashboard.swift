@@ -99,7 +99,9 @@ struct Snapshot: Decodable, Equatable {
             }
         }
         return entries.sorted { left, right in
-            if left.touchedAt != right.touchedAt { return left.touchedAt > right.touchedAt }
+            if left.sortDate != right.sortDate {
+                return (left.sortDate ?? .distantPast) > (right.sortDate ?? .distantPast)
+            }
             let nameOrder = left.run.name.localizedStandardCompare(right.run.name)
             if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
             return (left.id.database, left.id.uid) < (right.id.database, right.id.uid)
@@ -196,19 +198,19 @@ struct SimulationEntry: Identifiable {
     let id: SimulationKey
     let project: ProjectSnapshot
     let run: ProjectSimulation
-    let touchedAt: Date
+    let sortDate: Date?
 
     var code: String { run.kind ?? "Unspecified" }
     var machine: String { run.details?.machine ?? "Unspecified" }
-    var sortDate: Date? { touchedAt == .distantPast ? nil : touchedAt }
 
     init(id: SimulationKey, project: ProjectSnapshot, run: ProjectSimulation) {
         self.id = id
         self.project = project
         self.run = run
-        let timestamp = run.sortDate ?? ""
-        touchedAt = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp))
-            ?? (try? Date.ISO8601FormatStyle().parse(timestamp)) ?? .distantPast
+        sortDate = run.sortDate.flatMap { timestamp in
+            (try? Date.ISO8601FormatStyle().parse(timestamp))
+                ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp))
+        }
     }
 }
 
@@ -230,8 +232,9 @@ struct SimulationFeedFilters {
         guard useDateRange else { return true }
         let start = calendar.startOfDay(for: dateFrom)
         let lastDay = calendar.startOfDay(for: dateThrough)
-        guard start <= lastDay, let end = calendar.date(byAdding: .day, value: 1, to: lastDay) else { return false }
-        return entry.touchedAt != .distantPast && entry.touchedAt >= start && entry.touchedAt < end
+        guard let activity = entry.sortDate, start <= lastDay,
+              let end = calendar.date(byAdding: .day, value: 1, to: lastDay) else { return false }
+        return activity >= start && activity < end
     }
 }
 
@@ -417,7 +420,8 @@ struct ProjectSimulation: Decodable, Equatable, Identifiable {
         state == "running" || state == "pending" || status.lowercased() == "prepared"
     }
     var needsReview: Bool { state == "attention" || staleActivity == true }
-    var sortDate: String? { details?.touchedAt ?? details?.updatedAt ?? details?.observedAt ?? updatedAt }
+    // A check or catalog edit alone must never move a run or its pool up the feed.
+    var sortDate: String? { details?.activityAt }
 
     var reviewDecision: String? {
         switch disposition {
@@ -474,7 +478,9 @@ struct ProjectSimulationDetails: Decodable, Equatable {
     let machine: String?
     let runPath: String?
     let updatedAt: String?
-    let touchedAt: String?
+    let activityAt: String?
+    let activitySource: String?
+    let activityEstimated: Bool?
     let observedAt: String?
     let jobId: String?
     let scientificStatus: String?
@@ -1114,7 +1120,7 @@ struct Dashboard: View {
                 Button { showingAdvancedFilters.toggle() } label: {
                     Label(advancedLabel, systemImage: "line.3.horizontal.decrease")
                 }
-                .help("Filter by code or the date the run was last updated")
+                .help("Filter by code or last simulation activity")
                 .popover(isPresented: $showingAdvancedFilters, arrowEdge: .bottom) {
                     advancedFilters(feed)
                 }
@@ -1233,7 +1239,7 @@ struct Dashboard: View {
                         .padding(.top, 6)
                 }
                 Divider()
-                Toggle("Limit last-updated dates", isOn: $feedFilters.useDateRange)
+                Toggle("Filter by last simulation activity", isOn: $feedFilters.useDateRange)
                     .toggleStyle(.checkbox)
                 if feedFilters.useDateRange {
                     DatePicker("From", selection: $feedFilters.dateFrom, in: ...feedFilters.dateThrough,
@@ -1537,11 +1543,14 @@ struct Dashboard: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(simulation.name).font(.system(size: 12, weight: .medium)).lineLimit(project == nil ? 1 : 2)
                     .help(simulation.name)
-                let activityDate = project == nil ? nil : displayDate(simulation.details?.touchedAt, includeTime: true)
+                let activityDate = displayDate(simulation.details?.activityAt, includeTime: true).map {
+                    simulation.details?.activityEstimated == true ? "≈ \($0)" : $0
+                }
                 let subtitle = [simulation.details?.machine, project, simulation.kind, activityDate]
                     .compactMap { $0 }.joined(separator: " · ")
                 if !subtitle.isEmpty {
                     Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                        .help(activityDate.map { "Last simulation activity · \($0)" } ?? "Simulation activity time unknown")
                 }
                 if let report {
                     workerActivity(report)
@@ -1693,6 +1702,10 @@ struct Dashboard: View {
         return VStack(alignment: .leading, spacing: 7) {
             Text(simulation.name).font(.caption).textSelection(.enabled)
             detailLine("Recorded status", status.isEmpty ? "Unknown" : status)
+            detailLine("Last simulation activity", displayDate(details?.activityAt, includeTime: true) ?? "Unknown")
+            if let source = details?.activitySource { detailLine("Activity evidence", source) }
+            detailLine("Last status check", displayDate(details?.observedAt, includeTime: true) ?? "Unknown")
+            detailLine("Last database modification", displayDate(details?.updatedAt ?? simulation.updatedAt, includeTime: true) ?? "Unknown")
             if let decision = simulation.reviewDecision { detailLine("Review decision", decision) }
             if let note = simulation.reviewNote, !note.isEmpty { detailLine("Review note", note) }
             if let machine = details?.machine { detailLine("Machine", machine) }
@@ -1707,8 +1720,6 @@ struct Dashboard: View {
                 .font(.caption)
             }
             if let path = details?.runPath { pathLine("Run path", path) }
-            if let date = displayDate(details?.observedAt, includeTime: true) { detailLine("Last status observation", date) }
-            if let date = displayDate(details?.updatedAt, includeTime: true) { detailLine("Record updated", date) }
             if let scientificStatus = details?.scientificStatus { detailLine("Scientific status", scientificStatus) }
             if let state = details?.archiveState, let badge = ArchiveBadge(rawValue: state) {
                 detailLine("Archive", badge == .unarchived ? "No archive recorded" : badge.title)

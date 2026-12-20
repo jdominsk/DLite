@@ -13,6 +13,14 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Separate simulation activity, status checks and database changes.**
+  The simulation feed, pool dates and date filters use execution evidence.
+  The [timestamp reader](dlite/core/simulation_times.py) also handles
+  nested worker records. The [timing evidence helper](dlite/core/timing_evidence.py)
+  records verified dates in existing events without changing simulation
+  records. Focused tests cover repeated polls, retries, archived output
+  estimates, time zones, idempotent imports and rollback.
+
 - [x] **Monitor registered simulations across solvers and measure agent usage.**
   The hourly check includes prepared work and interrupted pool retries.
   The dashboard separates unverified worker claims from confirmed updates
@@ -205,7 +213,7 @@ This file is the prioritized engineering backlog and working upgrade log for the
   HPC selections combined with status, project, and code filters.
 - [x] **Separate project browsing from simulation activity.** Browse each
   project's catalog by type and follow recorded links from runs to results.
-  The Simulations tab sorts by record activity and checks supported active
+  The Simulations tab sorts by simulation activity and checks supported active
   runs hourly. Newly observed successful completions highlight the run and
   turn the menu bar icon green until acknowledged.
 - [x] **Use Projects throughout Datamak Lite.** Rename the dashboard,

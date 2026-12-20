@@ -146,7 +146,9 @@ class ProjectCatalogTests(unittest.TestCase):
             self.assertEqual(catalog["slides"]["category"], "Slides & presentations")
             run, = projects["first"]["simulations"]
             self.assertEqual(run["details"]["related_uids"], ["analysis", "figure", "slides"])
-            self.assertEqual(run["details"]["touched_at"], "2026-12-08T12:34:56Z")
+            self.assertEqual(run["details"]["updated_at"], "2026-12-08T12:34:56Z")
+            self.assertIsNone(run["details"]["activity_at"])
+            self.assertIsNone(run["details"]["observed_at"])
 
 
 class DatabaseSizeTests(unittest.TestCase):

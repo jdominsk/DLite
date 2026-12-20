@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from dlite.core.attempt_history import progress_fields, record_attempt
 from dlite.core.repository import LiteRepository
+from dlite.core.simulation_times import execution_event
 from dlite.core.restart import PROGRESS_FIELDS, attempt_changed, attempt_id, prepare_run_update
 
 if __package__:
@@ -37,7 +38,7 @@ WORKER_STATUSES = {
 STOPPED_STEP_STATES = {"BOOT_FAIL", "CANCELLED", "DEADLINE", "NODE_FAIL", "PREEMPTED", "TIMEOUT"}
 PBS_STATES = {"R": {"RUNNING"}, "Q": {"PENDING"}, "W": {"PENDING"},
               "F": {"SUCCESS", "CRASHED", "INTERRUPTED"}}
-POOL_FIELDS = ("status", "observed_at", "status_at", "job_id", "job_state", "attempt_id",
+POOL_FIELDS = ("status", "observed_at", "status_at", "status_time_source", "job_id", "job_state", "attempt_id",
                "started_at", "finished_at", "exit_code", "stop_reason", "progress_at", *PROGRESS_FIELDS)
 
 
@@ -260,6 +261,8 @@ def _effective_observation(
         "evidence_kind": remote.get("evidence_kind"), "stderr_log": remote.get("stderr_log"),
         "attempt_id": attempt,
     }
+    if remote.get("status_time_source") == "updated_at":
+        evidence["status_time_source"] = "updated_at"
     if status in {"SUCCESS", "INTERRUPTED", "CRASHED"}:
         if remote.get("source") == "polaris" or remote.get("evidence_kind") == "slurm_log_paths":
             finished_at = finished_at or status_at
@@ -414,6 +417,18 @@ def apply_status_sync(
             # A terminal check may omit the job. Keep its earlier ID as a
             # historical hint only, never as a verified current assignment.
             prior = metadata.get(STATUS_SYNC_OBSERVATION) or {}
+            if (status == row["status"] and prior.get("local_status") == status
+                    and not attempt_changed(metadata, status, evidence, status)):
+                # An unchanged poll may be less detailed. Preserve the actual
+                # event separately, without touching restart or freshness clocks.
+                prior_time, prior_source = execution_event(status, prior)
+                if run_state(status) == "running" and not any(
+                    key in evidence and evidence[key] != metadata.get(key) for key in PROGRESS_FIELDS
+                ):
+                    evidence["unchanged_progress"] = True
+                current_time, _ = execution_event(status, evidence)
+                if prior_time and prior_time > (current_time or ""):
+                    evidence.update(activity_at=prior_time, activity_source=prior_source)
             if (not evidence.get("job_id") and prior.get("local_status") == row["status"]
                     and not attempt_changed(metadata, row["status"], evidence, status)):
                 last = prior.get("job_id") or prior.get("last_job_id")

@@ -206,7 +206,8 @@ def read_pool(pool):
             if not isinstance(status, str):
                 continue
             status = status.strip().upper()
-            status_at = next((row.get(key) for key in columns_for_status(status) if row.get(key)), None)
+            status_key = next((key for key in columns_for_status(status) if row.get(key)), None)
+            status_at = row.get(status_key)
             root = str(db_path.parent)
             run_dir = _absolute(root, row[directory])
             if directory == "input_path":
@@ -224,6 +225,7 @@ def read_pool(pool):
             rows.append({
                 "pool_path": pool["path"], "case_id": row["case_id"], "run_dir": run_dir,
                 "status": status, "status_at": status_at, "observed_at": observed_at,
+                **({"status_time_source": "updated_at"} if status_key == "updated_at" else {}),
                 "job_id": job_id,
                 **_details(conn, row, status, root, run_dir, directory == "input_path"),
             })

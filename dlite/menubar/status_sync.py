@@ -51,7 +51,8 @@ def automatic_plan(plan):
                    pbs_jobs=tuple(c for c in plan.pbs_jobs if eligible(c)))
 
 
-def check(plan):
+def read_remote(plan):
+    """Fetch read-only, scoped observations before applying transition rules."""
     polaris = plan.source == "polaris"
     folders = plan.source == "folders"
     machine = "polaris" if polaris else "perlmutter"
@@ -133,11 +134,21 @@ def check(plan):
             raise ValueError("Invalid remote response")
     except (KeyError, TypeError, ValueError):
         return unavailable(f"{label} returned an unreadable run status response.")
+    return {"observations": observations, "checked": checked, "skipped": skipped,
+            "reported_active": reported, "unreadable_pools": unreadable}
+
+
+def check(plan):
+    response = read_remote(plan)
+    if "observations" not in response:
+        return response
+    observations, reported = response["observations"], response["reported_active"]
+    checked, skipped, unreadable = response["checked"], response["skipped"], response["unreadable_pools"]
     preview = preview_status_sync(plan, observations, checked=checked, skipped=skipped, reported_active=reported)
     if unreadable:
         preview["unreadable_pools"] = unreadable
         preview["message"] += f" Could not read {unreadable} recorded pool database(s)."
-    if polaris and skipped:
+    if plan.source == "polaris" and skipped:
         preview["pbs_unresolved"] = skipped
         preview["message"] += " PBS could not verify some recorded job IDs."
     return preview

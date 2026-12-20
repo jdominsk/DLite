@@ -22,7 +22,7 @@ Hover over the DLite icon for a status summary. The icon turns green when a prev
 After rebuilding DLite, use **Restart** beside **Hide** to quit and reopen the same app bundle.
 
 - **Projects** lists registered projects. Open one to browse its simulations, figures, analyses, presentations, papers, and other cataloged objects. Expand a simulation to see its files and linked results. Use the open button beside an available figure or document to view it.
-- **Simulations** lists runs across projects, newest first by default. Run and pool rows show the supercomputer when known. Newly finished runs are highlighted in green. Pool members share one collapsed row. When sorted by date, the pool uses the latest activity of its matching runs. Open it to see matching runs on a tinted background. Choose **Warning** to see runs that need review. Use **Projects** and **HPC** to filter by project and supercomputer. In either list, check several entries, choose **Only** for one, or choose **All** to clear that filter. **Advanced** filters by code or an inclusive range of last-updated dates. **Mark seen** clears the completion highlights and green menu bar icon.
+- **Simulations** lists runs across projects, newest first by default. Run and pool rows show the supercomputer when known. Newly finished runs are highlighted in green. Pool members share one collapsed row. When sorted by date, the pool uses the latest activity of its matching runs. Open it to see matching runs on a tinted background. Choose **Warning** to see runs that need review. Use **Projects** and **HPC** to filter by project and supercomputer. In either list, check several entries, choose **Only** for one, or choose **All** to clear that filter. **Advanced** filters by code or an inclusive range of simulation activity dates. **Mark seen** clears the completion highlights and green menu bar icon.
 - **Storage** shows quota, remote run, and archive records by machine. Click **Filesystem** or **Archives** to expand the relevant records.
 
 Click **A–Z** to sort by name or the clock to sort by date. Click the active
@@ -30,6 +30,14 @@ button again to reverse the order. The app starts with newest first and
 remembers your choice across views. A project's **Emails** category uses an
 envelope icon and sorts by the message's sent time when available. Catalog
 records without an original date use the date they first entered the catalog.
+
+Expand a run to see **Last simulation activity**, **Last status check** and
+**Last database modification**. Only simulation activity determines the
+date order of runs and pools. It can come from a submission, start, progress
+or end time. An **≈** marks an estimate based on the modification time of a
+recorded output or run log. A status check or catalog edit alone cannot move
+the run to the top. Missing dates display as **Unknown**. Runs with unknown
+activity sort last and are excluded from date ranges.
 
 While open, the app checks eligible registered simulations once an hour.
 The first scheduled check is one hour after launch. Choose **Simulations**

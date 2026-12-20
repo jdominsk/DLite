@@ -129,6 +129,10 @@ class AttemptHistoryTests(unittest.TestCase):
         self.assertEqual((latest["completed_step"], latest["saved_step"], latest["checkpoint_path"]),
                          (25, 14, "/fresh"))
         self.assertEqual(len(latest["attempts"]), 1)
+        project, = snapshot.local_snapshot(self.base + timedelta(minutes=5), self.config)["projects"]
+        details = project["simulations"][0]["details"]
+        self.assertEqual(details["activity_at"], self.stamp(4))
+        self.assertEqual(details["observed_at"], self.stamp(8))
 
     def test_stale_replayed_or_undated_evidence_does_not_regress_progress(self):
         self.save(self.remote(4, completed_step=101, saved_step=90, checkpoint_path="/b"))
