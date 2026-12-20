@@ -24,6 +24,11 @@ OBSERVATION_TIMES = (
 _OBSERVATION_FIELDS = frozenset((*OBSERVATION_TIMES, "last_status_check", "scheduler", STATUS_SYNC_OBSERVATION))
 
 
+def may_contain_observation(raw: str) -> bool:
+    """Only skip decoding if no observation key is possible, including escaped JSON keys."""
+    return not isinstance(raw, str) or "\\" in raw or any(key in raw for key in _OBSERVATION_FIELDS)
+
+
 def record(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 

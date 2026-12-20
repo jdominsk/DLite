@@ -7,25 +7,16 @@ import sys
 from dataclasses import asdict
 from functools import wraps
 from pathlib import Path
+from time import perf_counter_ns
 
 from dlite.adapters.literature_cli import add_literature_commands
-
-from dlite.adapters.project_registry import import_project_registry
-from dlite.adapters.datamak_pool_marker import build_datamak_pool_marker, write_datamak_pool_marker
-from dlite.adapters.figure_audit import discover_figure_audit_files, import_figure_audits
-from dlite.adapters.folder_inventory import import_folder_inventory, read_inventory_file
-from dlite.adapters.pool_packet import build_pool_packet, write_pool_packet
-from dlite.core.agent_read import find_projects, find_runs, project_summary
+from dlite.core.agent_read import MAX_RESPONSE_BYTES, find_projects, find_runs, project_summary
 from dlite.core.entity_evidence import TOPICS, entity_evidence
-from dlite.core.project_profile import format_refresh_summary, refresh_project
 from dlite.core.project_coverage import build_project_coverage, format_project_coverage
 from dlite.core.project_read import CatalogSource, resolve_catalog
-from dlite.core.project_status import build_project_status, format_project_status
 from dlite.core.db import init_db
-from dlite.core.packet import import_packet
 from dlite.core.report import render_entity_report
 from dlite.core.repository import LiteRepository
-from dlite.core.sync import PacketSyncError, PacketValidationError, planned_packet_path, sync_and_import_packet
 from dlite.core.user_config import (
     format_projects,
     list_registered_projects,
@@ -73,6 +64,8 @@ def _packet_repository(database: Path) -> LiteRepository:
 
 @_catalog_errors
 def cmd_import_packet(args: argparse.Namespace) -> None:
+    from dlite.core.packet import import_packet
+
     _validate_packet_or_exit(args.packet)
     with _packet_repository(args.db) as repo:
         root_uid = import_packet(repo, args.packet)
@@ -92,6 +85,8 @@ def cmd_validate_packet(args: argparse.Namespace) -> None:
 
 @_catalog_errors
 def cmd_sync_packet(args: argparse.Namespace) -> None:
+    from dlite.core.sync import PacketSyncError, PacketValidationError, planned_packet_path, sync_and_import_packet
+
     if args.dry_run:
         destination = planned_packet_path(args.db, args.packet, args.cache_dir)
         print(f"Would cache packet at: {destination}")
@@ -119,6 +114,9 @@ def cmd_sync_packet(args: argparse.Namespace) -> None:
 
 @_catalog_errors
 def cmd_create_pool_packet(args: argparse.Namespace) -> None:
+    from dlite.adapters.pool_packet import build_pool_packet, write_pool_packet
+    from dlite.core.packet import import_packet
+
     packet = build_pool_packet(
         args.pool_root,
         uid=args.uid,
@@ -155,6 +153,8 @@ def cmd_create_pool_packet(args: argparse.Namespace) -> None:
 
 
 def cmd_create_pool_marker(args: argparse.Namespace) -> None:
+    from dlite.adapters.datamak_pool_marker import build_datamak_pool_marker, write_datamak_pool_marker
+
     marker = build_datamak_pool_marker(
         args.pool_root,
         pool_db=args.pool_db,
@@ -179,6 +179,8 @@ def cmd_create_pool_marker(args: argparse.Namespace) -> None:
 
 
 def cmd_import_project_registry(args: argparse.Namespace) -> None:
+    from dlite.adapters.project_registry import import_project_registry
+
     init_db(args.db)
     with LiteRepository(args.db) as repo:
         counts = import_project_registry(
@@ -201,6 +203,8 @@ def cmd_import_project_registry(args: argparse.Namespace) -> None:
 
 
 def cmd_import_folder_inventory(args: argparse.Namespace) -> None:
+    from dlite.adapters.folder_inventory import import_folder_inventory, read_inventory_file
+
     init_db(args.db)
     paths = read_inventory_file(args.inventory_file)
     with LiteRepository(args.db) as repo:
@@ -218,6 +222,8 @@ def cmd_import_folder_inventory(args: argparse.Namespace) -> None:
 
 
 def cmd_import_figure_audits(args: argparse.Namespace) -> None:
+    from dlite.adapters.figure_audit import discover_figure_audit_files, import_figure_audits
+
     init_db(args.db)
     audit_files = discover_figure_audit_files(args.roots)
     with LiteRepository(args.db) as repo:
@@ -249,6 +255,8 @@ def cmd_import_figure_audits(args: argparse.Namespace) -> None:
 
 
 def cmd_refresh_project(args: argparse.Namespace) -> None:
+    from dlite.core.project_profile import format_refresh_summary, refresh_project
+
     try:
         profile = locate_project_profile(args.profile, project_dir=args.project_dir)
         summary = refresh_project(profile, dry_run=args.dry_run)
@@ -274,6 +282,9 @@ def _catalog(args: argparse.Namespace) -> CatalogSource:
 
 @_catalog_errors
 def cmd_agent_read(args: argparse.Namespace) -> None:
+    from dlite.core.agent_usage import record_read
+
+    started = perf_counter_ns()
     if args.command == "find-projects":
         result = find_projects(args.query, config_dir=args.config_dir)
     elif args.command == "project-summary":
@@ -285,13 +296,29 @@ def cmd_agent_read(args: argparse.Namespace) -> None:
     else:
         raise ValueError("Unknown catalog read.")
     text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-    if len(text.encode("utf-8")) > 16384:
+    size = len(text.encode("utf-8"))
+    if size > MAX_RESPONSE_BYTES:
         raise ValueError("Compact result exceeds 16 KiB. Narrow the query or use a scoped full report.")
+    elapsed_us = (perf_counter_ns() - started) // 1000
     print(text)
+    operation = f"entity-evidence.{args.topic}" if args.command == "entity-evidence" else args.command
+    try:
+        record_read(args.config_dir, operation, size + 1, elapsed_us)  # Include the final LF.
+    except (OSError, ValueError):
+        print("WARNING: DLite could not record usage for this read.", file=sys.stderr)
+
+
+@_catalog_errors
+def cmd_agent_usage(args: argparse.Namespace) -> None:
+    from dlite.core.agent_usage import usage_report
+
+    print(json.dumps(usage_report(args.config_dir, enable=args.enable), separators=(",", ":")))
 
 
 @_catalog_errors
 def cmd_project_status(args: argparse.Namespace) -> None:
+    from dlite.core.project_status import build_project_status, format_project_status
+
     source = _catalog(args)
     with source.open() as repo:
         status = build_project_status(repo, project_uid=source.project_uid)
@@ -587,6 +614,13 @@ def build_parser() -> argparse.ArgumentParser:
                             help="Project profile JSON." if profile_only else "Project profile JSON or entire SQLite DB.")
         choice.add_argument("--project-uid", help="Select exactly one registered project by UID.")
         command.add_argument("--config-dir", type=Path, help="Override the Datamak user registry directory.")
+
+    usage = sub.add_parser("agent-usage", help="Report local compact CLI response sizes and estimated tokens.")
+    usage.add_argument("--config-dir", type=Path, help="Use this Datamak config directory.")
+    toggle = usage.add_mutually_exclusive_group()
+    toggle.add_argument("--enable", action="store_true", dest="enable", help="Record sizes and timings locally.")
+    toggle.add_argument("--disable", action="store_false", dest="enable", help="Stop recording and keep prior counts.")
+    usage.set_defaults(func=cmd_agent_usage, enable=None)
 
     directory = sub.add_parser("find-projects", help="Find up to five non-private project names and UIDs as JSON.")
     directory.add_argument("query", nargs="?", default="", help="Match a substring of the name or UID.")

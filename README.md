@@ -222,6 +222,28 @@ job, checkpoint or archive path alone cannot confirm current progress or
 availability. See [scope and pagination](docs/ARCHITECTURE.md#compact-agent-reads)
 and the [workflow comparison](tests/benchmarks/README.md#phase-3-results).
 
+#### Optional local usage report
+
+Ask your agent to enable DLite usage tracking, show the report or stop
+tracking. The corresponding commands are `python3 -m dlite.cli agent-usage`
+with `--enable`, no flag or `--disable`. Recording starts **off**. Disabling
+preserves past measurements. Each Datamak config directory has its own
+setting and history.
+
+For successful calls to the four compact CLI commands above, DLite appends
+the UTC time, command and evidence topic, UTF-8 response size including the
+newline, and elapsed microseconds to `$DATAMAK_HOME/agent-usage/events.jsonl`
+(default `~/.datamak/agent-usage/events.jsonl`). Timing covers the lookup
+and JSON encoding, excluding process startup, printing and logging.
+The file omits prompts, arguments, paths, project IDs and result text.
+The agent can continue using the same commands without a hook.
+
+The report groups calls by operation and estimates response tokens from
+total bytes divided by 3.5. [Sample accuracy](tests/benchmarks/README.md#compact-read-efficiency)
+varies by response. These counts exclude skill text, full reports, other tools,
+model output, caching and repeated context. Use them to compare DLite reads.
+Only the host can report model usage for the whole turn.
+
 ## Literature Catalogue
 
 Datamak Lite can keep a shared paper/review metadata catalogue at

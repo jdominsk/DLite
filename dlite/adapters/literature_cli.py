@@ -7,14 +7,6 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from dlite.core.literature import (
-    find_duplicates,
-    find_papers,
-    list_reviews,
-    register_paper,
-)
-from dlite.adapters.literature_review import discover_reviews, import_review
-
 
 def _paper_lines(paper: dict) -> list[str]:
     lines = [f"{paper['uid']}  {paper['title']}"]
@@ -35,6 +27,9 @@ def _paper_lines(paper: dict) -> list[str]:
 
 
 def _run(args: argparse.Namespace) -> None:
+    from dlite.adapters.literature_review import discover_reviews, import_review
+    from dlite.core.literature import find_duplicates, find_papers, list_reviews, register_paper
+
     try:
         if args.command == 'literature-discover':
             result = discover_reviews(args.roots)

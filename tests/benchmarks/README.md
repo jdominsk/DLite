@@ -169,6 +169,48 @@ and reads simulation metadata to determine evidence age. Both commands now
 defer importing the web server. The larger catalog illustrates that smaller
 responses can require more local work.
 
+#### Compact read efficiency
+
+A follow-up on 2026-12-20 compared the same 100-case fixture before and
+after shortening the distributed skill. All 34 checks passed. Only the skill
+text changed in the exported contexts. Using the o200k_base method above
+and loading the skill once per task gives the following estimates.
+
+| Input | Phase 3 | After |
+|---|---:|---:|
+| Distributed skill | 458 | 361 |
+| Skill and known-project status | 616 | 519 |
+| Skill and archive evidence | 550 | 453 |
+| Skill, failed-run search and failure evidence | 611 | 514 |
+
+The [local usage report](../../README.md#optional-local-usage-report) measures
+successful compact CLI responses only. On the nine `compact_*` samples,
+4,087 UTF-8 bytes divided by 3.5 gave 1,168 estimated tokens. Counting with
+o200k_base gave 1,152. Individual estimates can be less accurate. Status was
+144 versus 158 and archive evidence was 114 versus 92. Retain exact bytes
+when comparing versions. Token counts depend on content and encoding.
+
+For latency, each command ran as a fresh Python process against the same
+disposable Beta catalog. The table shows median milliseconds over five
+paired runs after warm-up with a populated Python bytecode cache, alternating
+the order of versions. Recording was off. Every pair returned identical
+bytes. The CLI defers unrelated imports. The summary reads direct members
+and skips JSON decoding for inactive rows without possible observation keys.
+
+| Command with `--project-uid beta` | 100 before | 100 after | 10,000 before | 10,000 after |
+|---|---:|---:|---:|---:|
+| `project-summary` | 89.4 | 85.2 | 135.1 | 118.0 |
+| `find-runs --state failed` | 87.4 | 82.7 | 99.2 | 90.1 |
+| `entity-evidence --entity case_00002 --topic failure` | 90.7 | 83.6 | 91.1 | 82.5 |
+
+The 10,000-case summary took 152.8 and 129.5 ms in a separate comparison
+without cached project bytecode. These are local measurements. No model
+calls were made. For a host comparison, use equivalent fresh conversations
+with the same fixture, model and reasoning settings. Compare answer accuracy,
+calls, cached and uncached input and output across repeated runs. A host
+turn can contain multiple tools and earlier context, so its total cannot
+isolate any one tool.
+
 #### Agent exercise
 
 The earlier agent exercise used the same synthetic data. The exported CLI

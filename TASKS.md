@@ -1,6 +1,6 @@
 # DLite Task Backlog
 
-Last updated: 2026-12-19
+Last updated: 2026-12-20
 
 This file is the prioritized engineering backlog and working upgrade log for the repository.
 
@@ -12,6 +12,16 @@ This file is the prioritized engineering backlog and working upgrade log for the
 - For each upgrade, capture the motivation, likely files, workflow/status contracts touched, and validation plan.
 
 ## Upgrade Intake Log
+
+- [x] **Measure compact CLI responses and reduce lookup costs.** The
+  [optional usage report](README.md#optional-local-usage-report) counts
+  response bytes, estimates tokens and records lookup time per operation.
+  It starts disabled and keeps the measurements outside project databases.
+  The shorter skill and a status read took 519 estimated input tokens, down
+  from 616. On 10,000 cases the median status command took 118 ms, down from
+  135 ms with cached bytecode. The [comparison](tests/benchmarks/README.md#compact-read-efficiency)
+  passed 34 checks on the 100-case fixture and 83 targeted tests passed.
+  Catalog scope, status semantics and compact result text were unchanged.
 
 - [x] **Phase 3. Reduce the context needed for agent reads.** The
   [skill](skills/dlite/SKILL.md) loads maintenance and literature guidance

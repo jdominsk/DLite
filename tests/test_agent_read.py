@@ -122,6 +122,24 @@ class AgentReadTests(unittest.TestCase):
         for key in ("observed_at", "attempt_id", "job_id", "active", "stale"):
             self.assertEqual(run[key], progress[key])
 
+    def test_summary_preserves_escaped_dates_scheduler_evidence_and_project_scope(self):
+        with LiteRepository(self.db) as repo:
+            with repo.conn:
+                repo.conn.executemany("UPDATE entity SET metadata_json=? WHERE uid=?", [
+                    (r'{"checked_\u0061t":"2025-12-31T20:00:00Z"}', "case_00001"),
+                    ('{"scheduler":{"checked_at":"2026-01-02T13:00:00Z"}}', "case_00002"),
+                    ('{"remote_status_sync":{"local_status":"pending","job_state":"Q"}}', "case_00005"),
+                    ('{"checked_at":"2026-01-03T23:00:00Z"}', "control"),
+                ])
+        summary = project_summary(self.source, now=NOW)
+        self.assertEqual(summary["observations"], {
+            "oldest": "2025-12-31T20:00:00Z", "newest": "2026-01-02T13:00:00Z", "undated": 9,
+        })
+        self.assertEqual(summary["activity"], {"active": 2, "undated": 1, "stale": 2})
+        other = project_summary(resolve_catalog(project_uid="alpha"), now=NOW)
+        self.assertEqual(other["types"], {"project": 1, "simulation": 1})
+        self.assertEqual(other["observations"]["newest"], "2026-01-03T23:00:00Z")
+
     def test_legacy_scope_and_size_limits_are_explicit(self):
         profile = self.root / "legacy.json"
         profile.write_text(json.dumps({"schema_version": 1, "project_uid": "legacy", "database": "legacy.db"}))

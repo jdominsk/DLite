@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .project_coverage import build_project_coverage
-from .project_metadata import observation
+from .project_metadata import may_contain_observation, observation
 from .project_read import CatalogSource
 from .run_evidence import (
     POOL_TYPES, RUN_TYPES, has_recorded_activity, object_json, recorded_job_id, run_state, stale_activity,
@@ -18,6 +18,7 @@ from .user_config import list_registered_projects, private_registration
 
 
 PAGE_SIZE = 10
+MAX_RESPONSE_BYTES = 16 * 1024
 
 
 def compact_uid(source: CatalogSource) -> str:
@@ -73,11 +74,19 @@ def project_summary(source: CatalogSource, *, now: datetime | None = None) -> di
     oldest = newest = None
     with source.open() as repo:
         coverage = build_project_coverage(repo, uid)
-        scope, params = repo.project_scope_sql(None if coverage.legacy_fallback else uid)
-        rows = repo.conn.execute(
-            f"""SELECT e.type, e.path, e.status, e.scientific_status, e.metadata_json
-                FROM entity e WHERE 1=1 {scope}""", params,
-        )
+        query = "SELECT type, path, status, scientific_status, metadata_json FROM entity"
+        params = ()
+        if not coverage.legacy_fallback:
+            # The project was validated above. Start from its direct members instead
+            # of probing membership for every record in the shared database.
+            query += """ WHERE id IN (
+                SELECT id FROM entity WHERE uid=?
+                UNION ALL
+                SELECT source_entity_id FROM relation
+                WHERE target_entity_id=(SELECT id FROM entity WHERE uid=?) AND relation_type='member_of'
+            )"""
+            params = (uid, uid)
+        rows = repo.conn.execute(query, params)
         for row in rows:
             kind = row["type"]
             types[kind] += 1
@@ -86,8 +95,13 @@ def project_summary(source: CatalogSource, *, now: datetime | None = None) -> di
             status = row["status"]
             operational[status] += 1
             scientific[row["scientific_status"]] += 1
-            attention += run_state(status) == "attention"
-            evidence = _activity(row, object_json(row["metadata_json"]), now)
+            state = run_state(status)
+            attention += state == "attention"
+            raw = row["metadata_json"]
+            if state not in ("running", "pending") and not may_contain_observation(raw):
+                undated += 1
+                continue
+            evidence = _activity(row, object_json(raw), now)
             active += evidence.active
             stale += evidence.stale
             if stamp := evidence.observed_at:
