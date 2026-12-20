@@ -1,6 +1,6 @@
 # DLite Task Backlog
 
-Last updated: 2026-12-18
+Last updated: 2026-12-19
 
 This file is the prioritized engineering backlog and working upgrade log for the repository.
 
@@ -12,6 +12,14 @@ This file is the prioritized engineering backlog and working upgrade log for the
 - For each upgrade, capture the motivation, likely files, workflow/status contracts touched, and validation plan.
 
 ## Upgrade Intake Log
+
+- [x] **Establish the Phase 0 DLite benchmark baseline.** The
+  [benchmark guide](tests/benchmarks/README.md) and [saved results](tests/benchmarks/phase0.json)
+  cover disposable catalogs with 100, 1,000 and 10,000 cases, packet imports,
+  dashboard queries and CLI responses. The baseline uses local `main` at `ea3c8a5`.
+  DLite met 35 of 48 checks. Four integrity
+  issues and three project selection issues account for the remaining checks.
+  Fixes and paired agent trials remain open.
 
 - [x] **Show code development stages in the DLite app.** Group development
   records under Code development and show each change’s recorded stage.
@@ -66,6 +74,12 @@ This file is the prioritized engineering backlog and working upgrade log for the
     Record Datamak-added input size, total cached and uncached input, output
     tokens, and model call counts. Verify that both versions preserve the
     facts and provenance needed for each task.
+  - **2026-12-19 audit** The [agent workflow audit](docs/agent_workflow_audit.md)
+    measured a median of about 3,437 input tokens for the installed skill,
+    project discovery, database resolution and status. The compact prototype
+    estimated 311 tokens for a known project with one tool definition.
+    Project scope changed entity totals in 8 of 18 profiles. The paired
+    model comparison remains open.
 
 ### Datamak Lite app updates
 

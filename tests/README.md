@@ -21,3 +21,12 @@ where to save reports. By default the runner writes these files in
 - `unit_test_report_<timestamp>.json`
 - `unit_test_report_latest.txt`
 - `unit_test_report_latest.json`
+
+## Phase 0 benchmarks
+
+Run the [local benchmarks](benchmarks/README.md) separately to compare the
+current checkout with the synthetic Phase 0 baseline.
+
+```bash
+python3 -m tests.benchmarks --compare tests/benchmarks/phase0.json
+```
