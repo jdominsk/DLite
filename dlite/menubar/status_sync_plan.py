@@ -12,16 +12,17 @@ from typing import Any
 
 from dlite.core.repository import LiteRepository
 from dlite.core.project_metadata import normalize_project_fields
+from dlite.core.run_evidence import current_job_id
 
 if __package__:
     from .status_sync_polaris import PBS_JOB_ID
     from .snapshot import (NO_REMOTE_DIRECTORY, POOL_TYPES, RUN_TYPES, ReadOnlyRepository,
-                           entity_location, load_user_index, object_json, recorded_job_id,
+                           entity_location, load_user_index, object_json,
                            recorded_simulation_kind, remote_location, run_state, utc_stamp)
 else:  # Launched as a bundled helper beside snapshot.py.
     from status_sync_polaris import PBS_JOB_ID
     from snapshot import (NO_REMOTE_DIRECTORY, POOL_TYPES, RUN_TYPES, ReadOnlyRepository,
-                          entity_location, load_user_index, object_json, recorded_job_id,
+                          entity_location, load_user_index, object_json,
                           recorded_simulation_kind, remote_location, run_state, utc_stamp)
 
 
@@ -46,12 +47,15 @@ class CaseSync:
     started_at: str | None = None
     stdout_log: str | None = None
     stderr_log: str | None = None
+    input_path: str | None = None
 
 
 @dataclass(frozen=True)
 class PoolSync:
     path: str
     cases: tuple[CaseSync, ...]
+    # Only infer a conventional DB location if a matching marker confirms it.
+    marker_uid: str | None = None
 
 
 @dataclass(frozen=True)
@@ -92,19 +96,18 @@ def resolve_plan(
     source: str = 'database',
 ) -> StatusSyncPlan:
     """Use registered project membership and exact structured remote identities."""
-    entry, database = registered_project(project_uid, config_dir)
+    _, database = registered_project(project_uid, config_dir)
     if source not in STATUS_SOURCES:
         raise ValueError('Unknown project status source.')
     if repository is not None:
         if repository.db_path.resolve() != database:
             raise ValueError('The selected project database changed since the sync was prepared.')
-        return _read_plan(project_uid, database, entry, repository, source)
+        return _read_plan(project_uid, database, repository, source)
     with ReadOnlyRepository(database) as repo:
-        return _read_plan(project_uid, database, entry, repo, source)
+        return _read_plan(project_uid, database, repo, source)
 
 
-def _read_plan(project_uid: str, database: Path, entry: dict[str, Any], repo: LiteRepository,
-               source: str) -> StatusSyncPlan:
+def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: str) -> StatusSyncPlan:
     rows = {row['id']: row for row in repo.list_entities(project_uid=project_uid)}
     if not any(row['uid'] == project_uid and row['type'] == repo.project_entity_type for row in rows.values()):
         raise ValueError('The registered project is missing from its local database.')
@@ -113,7 +116,7 @@ def _read_plan(project_uid: str, database: Path, entry: dict[str, Any], repo: Li
     if source == 'polaris':
         return _pbs_plan(project_uid, database, rows, metadata)
     pool_ids = {entity_id for entity_id, row in rows.items() if row['type'] in POOL_TYPES}
-    pool_paths = _pool_paths(repo, rows, metadata, pool_ids)
+    pool_paths, undeclared = _pool_paths(repo, rows, metadata, pool_ids)
     member_of = defaultdict(set)
     for relation in repo.conn.execute(
         """SELECT r.source_entity_id, r.target_entity_id FROM relation r
@@ -125,13 +128,14 @@ def _read_plan(project_uid: str, database: Path, entry: dict[str, Any], repo: Li
 
     pools_by_uid = {rows[pool_id]['uid']: pool_id for pool_id in pool_ids}
     for entity_id, info in metadata.items():
-        parent = info.get('parent_pool_uid')
-        if isinstance(parent, str) and parent:
-            member_of[entity_id].add(pools_by_uid.get(parent))
+        for parent in (info.get('parent_pool_uid'), info.get('pool_uid')):
+            if isinstance(parent, str) and parent:
+                member_of[entity_id].add(pools_by_uid.get(parent))
 
     if source == 'folders':
-        return _folder_plan(project_uid, database, repo, rows, metadata, entry, pool_ids, pool_paths, member_of)
+        return _folder_plan(project_uid, database, repo, rows, metadata, pool_ids, pool_paths, member_of)
     candidates = defaultdict(list)
+    markers = defaultdict(set)
     skipped = 0
     for entity_id, row in rows.items():
         if row['type'] not in RUN_TYPES:
@@ -147,33 +151,46 @@ def _read_plan(project_uid: str, database: Path, entry: dict[str, Any], repo: Li
             skipped += 1
             continue
         pool_id = next(iter(memberships))
-        path = pool_paths.get(pool_id)
-        if not path or not _is_gx(entry, info, metadata[pool_id]):
-            skipped += 1
-            continue
-
-        source_db = info.get('source_pool_database')
-        if source_db and remote_location(source_db, info) != ('perlmutter', path):
+        if pool_id not in pool_ids:
             skipped += 1
             continue
         raw_case_id = info.get('case_id')
         case_id = raw_case_id if isinstance(raw_case_id, str) and raw_case_id.strip() else None
+        pool_machine, pool_path = entity_location(rows[pool_id], metadata[pool_id])
+        path = pool_paths.get(pool_id)
+        marker_uid = None
+        if (pool_id in undeclared and pool_machine == 'perlmutter' and pool_path and pool_path != '/'
+                and case_id and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', case_id)
+                and run_dir == posixpath.join(pool_path, 'cases', case_id)
+                and info.get('input_path') == f'cases/{case_id}/input.toml'):
+            # Older Datamak packets declare the DB only in datamak_pool.json.
+            path = posixpath.join(pool_path, 'pool.db')
+            marker_uid = rows[pool_id]['uid']
+        if not path or not _matches_pool_db(info, path):
+            skipped += 1
+            continue
         if row['status'].strip().lower() in NO_REMOTE_DIRECTORY:
             skipped += 1
             continue
         # Existing case records may store only the shared pool directory or an input file.
-        pool_path = entity_location(rows[pool_id], metadata[pool_id])[1]
+        input_path = info.get('input_path')
+        if not isinstance(input_path, str) or not input_path:
+            input_path = run_dir if run_dir and run_dir.endswith(('.in', '.toml')) else None
         if run_dir and (run_dir in {pool_path, posixpath.dirname(path)}
                         or run_dir.endswith(('.in', '.toml'))):
             run_dir = None
         if case_id is None and run_dir is None:
             skipped += 1
             continue
+        markers[path].add(marker_uid)
         candidates[path].append(CaseSync(row['uid'], case_id, run_dir, row['status'], row['updated_at'],
-                                         row['metadata_json']))
+                                         row['metadata_json'], input_path=input_path))
 
     pools = []
     for path, cases in sorted(candidates.items()):
+        if len(markers[path]) != 1:
+            skipped += len(cases)
+            continue
         case_ids = Counter(case.case_id for case in cases if case.case_id is not None)
         run_dirs = Counter(case.run_dir for case in cases if case.run_dir is not None)
         unique_cases = tuple(sorted(
@@ -182,8 +199,12 @@ def _read_plan(project_uid: str, database: Path, entry: dict[str, Any], repo: Li
         ))
         skipped += len(cases) - len(unique_cases)
         if unique_cases:
-            pools.append(PoolSync(path, unique_cases))
+            pools.append(PoolSync(path, unique_cases, next(iter(markers[path]))))
     return StatusSyncPlan(project_uid, database, tuple(pools), skipped)
+
+
+def _needs_check(status: str) -> bool:
+    return status.strip().casefold() == 'prepared' or run_state(status) in {'running', 'pending'}
 
 
 def _pbs_plan(project_uid: str, database: Path, rows: dict[int, sqlite3.Row],
@@ -208,7 +229,7 @@ def _pbs_plan(project_uid: str, database: Path, rows: dict[int, sqlite3.Row],
         job_id = next(iter(current_ids)) if len(current_ids) == 1 else None
         if job_id:
             identities[job_id] += 1
-        if run_state(row['status']) in {'running', 'pending'}:
+        if _needs_check(row['status']):
             candidates.append(CaseSync(row['uid'], None, directory, row['status'], row['updated_at'],
                                        row['metadata_json'], job_id=job_id))
     jobs = tuple(sorted((case for case in candidates if identities[case.job_id] == 1), key=lambda case: case.uid))
@@ -217,7 +238,7 @@ def _pbs_plan(project_uid: str, database: Path, rows: dict[int, sqlite3.Row],
 
 def _folder_plan(project_uid: str, database: Path, repo: LiteRepository,
                  rows: dict[int, sqlite3.Row], metadata: dict[int, dict[str, Any]],
-                 entry: dict[str, Any], pool_ids: set[int], pool_paths: dict[int, str],
+                 pool_ids: set[int], pool_paths: dict[int, str],
                  member_of: dict[int, set[int | None]]) -> StatusSyncPlan:
     shared = {posixpath.dirname(path) for path in pool_paths.values()}
     for pool_id in pool_ids:
@@ -234,7 +255,7 @@ def _folder_plan(project_uid: str, database: Path, repo: LiteRepository,
         machine, path = entity_location(row, info)
         if machine != 'perlmutter':
             continue
-        # A shared GX directory needs a registered pool and an exact case identity.
+        # A shared directory needs a registered pool and an exact case identity.
         is_deck = bool(path and PurePosixPath(path).suffix in {'.in', '.toml'})
         directory = posixpath.dirname(path) if is_deck else path
         case_id = info.get('case_id')
@@ -242,7 +263,7 @@ def _folder_plan(project_uid: str, database: Path, repo: LiteRepository,
             shared_cases[directory, case_id] += 1
         if directory:
             directories[directory] += 1
-        if run_state(row['status']) in {'running', 'pending'}:
+        if _needs_check(row['status']):
             selected[entity_id] = (directory, is_deck)
 
     cases = []
@@ -260,9 +281,7 @@ def _folder_plan(project_uid: str, database: Path, repo: LiteRepository,
             pool_path = pool_paths.get(pool_id)
             if (not isinstance(raw_id, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', raw_id)
                     or shared_cases[directory, raw_id] != 1 or not pool_path
-                    or posixpath.dirname(pool_path) != directory or not _is_gx(entry, info, metadata[pool_id])):
-                continue
-            if (source_db := info.get('source_pool_database')) and remote_location(source_db, info) != ('perlmutter', pool_path):
+                    or posixpath.dirname(pool_path) != directory or not _matches_pool_db(info, pool_path)):
                 continue
             case_id = raw_id
             log_prefix = posixpath.join(directory, 'pool_logs', case_id)
@@ -276,7 +295,7 @@ def _folder_plan(project_uid: str, database: Path, repo: LiteRepository,
             logs, stdout_log, stderr_log = _folder_logs(repo, entity_id, info, directory, manifest)
             if is_deck and not logs:
                 continue
-            job_id = recorded_job_id(info, row['status'])
+            job_id = current_job_id(info, row['status'])
         cases.append(CaseSync(
             row['uid'], case_id, directory, row['status'], row['updated_at'], row['metadata_json'],
             logs=logs, job_id=job_id, kind=recorded_simulation_kind(info),
@@ -368,12 +387,24 @@ def _folder_logs(
     return logs, None, None
 
 
+def _matches_pool_db(info: dict[str, Any], path: str) -> bool:
+    """Reject a case explicitly pointing to a different pool database."""
+    for key in ('source_pool_database', 'pool_database', 'pool_db'):
+        value = info.get(key)
+        if not value or value == posixpath.basename(path):
+            continue
+        if remote_location(value, info) != ('perlmutter', path):
+            return False
+    return True
+
+
 def _pool_paths(
     repo: LiteRepository,
     rows: dict[int, sqlite3.Row],
     metadata: dict[int, dict[str, Any]],
     pool_ids: set[int],
-) -> dict[int, str]:
+) -> tuple[dict[int, str], set[int]]:
+    """Distinguish missing declarations from ambiguous or invalid ones."""
     observed = defaultdict(set)
     for pool_id in pool_ids:
         info = metadata[pool_id]
@@ -390,8 +421,11 @@ def _pool_paths(
             candidate, _, table = status_source.rpartition('::')
             if table in {'runs', 'cases'}:
                 source_db = candidate
-        for value in (info.get('pool_database'), source_db):
-            if not isinstance(value, str) or not value:
+        for value in (info.get('pool_database'), info.get('pool_db'), source_db):
+            if not value:
+                continue
+            if not isinstance(value, str):
+                observed[pool_id].add(None)
                 continue
             source_machine, source_path = remote_location(value, info)
             if not source_path and ':' not in value and PurePosixPath(value).name == value:
@@ -399,6 +433,8 @@ def _pool_paths(
             if (source_machine in {None, 'perlmutter'} and source_path
                     and posixpath.dirname(source_path) == root and PurePosixPath(source_path).suffix in DATABASE_SUFFIXES):
                 observed[pool_id].add(source_path)
+            else:
+                observed[pool_id].add(None)
     for artifact in repo.conn.execute(
         'SELECT * FROM artifact WHERE kind IN (?, ?, ?)', POOL_DATABASE_KINDS
     ):
@@ -418,12 +454,8 @@ def _pool_paths(
             machine, path = 'perlmutter', posixpath.normpath(posixpath.join(pool_path, raw_path))
         if machine == 'perlmutter' and path and posixpath.splitext(path)[1] in DATABASE_SUFFIXES:
             observed[pool_id].add(path)
-    return {pool_id: next(iter(paths)) for pool_id, paths in observed.items() if len(paths) == 1}
-
-
-def _is_gx(entry: dict[str, Any], case_info: dict[str, Any], pool_info: dict[str, Any]) -> bool:
-    codes = [info.get('code') for info in (case_info, pool_info) if info.get('code')]
-    if codes:
-        return all(isinstance(code, str) and re.match(r'^gx(?:-r)?(?:\s|$)', code, re.IGNORECASE) for code in codes)
-    project_type = entry.get('project_type')
-    return isinstance(project_type, str) and project_type.lower().startswith('gx_')
+        else:
+            # A local artifact cannot authorize an implicit remote database.
+            observed.setdefault(pool_id, set())
+    return ({pool_id: next(iter(paths)) for pool_id, paths in observed.items()
+             if len(paths) == 1 and None not in paths}, pool_ids.difference(observed))

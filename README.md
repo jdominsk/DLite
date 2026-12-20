@@ -224,28 +224,31 @@ and the [workflow comparison](tests/benchmarks/README.md#phase-3-results).
 
 #### Optional local usage report
 
-In the Mac app, open **Token count** beside the project database size and turn on
-**Count compact responses**. The [daily chart and totals](dlite/menubar/README.md#dlite-token-count)
-show estimates for today, the last 7 days, the last 30 days and all time.
-You can also ask your agent for the cumulative report or to change the
-setting. The commands are `python3 -m dlite.cli agent-usage`
-with `--enable`, no flag or `--disable`. Recording starts **off**. Disabling
-preserves past measurements. Each Datamak config directory has its own
-setting and history.
+Open **Token count** in the Mac app and enable **Count DLite commands**.
+The CLI equivalent is `python3 -m dlite.cli agent-usage --enable`. Omit
+the flag to see totals by operation or use `--disable` to stop recording
+and keep past measurements. Counting starts off for each Datamak config
+directory. The app and CLI can work without a hook.
 
-For successful calls to the four compact CLI commands above, DLite appends
-the UTC time, command and evidence topic, UTF-8 response size including the
-newline, and elapsed microseconds to `$DATAMAK_HOME/agent-usage/events.jsonl`
-(default `~/.datamak/agent-usage/events.jsonl`). Timing covers the lookup
-and JSON encoding, excluding process startup, printing and logging.
-The file omits prompts, arguments, paths, project IDs and result text.
-The agent can continue using the same commands without a hook.
+DLite counts successful compact lookups, reports, registry queries, imports
+and other [supported CLI commands](dlite/core/agent_usage.py). One write
+command can update many cases. Dry runs, dashboard refreshes, direct Python
+calls and simulation CPU or GPU time are excluded. The estimate divides
+combined UTF-8 output bytes by 3.5. [Accuracy](tests/benchmarks/README.md#compact-read-efficiency)
+depends on the response.
 
-The report groups calls by operation and estimates response tokens from
-total bytes divided by 3.5. [Sample accuracy](tests/benchmarks/README.md#compact-read-efficiency)
-varies by response. These counts exclude skill text, full reports, other tools,
-model output, caching and repeated context. Use them to compare DLite reads.
-Only the host can report model usage for the whole turn.
+The local history in `$DATAMAK_HOME/agent-usage/events.jsonl` defaults to
+`~/.datamak/agent-usage/events.jsonl`. It records UTC time, operation, output
+size and elapsed microseconds. Arguments, paths, project IDs and response
+text are excluded. When a workspace can read this history but cannot append,
+the CLI can leave a receipt in a private account-specific directory under
+`/tmp`. The Mac app collects it on local refresh, using a random receipt ID
+to prevent duplicate counts. Uncollected receipts can disappear if the
+system clears temporary files.
+
+The [Mac panel](dlite/menubar/README.md#dlite-token-count) also offers a
+separate opt-in comparison with local Codex counters. This comparison is
+specific to the Mac user and stays outside research databases.
 
 ## Literature Catalogue
 

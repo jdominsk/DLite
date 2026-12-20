@@ -143,12 +143,14 @@ struct Snapshot: Decodable, Equatable {
     }
 
     func statusSyncTargets(activeOnly: Bool = false) -> [StatusSyncTarget] {
-        let sources: [StatusSyncSource] = [.folders, .database, .polaris]
+        // Read worker attempts before a folder-only completion can retire the case.
+        let sources: [StatusSyncSource] = [.database, .folders, .polaris]
         return sources.flatMap { source in
             projects.compactMap { project in
                 guard project.supportsSyncSource(source) else { return nil }
                 if activeOnly, !(project.simulations ?? []).contains(where: { run in
-                    (run.state == "running" || run.state == "pending")
+                    run.disposition == nil &&
+                        (run.awaitsRemoteCheck || (source == .database && run.status.lowercased() == "interrupted"))
                         && (run.details?.machine ?? source.machineName) == source.machineName
                 }) { return nil }
                 return StatusSyncTarget(projectUID: project.uid, projectName: project.name, source: source)
@@ -325,6 +327,7 @@ struct ProjectSnapshot: Decodable, Equatable, Identifiable {
     let simulations: [ProjectSimulation]?
     let simulationPools: [ProjectSimulation]?
     let poolGroups: [ProjectPool]?
+    let hasPerlmutterPools: Bool?
     let catalog: [ProjectCatalogObject]?
 
     var id: String { uid }
@@ -340,15 +343,12 @@ struct ProjectSnapshot: Decodable, Equatable, Identifiable {
     }
 
     var supportsStatusSync: Bool {
-        hasPerlmutter
-            && "\(name) \(uid)".lowercased()
-                .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .contains("gx")
+        hasPerlmutterPools == true
     }
 
     var supportsFolderStatusVerification: Bool {
         simulations?.contains { simulation in
-            guard simulation.state == "running" || simulation.state == "pending" else { return false }
+            guard simulation.awaitsRemoteCheck else { return false }
             if let machine = simulation.details?.machine {
                 return machine.caseInsensitiveCompare("Perlmutter") == .orderedSame
             }
@@ -413,6 +413,9 @@ struct ProjectSimulation: Decodable, Equatable, Identifiable {
 
     var id: String { uid }
     var isFinished: Bool { state == "completed" && disposition == nil }
+    var awaitsRemoteCheck: Bool {
+        state == "running" || state == "pending" || status.lowercased() == "prepared"
+    }
     var needsReview: Bool { state == "attention" || staleActivity == true }
     var sortDate: String? { details?.touchedAt ?? details?.updatedAt ?? details?.observedAt ?? updatedAt }
 
@@ -452,7 +455,22 @@ private enum ProjectSimulationRow: Identifiable {
     }
 }
 
+struct RecordedAttempt: Decodable, Equatable {
+    let status: String
+    let observedAt: String
+    let attemptId: String?
+    let jobId: String?
+    let startedAt: String?
+    let finishedAt: String?
+    let checkpointPath: String?
+    let savedStep: Int?
+    let completedStep: Int?
+    let stopReason: String?
+    let exitCode: Int?
+}
+
 struct ProjectSimulationDetails: Decodable, Equatable {
+    let attempts: [RecordedAttempt]?
     let machine: String?
     let runPath: String?
     let updatedAt: String?
@@ -1061,7 +1079,10 @@ struct Dashboard: View {
         let projectChoices = projects.map { ChecklistChoice(id: $0.uid, name: $0.name) }.sorted(by: ChecklistChoice.byName)
         let machines = Set(feed.map(\.machine)).map { ChecklistChoice(id: $0, name: $0) }.sorted(by: ChecklistChoice.byName)
         let scopedFeed = feedFilters.projects.map { snapshot.simulationFeed(in: $0) } ?? feed
-        let matching = scopedFeed.filter { feedFilter.includes($0.run) && feedFilters.includes($0) }
+        let matching = scopedFeed.filter {
+            let flagged = feedFilter == .attention && workerReport($0.run, in: $0.project) != nil
+            return (feedFilter.includes($0.run) || flagged) && feedFilters.includes($0)
+        }
         let grouped = snapshot.groupedSimulationFeed(matching, in: feedFilters.projects)
         let rows = recordSort.sorted(grouped, name: \.name, date: \.sortDate)
         let projectLabel = feedFilters.projects.map { "Projects (\($0.count.formatted()))" } ?? "Projects"
@@ -1149,6 +1170,7 @@ struct Dashboard: View {
 
     private func feedPoolItem(_ key: SimulationKey, pool: ProjectPool, members: [SimulationEntry]) -> some View {
         let expanded = expandedFeedPool == key
+        let reported = members.contains { workerReport($0.run, in: $0.project) != nil }
         let newlyFinished = members.filter { newCompletions.contains($0.id) }.count
         let visible = expanded ? recordSort.sorted(members, name: \.run.name, date: \.sortDate) : []
         let count = members.count == 1 ? "1 simulation" : "\(members.count.formatted()) simulations"
@@ -1163,7 +1185,7 @@ struct Dashboard: View {
                 poolRow(name: pool.name, goal: expanded ? (pool.goal ?? subtitle) : subtitle,
                         machines: pool.machines, summary: newlyFinished > 0 ? "\(count) · \(newlyFinished.formatted()) newly finished" : count,
                         needsReview: members.contains { $0.run.needsReview }, expanded: expanded,
-                        newlyFinished: newlyFinished > 0, failureLabel: pool.failureLabel)
+                        newlyFinished: newlyFinished > 0, failureLabel: pool.failureLabel, reported: reported)
             }
             .buttonStyle(.plain)
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
@@ -1231,7 +1253,8 @@ struct Dashboard: View {
         let types = Set((simulations + poolRecords).map { $0.kind ?? "Unspecified" }).sorted()
         let selectedKind = simulationKind.flatMap { types.contains($0) ? $0 : nil }
         let matching = simulations.filter {
-            (selectedKind == nil || ($0.kind ?? "Unspecified") == selectedKind) && simulationFilter.includes($0)
+            (selectedKind == nil || ($0.kind ?? "Unspecified") == selectedKind) &&
+                (simulationFilter.includes($0) || (simulationFilter == .review && workerReport($0, in: project) != nil))
         }
         let byUID = Dictionary(uniqueKeysWithValues: simulations.map { ($0.uid, $0) })
         let matchingUIDs = Set(matching.map(\.uid))
@@ -1325,7 +1348,8 @@ struct Dashboard: View {
             } label: {
                 poolRow(name: pool.name, goal: pool.goal, machines: pool.machines,
                         summary: needsReview == 0 ? count : "\(count) · \(needsReview.formatted()) to review",
-                        needsReview: needsReview > 0, expanded: expanded, failureLabel: pool.failureLabel)
+                        needsReview: needsReview > 0, expanded: expanded, failureLabel: pool.failureLabel,
+                        reported: matching.contains { workerReport($0, in: project) != nil })
             }
             .buttonStyle(.plain)
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
@@ -1368,7 +1392,7 @@ struct Dashboard: View {
 
     private func poolRow(name: String, goal: String?, machines: [String]?, summary: String,
                          needsReview: Bool, expanded: Bool, newlyFinished: Bool = false,
-                         failureLabel: String? = nil) -> some View {
+                         failureLabel: String? = nil, reported: Bool = false) -> some View {
         let location = (machines ?? []).joined(separator: ", ")
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
@@ -1378,6 +1402,9 @@ struct Dashboard: View {
                     .lineLimit(expanded ? nil : 2)
                 Text(location.isEmpty ? summary : "\(location) · \(summary)")
                     .font(.caption).foregroundStyle(newlyFinished ? .green : (needsReview ? amber : .secondary))
+                if reported {
+                    Text("Worker activity · Slurm unverified").font(.caption2).foregroundStyle(amber)
+                }
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 4)
@@ -1437,6 +1464,15 @@ struct Dashboard: View {
         .background(panelFill, in: RoundedRectangle(cornerRadius: 8))
     }
 
+    private func workerReport(_ run: ProjectSimulation, in project: ProjectSnapshot) -> PoolActivity? {
+        guard run.disposition == nil,
+              let claim = statusSync.poolReport(project: project.uid, uid: run.uid),
+              max(run.details?.observedAt ?? "", run.details?.updatedAt ?? "") < claim.observedAt,
+              let checked = try? Date.ISO8601FormatStyle().parse(claim.observedAt),
+              Date().timeIntervalSince(checked) < 3600 * 2 else { return nil }
+        return claim
+    }
+
     private func simulationItem(_ simulation: ProjectSimulation, project: ProjectSnapshot, inFeed: Bool = false) -> some View {
         let key = project.simulationKey(simulation.uid)
         let expanded = expandedSimulation == key
@@ -1450,7 +1486,8 @@ struct Dashboard: View {
                 reviewingSimulation = nil
                 reviewingPool = nil
             } label: {
-                simulationRow(simulation, expanded: expanded, project: inFeed ? project.name : nil, isNew: isNew)
+                simulationRow(simulation, expanded: expanded, project: inFeed ? project.name : nil, isNew: isNew,
+                              report: workerReport(simulation, in: project))
             }
             .buttonStyle(.plain)
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
@@ -1473,7 +1510,7 @@ struct Dashboard: View {
     }
 
     private func simulationRow(_ simulation: ProjectSimulation, expanded: Bool,
-                               project: String? = nil, isNew: Bool = false) -> some View {
+                               project: String? = nil, isNew: Bool = false, report: PoolActivity? = nil) -> some View {
         let recordedStatus = simulation.status.trimmingCharacters(in: .whitespacesAndNewlines)
         let usesRecordedStatus = simulation.state == "attention" || simulation.state == "other"
         let title: String? = if isNew {
@@ -1505,6 +1542,9 @@ struct Dashboard: View {
                     .compactMap { $0 }.joined(separator: " · ")
                 if !subtitle.isEmpty {
                     Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if let report {
+                    workerActivity(report)
                 }
             }
             Spacer(minLength: 4)
@@ -1621,6 +1661,32 @@ struct Dashboard: View {
         .help("Open \(url.lastPathComponent)")
     }
 
+    private func workerActivity(_ activity: PoolActivity) -> some View {
+        let values = ["Worker reports \(activity.status.lowercased())", "Slurm unverified",
+                      activity.attemptId.map { "Attempt \($0)" },
+                      activity.completedStep.map { "Step \($0.formatted())" },
+                      displayDate(activity.observedAt, includeTime: true)]
+        return Text(values.compactMap { $0 }.joined(separator: " · "))
+            .font(.caption2).foregroundStyle(amber).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func attemptDetails(_ attempt: RecordedAttempt) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            let label = attempt.attemptId.map { "Attempt \($0)" } ?? "Recorded execution"
+            detailLine(label, attempt.status)
+            if let job = attempt.jobId { detailLine("Job ID", job) }
+            if let start = displayDate(attempt.startedAt, includeTime: true) { detailLine("Started", start) }
+            if let end = displayDate(attempt.finishedAt, includeTime: true) { detailLine("Finished", end) }
+            if let step = attempt.completedStep { detailLine("Completed step", step.formatted()) }
+            if let step = attempt.savedStep { detailLine("Checkpoint step", step.formatted()) }
+            if let path = attempt.checkpointPath { pathLine("Checkpoint", path) }
+            if let reason = attempt.stopReason { detailLine("Stop reason", reason) }
+            if let code = attempt.exitCode { detailLine("Exit code", String(code)) }
+            if let date = displayDate(attempt.observedAt, includeTime: true) { detailLine("Observed", date) }
+        }
+        .padding(.vertical, 4)
+    }
+
     private func simulationDetails(_ simulation: ProjectSimulation) -> some View {
         let details = simulation.details
         let status = simulation.status.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1631,6 +1697,15 @@ struct Dashboard: View {
             if let note = simulation.reviewNote, !note.isEmpty { detailLine("Review note", note) }
             if let machine = details?.machine { detailLine("Machine", machine) }
             if let job = details?.jobId { detailLine("Recorded job ID", job) }
+            if let attempts = details?.attempts, !attempts.isEmpty {
+                DisclosureGroup("Recent attempts (\(attempts.count))") {
+                    ForEach(attempts.indices, id: \.self) { index in
+                        if index > 0 { Divider() }
+                        attemptDetails(attempts[index])
+                    }
+                }
+                .font(.caption)
+            }
             if let path = details?.runPath { pathLine("Run path", path) }
             if let date = displayDate(details?.observedAt, includeTime: true) { detailLine("Last status observation", date) }
             if let date = displayDate(details?.updatedAt, includeTime: true) { detailLine("Record updated", date) }
@@ -1934,6 +2009,16 @@ struct Dashboard: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+            }
+            if let claims = result.reportedActive, !claims.isEmpty {
+                DisclosureGroup("\(claims.count) worker reports awaiting Slurm confirmation") {
+                    ForEach(claims) { claim in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(claim.name)
+                            workerActivity(claim)
+                        }
+                    }
+                }
             }
             if let changes = result.changes, !changes.isEmpty {
                 DisclosureGroup("\(changes.count) saved status changes") {

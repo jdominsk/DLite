@@ -114,7 +114,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 # Keep the helpers paired with their metadata reader even when a User build
 # already points to a separate checkout with an older registry interface.
 /usr/bin/tar -C "$repo" --exclude='__pycache__' -cf - \
-    dlite/__init__.py dlite/core dlite/schema/dlite_schema.sql \
+    dlite/__init__.py dlite/core dlite/adapters/__init__.py dlite/adapters/codex_usage.py dlite/schema/dlite_schema.sql \
     | /usr/bin/tar -C "$contents/Resources" -xf -
 if ! "$demo"; then
     /bin/cp "$source_dir/remote_quota.py" "$source_dir/status_sync.py" "$source_dir/run_review.py" \

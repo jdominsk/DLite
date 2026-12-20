@@ -53,7 +53,7 @@ private struct SnapshotReader {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
         var arguments = ["-B", script.path]
-        if isDemo { arguments.append("--demo") }
+        arguments.append(isDemo ? "--demo" : "--collect-usage")
         if let configDirectory, !configDirectory.isEmpty {
             arguments += ["--config-dir", configDirectory]
         }
@@ -354,7 +354,7 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
 
     @objc private func checkActiveSimulations() {
         guard let snapshot = state.snapshot else { return }
-        statusSync.refreshAll(snapshot.statusSyncTargets(activeOnly: true))
+        statusSync.refreshAll(snapshot.statusSyncTargets(activeOnly: true), automatic: true)
     }
 
     private func acknowledgeCompletion(_ key: SimulationKey) {

@@ -10,8 +10,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from dlite.core.attempt_history import progress_fields, record_attempt
 from dlite.core.repository import LiteRepository
-from dlite.core.restart import prepare_run_update
+from dlite.core.restart import PROGRESS_FIELDS, attempt_changed, attempt_id, prepare_run_update
 
 if __package__:
     from .snapshot import (FOLLOW_UP_AFTER, RUN_TYPES, STATUS_SYNC_OBSERVATION, ReadOnlyRepository,
@@ -36,6 +37,8 @@ WORKER_STATUSES = {
 STOPPED_STEP_STATES = {"BOOT_FAIL", "CANCELLED", "DEADLINE", "NODE_FAIL", "PREEMPTED", "TIMEOUT"}
 PBS_STATES = {"R": {"RUNNING"}, "Q": {"PENDING"}, "W": {"PENDING"},
               "F": {"SUCCESS", "CRASHED", "INTERRUPTED"}}
+POOL_FIELDS = ("status", "observed_at", "status_at", "job_id", "job_state", "attempt_id",
+               "started_at", "finished_at", "exit_code", "stop_reason", "progress_at", *PROGRESS_FIELDS)
 
 
 class _WritableRepository(LiteRepository):
@@ -157,8 +160,7 @@ def _scoped_matches(
         if len(eligible) == 1:
             uid, case = next(iter(eligible.items()))
             evidence = {
-                **{key: remote[key] for key in ("status", "observed_at", "status_at", "job_id", "job_state")
-                   if key in remote},
+                **{key: remote[key] for key in POOL_FIELDS if key in remote},
                 "pool_path": pool_path,
                 "case_id": case_id,
                 "run_dir": run_dir,
@@ -169,6 +171,7 @@ def _scoped_matches(
 
 def _effective_observation(
     row: sqlite3.Row, metadata: dict[str, Any], remote: dict[str, Any], now: datetime,
+    *, worker_report: bool = False,
 ) -> tuple[str, dict[str, Any]] | None:
     raw_status = remote.get("status")
     raw_status = raw_status.strip().upper() if isinstance(raw_status, str) else ""
@@ -202,9 +205,26 @@ def _effective_observation(
     job_id = str(job_id) if type(job_id) in (str, int) else None
     job_state = job_state.upper() if isinstance(job_state, str) else None
     started_at = utc_stamp(remote.get("started_at"))
-    if status == "RUNNING" and not (job_id and job_state in {"RUNNING", "R"}):
+    finished_at = utc_stamp(remote.get("finished_at"))
+    if ((remote.get("started_at") is not None and not started_at)
+            or (remote.get("finished_at") is not None and not finished_at)
+            or (started_at and started_at > (finished_at or observed_at))
+            or (finished_at and finished_at > observed_at)):
         return None
-    if not unchanged:
+    confirmed_running = job_id and job_state in {"RUNNING", "R"}
+    if worker_report:
+        if (status != "RUNNING" or confirmed_running or not status_at
+                or status_at < utc_stamp((now - FOLLOW_UP_AFTER).isoformat())):
+            return None
+    elif status == "RUNNING" and not confirmed_running:
+        return None
+    attempt = attempt_id(remote)
+    if remote.get("attempt_id") is not None and not attempt:
+        return None
+    # A fresh poll can return an old worker record even when its status
+    # matches the local label. A different attempt must pass the time check.
+    boundary = attempt_changed(metadata, current, remote, status)
+    if not unchanged or boundary:
         catalog_at = utc_stamp(row["updated_at"], sqlite=True)
         local_at = latest([last_confirmed, catalog_at])
         transition_at = status_at
@@ -228,6 +248,8 @@ def _effective_observation(
         )
         if not transition_at or (local_at and transition_at <= local_at and not accounted_stop):
             return None
+    elif previous and status_at and status_at < (utc_stamp(previous.get("status_at")) or ""):
+        return None
 
     next_status = current if unchanged else status
     evidence = {
@@ -236,8 +258,37 @@ def _effective_observation(
         "status_at": status_at, "started_at": started_at, "job_id": job_id, "job_state": job_state,
         "source": remote.get("source"), "evidence": remote.get("evidence"),
         "evidence_kind": remote.get("evidence_kind"), "stderr_log": remote.get("stderr_log"),
-        "exit_code": remote.get("exit_code") if type(remote.get("exit_code")) is int else None,
+        "attempt_id": attempt,
     }
+    if status in {"SUCCESS", "INTERRUPTED", "CRASHED"}:
+        if remote.get("source") == "polaris" or remote.get("evidence_kind") == "slurm_log_paths":
+            finished_at = finished_at or status_at
+        evidence["finished_at"] = finished_at
+        if type(remote.get("exit_code")) is int:
+            evidence["exit_code"] = remote["exit_code"]
+        reason = remote.get("stop_reason")
+        if isinstance(reason, str) and reason.strip():
+            evidence["stop_reason"] = reason.strip()
+        elif job_state in STOPPED_STEP_STATES:
+            evidence["stop_reason"] = job_state
+    elif status == "RUNNING" and (remote.get("source") == "polaris"
+                                  or remote.get("evidence") == "Slurm working directory"):
+        evidence["started_at"] = started_at or status_at
+    # A worker status timestamp can date a checkpoint, but the time of this
+    # poll alone cannot make an old or undated checkpoint current.
+    progress = progress_fields(remote)
+    progress_at = utc_stamp(remote["progress_at"]) if "progress_at" in remote else status_at
+    if (progress and progress_at and (last_confirmed is None or progress_at > last_confirmed)
+            and (started_at or "") <= progress_at <= (finished_at or observed_at)):
+        evidence.update(progress, progress_at=progress_at)
+    elif (status == "RUNNING" and confirmed_running and not boundary and previous
+          and status_at and status_at == previous.get("status_at") and "progress_at" not in remote
+          and job_id == previous.get("job_id") and type(metadata.get("completed_step")) is int
+          and progress.get("completed_step", -1) > metadata["completed_step"]):
+        # Some pools date a running row only when the attempt starts.
+        # A rising step in the same confirmed job documents advancement.
+        # It says nothing about the age of any checkpoint on the row.
+        evidence.update(completed_step=progress["completed_step"], progress_at=observed_at)
     return next_status, {key: value for key, value in evidence.items() if value is not None}
 
 
@@ -259,21 +310,31 @@ def preview_status_sync(
     *,
     checked: int | None = None,
     skipped: int = 0,
+    reported_active: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Return status changes and observations eligible for a separate local apply."""
     now = datetime.now(timezone.utc)
-    matched = _scoped_matches(plan, observations)
-    changes, records = [], []
+    reports = (reported_active or []) if plan.source == "database" else []
+    # Match both sets together so contradictory evidence cannot result in
+    # either a saved status or a misleading flag for the same simulation.
+    matched = _scoped_matches(plan, observations + reports)
+    worker_uids = set(_scoped_matches(plan, reports)) if reports else set()
+    changes, records, flags = [], [], []
     with ReadOnlyRepository(plan.database) as repo:
         rows = _project_runs(repo, plan.project_uid, plan.source)
         for uid, (case, remote) in sorted(matched.items()):
             row = rows.get(uid)
             if not _eligible_row(row, case) or (metadata := _metadata(row)) is None:
                 continue
-            result = _effective_observation(row, metadata, remote, now)
+            result = _effective_observation(row, metadata, remote, now, worker_report=uid in worker_uids)
             if result is None:
                 continue
             status, evidence = result
+            if uid in worker_uids:
+                flags.append({"uid": uid, "name": row["name"],
+                              **{key: evidence[key] for key in ("status", "observed_at", "attempt_id", "completed_step")
+                                 if key in evidence}})
+                continue
             records.append({
                 "uid": uid,
                 "row_version": _row_version(row),
@@ -289,16 +350,19 @@ def preview_status_sync(
         state, message = "ready", "Remote status changes are ready to review."
     elif records:
         state, message = "current", "Verified remote statuses match DLite."
+    elif flags:
+        state, message = "unverified", "Workers reported activity without scheduler confirmation."
     unverified = plan.skipped + skipped + len(observations) - len(records)
     return {
         "state": state,
         "source": plan.source,
         "message": message,
         "checked": checked if checked is not None else len(observations),
-        "matched": len(matched),
+        "matched": len(matched.keys() - worker_uids),
         "skipped": unverified,
         **({"unverified": unverified} if plan.source != "database" else {}),
         "recordable": len(records),
+        "reported_active": flags,
         "changes": changes,
         "preview": {"project_uid": plan.project_uid, "database": str(plan.database),
                     "source": plan.source, "records": records}
@@ -350,14 +414,21 @@ def apply_status_sync(
             # A terminal check may omit the job. Keep its earlier ID as a
             # historical hint only, never as a verified current assignment.
             prior = metadata.get(STATUS_SYNC_OBSERVATION) or {}
-            if not evidence.get("job_id") and prior.get("local_status") == row["status"]:
+            if (not evidence.get("job_id") and prior.get("local_status") == row["status"]
+                    and not attempt_changed(metadata, row["status"], evidence, status)):
                 last = prior.get("job_id") or prior.get("last_job_id")
                 if last:
                     evidence["last_job_id"] = last
             update = {STATUS_SYNC_OBSERVATION: {**evidence, "local_status": status}}
             if row["type"] in RUN_TYPES:
+                update.update({key: evidence[key] for key in ("attempt_id", "started_at", *PROGRESS_FIELDS)
+                               if key in evidence})
+                if "progress_at" in evidence:
+                    update["last_progress_check_utc"] = evidence["progress_at"]
                 prepare_run_update(conn, row, metadata, update, status)
             metadata.update(update)
+            if row["type"] in RUN_TYPES:
+                record_attempt(conn, row["id"], status, metadata)
             conn.execute(
                 "UPDATE entity SET status = ?, metadata_json = ?, updated_at = datetime('now') WHERE id = ?",
                 (status, json.dumps(metadata, sort_keys=True), row["id"]),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,9 @@ import sqlite3
 import subprocess
 import sys
 
+from dlite.adapters.codex_usage import codex_usage
 from dlite.core.agent_usage import set_usage_enabled, usage_report
+from dlite.core.run_evidence import object_json, run_presentation
 
 if __package__:
     from .remote_quota import CONNECT_OPTIONS, HOSTS, SSH_OPTIONS, connection_error, connection_options, connection_status
@@ -28,13 +31,40 @@ def unavailable(message, **details):
     return {"state": "unavailable", "message": message, **details}
 
 
+def automatic_plan(plan):
+    """Filter after resolving identities so a hidden duplicate stays ambiguous."""
+    def eligible(case):
+        state, decision = run_presentation(case.status, object_json(case.metadata_json))
+        status = case.status.strip().casefold()
+        return not decision and (
+            state in {"running", "pending"} or status == "prepared"
+            or (plan.source == "database" and status == "interrupted")
+        )
+
+    pools = []
+    for pool in plan.pools:
+        cases = tuple(case for case in pool.cases if eligible(case))
+        if cases:
+            pools.append(replace(pool, cases=cases))
+    return replace(plan, pools=tuple(pools),
+                   folders=tuple(c for c in plan.folders if eligible(c) and (c.logs or c.job_id)),
+                   pbs_jobs=tuple(c for c in plan.pbs_jobs if eligible(c)))
+
+
 def check(plan):
     polaris = plan.source == "polaris"
     folders = plan.source == "folders"
     machine = "polaris" if polaris else "perlmutter"
     label = "Polaris" if polaris else "Perlmutter"
     host = HOSTS[machine]
-    command = "exec /usr/bin/python3 -" if polaris else 'exec "$HOME/.conda/envs/gxenv/bin/python" -'
+    # Only the standard library is needed. Prefer the user's login Python,
+    # with the existing GX installation as a fallback for older login nodes.
+    command = "exec /usr/bin/python3 -B -" if polaris else (
+        'for py in python3 python3.13 python3.12 python3.11 python3.10 python3.9 '
+        '"$HOME/.conda/envs/gxenv/bin/python"; do '
+        '"$py" -IB -c "import sqlite3,sys; sys.exit(sys.version_info < (3, 9))" 2>/dev/null '
+        '&& exec "$py" -IB -; done; exit 127'
+    )
     if polaris:
         reader_name, collector = "status_sync_polaris.py", "collect_status"
         targets = [case.job_id for case in plan.pbs_jobs]
@@ -49,7 +79,9 @@ def check(plan):
     else:
         reader_name, collector = "status_sync_remote.py", "collect_status"
         targets = [
-            {"path": pool.path, "cases": [{"case_id": case.case_id, "run_dir": case.run_dir} for case in pool.cases]}
+            {"path": pool.path, "marker_uid": pool.marker_uid, "project_uid": plan.project_uid,
+             "cases": [{"case_id": case.case_id, "run_dir": case.run_dir, "input_path": case.input_path}
+                       for case in pool.cases]}
             for pool in plan.pools
         ]
     reader = Path(__file__).with_name(reader_name).read_text(encoding="utf-8")
@@ -79,7 +111,7 @@ def check(plan):
     if result.returncode in {126, 127}:
         if polaris:
             return unavailable("Polaris status sync needs /usr/bin/python3 on the login node.")
-        return unavailable("Run status sync needs the Perlmutter GX Python environment at ~/.conda/envs/gxenv/bin/python.")
+        return unavailable("Perlmutter status checks need Python 3.9 or newer with SQLite on the login node.")
     if result.returncode != 0:
         target = "registered PBS jobs" if polaris else "simulation folders" if folders else "registered pools"
         return unavailable(f"The {label} login node could not check the {target}.")
@@ -88,17 +120,20 @@ def check(plan):
         observations = response["observations"]
         checked = response["checked"]
         skipped = response["skipped"]
+        reported = response.get("reported_active", []) if plan.source == "database" else []
         unreadable = response["unreadable_pools"] if plan.source == "database" else 0
         if (
             not isinstance(observations, list) or any(not isinstance(row, dict) for row in observations)
             or any(type(count) is not int or count < 0 for count in (checked, skipped, unreadable))
+            or not isinstance(reported, list) or len(reported) > skipped
+            or any(not isinstance(row, dict) for row in reported)
             or checked != len(observations) + skipped
             or ((folders or polaris) and checked != len(targets))
         ):
             raise ValueError("Invalid remote response")
     except (KeyError, TypeError, ValueError):
         return unavailable(f"{label} returned an unreadable run status response.")
-    preview = preview_status_sync(plan, observations, checked=checked, skipped=skipped)
+    preview = preview_status_sync(plan, observations, checked=checked, skipped=skipped, reported_active=reported)
     if unreadable:
         preview["unreadable_pools"] = unreadable
         preview["message"] += f" Could not read {unreadable} recorded pool database(s)."
@@ -131,7 +166,18 @@ def run(args):
     source = args.source
     try:
         if args.action == "agent-usage":
-            return usage_report(args.config_dir, include_daily=True)
+            try:
+                codex = codex_usage(args.config_dir)
+            except (OSError, ValueError, sqlite3.Error):
+                codex = {"enabled": False, "message": "Could not read the private Codex usage file."}
+            report = usage_report(args.config_dir, include_daily=True, since=codex.get("since"))
+            return {**report, "codex": codex}
+        if args.action == "set-codex-usage":
+            payload = json.load(sys.stdin)
+            if not isinstance(payload, dict) or set(payload) != {"enabled"} or type(payload["enabled"]) is not bool:
+                raise ValueError("Invalid Codex usage preference.")
+            codex_usage(args.config_dir, enable=payload["enabled"])
+            return {"state": "applied", "message": "Local Codex counter preference saved."}
         if args.action == "set-agent-usage":
             payload = json.load(sys.stdin)
             if not isinstance(payload, dict) or set(payload) != {"enabled"}:
@@ -155,24 +201,29 @@ def run(args):
             return {"state": "applied", "message": "Simulation review saved."}
         if args.action == "connection":
             return connection_status("polaris" if source == "polaris" else "perlmutter")
-        if args.action in {"check", "refresh"}:
+        if args.action in {"check", "refresh", "poll"}:
             plan = resolve_plan(args.project_uid, args.config_dir, source=source)
+            if args.action == "poll":
+                plan = automatic_plan(plan)
+                if not (plan.pools or plan.folders or plan.pbs_jobs):
+                    return {"state": "unchanged", "source": source, "checked": 0,
+                            "message": "No eligible cases for this check."}
             if source == "folders" and not plan.folders:
                 return unavailable(
-                    "No running or pending Perlmutter simulations have a uniquely identifiable directory or pool case.",
+                    "No eligible Perlmutter simulations have a uniquely identifiable directory or pool case.",
                     source=source, checked=0, unverified=plan.skipped,
                 )
             if source == "database" and not plan.pools:
                 return unavailable(
-                    "This project has no Perlmutter GX pool runs with registered remote paths and exact run identifiers.",
+                    "No Perlmutter pool cases have both a registered remote source and a unique case identity.",
                     source=source, skipped=plan.skipped,
                 )
             if source == "polaris" and not plan.pbs_jobs:
                 return unavailable(
-                    "No running or queued Polaris runs with a unique recorded PBS job ID.",
+                    "No eligible Polaris runs have a unique recorded PBS job ID.",
                     source=source, checked=0, unverified=plan.skipped,
                 )
-            result = refresh(plan, config_dir=args.config_dir) if args.action == "refresh" else check(plan)
+            result = check(plan) if args.action == "check" else refresh(plan, config_dir=args.config_dir)
             return {**result, "source": source}
 
         try:
@@ -197,8 +248,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-uid", "--campaign-uid")
     parser.add_argument("--config-dir", type=Path)
-    global_actions = ("connection", "agent-usage", "set-agent-usage")
-    parser.add_argument("action", choices=(*global_actions, "check", "refresh", "apply", "review"))
+    global_actions = ("connection", "agent-usage", "set-agent-usage", "set-codex-usage")
+    parser.add_argument("action", choices=(*global_actions, "check", "refresh", "poll", "apply", "review"))
     parser.add_argument("--source", choices=STATUS_SOURCES, default="database")
     args = parser.parse_args()
     if args.action not in global_actions and not args.project_uid:

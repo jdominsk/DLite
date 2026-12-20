@@ -31,7 +31,12 @@ remembers your choice across views. A project's **Emails** category uses an
 envelope icon and sorts by the message's sent time when available. Catalog
 records without an original date use the date they first entered the catalog.
 
-The app checks supported active Perlmutter and Polaris runs once an hour while it is open. Choose **Check now** in **Simulations** to run the remote checks on demand. The app refreshes the local catalog as verified observations are saved. Use the check details and **Connect…** when SSH sign-in is needed.
+While open, the app checks eligible registered simulations once an hour.
+The first scheduled check is one hour after launch. Choose **Simulations**
+→ **Check now** for an immediate check. Use **Connect…** if SSH sign-in
+is needed. The app saves verified observations to the local catalog. Remote
+checks read metadata without launching, restarting or modifying jobs.
+Local refreshes every minute do not trigger remote simulation checks.
 
 Click the refresh icon beside a machine in **Storage** to query its quota.
 DLite uses the existing SSH configuration and shares an authenticated connection
@@ -68,28 +73,27 @@ to manage startup in System Settings, keep a single entry pointing to
 
 ## DLite token count
 
-Open **Token count** beside the project database size and turn on **Count compact
-responses**. A green check indicates counting is on. It starts off.
-Agents and manual CLI calls using the same Datamak config directory share
-one history, even when the app is closed. Turning counting off keeps the
-existing records.
+Open **Token count** and enable **Count DLite commands** to see successful
+reads and writes, response bytes, estimated output tokens and mean command
+time. **Today**, **Last 7 days**, **Last 30 days** and **All time** use
+local calendar days. Select a bar for a daily estimate. **Refresh totals**
+also collects outstanding [CLI receipts](../../README.md#optional-local-usage-report).
+A zero can mean that the agent used other tools or counting was off.
 
-Choose **Today**, **Last 7 days**, **Last 30 days** or **All time** for
-estimated response tokens, successful reads, response bytes and mean lookup
-time. The last 7 and 30 calendar days include today. The Mac groups UTC
-timestamps by local date. **Refresh totals** includes new reads without
-refreshing the projects.
+**Compare with local Codex usage** is an independent setting. Both switches
+start off and preserve past totals when disabled. Enabling comparison takes
+the first positive reading of each thread as its baseline because a new
+thread can inherit prior usage. This excludes the first interval and may
+miss short threads. The app counts subsequent increases on the day observed.
+Gaps can shift usage to the next day. Disabling and reenabling starts a fresh comparison.
 
-The daily chart shows seven days for Today and Last 7 days, and 30 days
-for Last 30 days and All time. Today highlights the current day. Select a
-bar to see its date and estimate. A zero means no recorded reads that day,
-including when counting was off. Each total is estimated from its combined
-bytes, so rounding can make a sum of daily estimates differ slightly.
-
-The [local recorder](../../README.md#optional-local-usage-report) saves
-only time, operation, response size and duration. It never reads conversations.
-The estimates cover compact DLite CLI responses. They exclude full reports,
-dashboard refreshes, skill instructions, other tools and model replies.
+The app reads thread identifiers and token counters from
+local Codex state in read-only mode. It stores hashed identifiers, counter
+baselines and daily increases under `~/Library/Application Support/DLite/Usage`.
+It never opens conversations. The ratio compares estimated DLite output,
+including manual commands, with observed Codex usage across all local
+workspaces since the current baseline. It cannot establish exact attribution
+to a project, agent turn or bill.
 
 ## Developer and User builds
 
@@ -151,9 +155,21 @@ A project appears under **Completed** when all its tracked work has a successful
 
 Pools and individual simulations share the same list. A **Pool** badge identifies a row that shows the recorded scan goal and expands to its linked simulations. **Dismiss in pool…** shows the number of eligible simulations in the current project, including those hidden by filters. The action records the same reason for those members in one update. Current activity and successful outcomes retain their existing decisions.
 
-For a Perlmutter GX project, choose **Check Perlmutter status** from the row's **Check status** menu. The check reuses the same SSH connection as quota refresh and reads the worker databases registered for that project. It skips cases it cannot match exactly and running claims it cannot confirm against Slurm. It uses the GX Python environment at `~/.conda/envs/gxenv/bin/python` on Perlmutter and transfers only status metadata.
+Choose **Check Perlmutter status** in the project's **Check status** menu
+for any solver with a supported registered worker database. DLite matches
+the pool, case ID and run directory or input path. The remote reader needs
+Python 3.9 or newer with SQLite. The hourly check includes prepared, pending
+and running cases, plus interrupted pool cases that may be retried. It skips
+dismissed cases and successful runs.
 
-Choose **Verify simulation folders** to check simulations recorded as running or pending independently of the worker databases. Datamak reads registered logs and checks live Slurm state when the recorded job ID and working directory both match. It can also verify an interrupted step from Slurm accounting when the case log names the step or when Slurm records both exact output paths and the times match the recorded attempt. Missing or inconclusive evidence counts as unverified.
+A fresh worker claim without Slurm confirmation appears under **Warning**
+and **Needs review** as **Worker activity · Slurm unverified**. This flag
+leaves the recorded status unchanged. Expand a simulation and open **Recent
+attempts** to see up to five verified attempts. The last completed step can
+be ahead of the saved checkpoint step. An attempt that starts and ends
+between checks may be absent if the worker overwrites its row.
+
+Choose **Verify simulation folders** to check prepared, pending or running simulations independently of the worker databases. Datamak reads registered logs and checks live Slurm state when the recorded job ID and working directory both match. It can also verify an interrupted step from Slurm accounting when the case log names the step or when Slurm records both exact output paths and the times match the recorded attempt. Missing or inconclusive evidence counts as unverified.
 
 Both checks save verified observations to the local catalog and refresh the project when they finish. Open **Details** and expand the saved changes to see each old and new status. Hover over a change to see the evidence. The remote checks read metadata on Perlmutter and return only status metadata.
 

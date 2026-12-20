@@ -135,6 +135,31 @@ updates preserve matching restart artifacts, metrics and links while allowing
 distinct historical records. These rules do not reconstruct previously mixed
 records or establish the order of two undated reports.
 
+## Remote observations and attempts
+
+The [sync plan](../dlite/menubar/status_sync_plan.py) scopes each case to
+its registered project and machine. The hourly plan filters after resolving
+identities so even a hidden duplicate keeps a match ambiguous. Perlmutter
+worker databases can identify a case by `runs.run_dir`, `cases.out_dir` or
+`runs.input_path` together with its case ID. Inferring a missing `pool.db`
+location requires a matching project, pool, root and database in the remote
+`datamak_pool.json`. Folder checks use registered paths and scheduler or log
+evidence. Polaris checks use exact recorded PBS IDs.
+
+The app checks worker rows before folders. A worker claim that lacks Slurm
+confirmation can produce a temporary warning. Only verified evidence passes
+through the [status update](../dlite/menubar/status_sync_apply.py), which
+rechecks local row versions and timestamps before applying changes.
+
+The [attempt recorder](../dlite/core/attempt_history.py) maintains one
+`remote_attempt` event per observed execution identified by attempt, job
+or start time in the same transaction as the status update. Repeated polls
+update that event. A retry keeps the prior attempt's checkpoint in history.
+`completed_step` describes progress and `saved_step` describes checkpoint
+evidence. Neither establishes file availability. The app and compact
+restart reads expose up to five recent attempts, subject to the compact
+response limit. No new status names or database schema changes are needed.
+
 ## Allocation-local SQLite pool runtime
 
 The [pool runtime](../dlite/core/pool_runtime.py) provides reusable state transitions

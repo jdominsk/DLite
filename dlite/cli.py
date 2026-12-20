@@ -4,6 +4,7 @@ import argparse
 import json
 import sqlite3
 import sys
+from contextlib import redirect_stdout
 from dataclasses import asdict
 from functools import wraps
 from pathlib import Path
@@ -435,6 +436,49 @@ def _validate_packet_or_exit(packet: Path) -> None:
         raise SystemExit(1)
 
 
+class _ResponseCounter:
+    """Forward stdout immediately, retaining only its UTF-8 byte count."""
+    def __init__(self, output):
+        self.output = output
+        self.size = 0
+
+    def write(self, text: str) -> int:
+        written = self.output.write(text)
+        self.size += len(text.encode("utf-8", errors="replace"))
+        return written
+
+    def flush(self) -> None:
+        self.output.flush()
+
+
+def _measure_response(operation: str, handler):
+    """Record one successful CLI operation, regardless of the number of rows involved."""
+    from dlite.core.agent_usage import record_read, usage_enabled
+
+    @wraps(handler)
+    def measured(args: argparse.Namespace) -> None:
+        if (getattr(args, "dry_run", False)
+                or (operation == "create-pool-packet" and not args.import_db)):
+            return handler(args)
+        config = getattr(args, "config_dir", None)
+        try:
+            enabled = usage_enabled(config)
+        except (OSError, ValueError):
+            print("WARNING: DLite could not read usage settings.", file=sys.stderr)
+            enabled = False
+        if not enabled:
+            return handler(args)
+        counter = _ResponseCounter(sys.stdout)
+        started = perf_counter_ns()
+        with redirect_stdout(counter):
+            handler(args)
+        try:
+            record_read(config, operation, counter.size, (perf_counter_ns() - started) // 1000)
+        except (OSError, ValueError):
+            print("WARNING: DLite could not record usage for this operation.", file=sys.stderr)
+    return measured
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Datamak Lite project registry prototype")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -615,7 +659,7 @@ def build_parser() -> argparse.ArgumentParser:
         choice.add_argument("--project-uid", help="Select exactly one registered project by UID.")
         command.add_argument("--config-dir", type=Path, help="Override the Datamak user registry directory.")
 
-    usage = sub.add_parser("agent-usage", help="Report local compact CLI response sizes and estimated tokens.")
+    usage = sub.add_parser("agent-usage", help="Report local CLI reads, writes, response sizes and estimated tokens.")
     usage.add_argument("--config-dir", type=Path, help="Use this Datamak config directory.")
     toggle = usage.add_mutually_exclusive_group()
     toggle.add_argument("--enable", action="store_true", dest="enable", help="Record sizes and timings locally.")
@@ -669,6 +713,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.set_defaults(func=cmd_serve)
 
     add_literature_commands(sub)
+    # Compact reads already measure their encoded JSON. Wrap only the other
+    # metered commands here, using the canonical label even for aliases.
+    from dlite.core.agent_usage import FULL_READS, WRITES
+    for name in FULL_READS | WRITES:
+        command = sub.choices[name]
+        command.set_defaults(func=_measure_response(name, command.get_default("func")))
     return parser
 
 

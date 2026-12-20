@@ -4,15 +4,16 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from .project_metadata import observation, record, utc_stamp
+from .project_metadata import STATUS_SYNC_OBSERVATION, observation, record, utc_stamp
 from .run_evidence import current_job_id
 
 
 CHECKPOINT_FIELDS = {"checkpoint_path", "saved_step"}
-ATTEMPT_FIELDS = {"attempt_id", "started_at", "last_progress_check_utc", *CHECKPOINT_FIELDS}
+PROGRESS_FIELDS = {"completed_step", *CHECKPOINT_FIELDS}
+ATTEMPT_FIELDS = {"attempt_id", "started_at", "last_progress_check_utc", *PROGRESS_FIELDS}
 
 
-def _attempt(metadata: dict) -> str | None:
+def attempt_id(metadata: dict) -> str | None:
     value = metadata.get("attempt_id")
     if type(value) in (str, int):
         return str(value).strip() or None
@@ -21,10 +22,10 @@ def _attempt(metadata: dict) -> str | None:
 
 def newer_matching_progress(previous: dict, incoming: dict, status: str, incoming_status: str) -> str | None:
     """A protected status can still receive dated progress for its own attempt."""
-    if not CHECKPOINT_FIELDS.intersection(incoming) or incoming_status.strip().lower() in {"planned", "prepared"}:
+    if not PROGRESS_FIELDS.intersection(incoming) or incoming_status.strip().lower() in {"planned", "prepared"}:
         return None
     old_job, new_job = current_job_id(previous, status), current_job_id(incoming, incoming_status)
-    old_attempt, new_attempt = _attempt(previous), _attempt(incoming)
+    old_attempt, new_attempt = attempt_id(previous), attempt_id(incoming)
     if (new_job and new_job != old_job) or (new_attempt and new_attempt != old_attempt):
         return None
     if not (new_job or new_attempt):
@@ -34,6 +35,17 @@ def newer_matching_progress(previous: dict, incoming: dict, status: str, incomin
     if stamp and stamp > (observation(previous, status=status) or ""):
         return stamp
     return None
+
+
+def attempt_changed(previous: dict, old_status: str, incoming: dict, status: str) -> bool:
+    """A missing identity can be completed when the other identifier matches."""
+    old_job, new_job = current_job_id(previous, old_status), current_job_id(incoming, status)
+    old_attempt, new_attempt = attempt_id(previous), attempt_id(incoming)
+    if new_job is not None and new_job != old_job:
+        return old_job is not None or new_attempt is None or new_attempt != old_attempt
+    if new_attempt is not None and new_attempt != old_attempt:
+        return old_attempt is not None or new_job is None or new_job != old_job
+    return False
 
 
 def prepare_run_update(
@@ -46,20 +58,16 @@ def prepare_run_update(
     """
     old_job = current_job_id(previous, row["status"])
     new_job = current_job_id(incoming, status)
-    old_attempt, new_attempt = _attempt(previous), _attempt(incoming)
     changed_job = new_job is not None and new_job != old_job
-    changed_attempt = new_attempt is not None and new_attempt != old_attempt
-    # A previously missing ID can be filled in when the other ID still matches.
-    same_job = new_job is not None and new_job == old_job
-    same_attempt = new_attempt is not None and new_attempt == old_attempt
-    boundary = ((changed_job and (old_job is not None or not same_attempt))
-                or (changed_attempt and (old_attempt is not None or not same_job)))
+    boundary = attempt_changed(previous, row["status"], incoming, status)
     # Never present an old step beside a different path or vice versa.
     changed_checkpoint = any(key in incoming and incoming[key] != previous.get(key) for key in CHECKPOINT_FIELDS)
     if boundary or changed_checkpoint:
         if any(previous.get(key) is not None for key in CHECKPOINT_FIELDS):
             prior = {key: previous[key] for key in ATTEMPT_FIELDS if key in previous}
-            prior.update(job_id=old_job, observed_at=observation(previous, status=row["status"]))
+            sync = record(previous.get(STATUS_SYNC_OBSERVATION))
+            job_hint = sync.get("last_job_id") if sync.get("local_status") == row["status"] else None
+            prior.update(job_id=old_job or job_hint, observed_at=observation(previous, status=row["status"]))
             conn.execute(
                 "INSERT INTO event(entity_id, event_type, status, metadata_json) VALUES (?, ?, ?, ?)",
                 (row["id"], "checkpoint_superseded", row["status"], json.dumps(prior, sort_keys=True)),

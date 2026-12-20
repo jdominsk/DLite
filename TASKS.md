@@ -13,6 +13,17 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Monitor registered simulations across solvers and measure agent usage.**
+  The hourly check includes prepared work and interrupted pool retries.
+  The dashboard separates unverified worker claims from confirmed updates
+  and shows [recent attempts](docs/ARCHITECTURE.md#remote-observations-and-attempts)
+  with distinct completed and checkpoint steps. The [local usage panel](dlite/menubar/README.md#dlite-token-count)
+  counts CLI reads and writes, collects restricted workspace receipts and
+  offers an independent local Codex comparison. All 189 tests passed with
+  disposable settings. A read-only Perlmutter preview matched six cases
+  across successful and interrupted runs and recovered all three reported
+  checkpoint paths.
+
 - [x] **Keep restart evidence with its job and attempt.** Packet imports
   and dashboard sync now share [checkpoint handling](dlite/core/restart.py).
   Stale reports preserve current progress. Displaced checkpoints remain in

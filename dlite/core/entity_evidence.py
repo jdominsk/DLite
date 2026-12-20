@@ -1,12 +1,14 @@
 """Compact project-scoped catalog evidence. Referenced files are never opened."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
-from .agent_read import PAGE_SIZE, check_cursor, compact_uid, run_activity
-from .project_metadata import latest, observation, utc_stamp
+from .agent_read import MAX_RESPONSE_BYTES, PAGE_SIZE, check_cursor, compact_uid, run_activity
+from .attempt_history import attempt_history, progress_fields
+from .project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, utc_stamp
 from .project_read import CatalogSource
 from .repository import ReadOnlyRepository
 from .run_evidence import object_json, recorded_job_id, run_archive_evidence
@@ -141,12 +143,25 @@ def entity_evidence(
             if topic == "failure":
                 result.update(job_id=recorded_job_id(metadata, row["status"]), cause=None)
             elif topic == "restart":
-                path, step = metadata.get("checkpoint_path"), metadata.get("saved_step")
                 result.update(run_activity(row, metadata, now or datetime.now(timezone.utc)))
-                result.update(
-                    checkpoint_path=path if isinstance(path, str) and path.strip() else None,
-                    saved_step=step if type(step) is int and step >= 0 else None,
-                )
+                result.update(checkpoint_path=None, saved_step=None)
+                result.update(progress_fields(metadata))
         result["items"] = items[:PAGE_SIZE]
         result["next_cursor"] = cursor + PAGE_SIZE if len(items) > PAGE_SIZE else None
+        if topic == "restart" and not cursor and STATUS_SYNC_OBSERVATION in metadata:
+            # Reserve room for the current checkpoint and the normal artifact
+            # page. A long historical path must not make the current read fail.
+            attempts = attempt_history(repo.conn, row["id"], limit=6)
+            if attempts:
+                header = {**result, "attempts": [], "attempts_omitted": True}
+                budget = MAX_RESPONSE_BYTES - len(json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode())
+                if budget >= 0:
+                    result["attempts"] = []
+                    for item in attempts[:5]:
+                        budget -= len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode()) + 1
+                        if budget < 0:
+                            break
+                        result["attempts"].append(item)
+                    if len(result["attempts"]) < len(attempts):
+                        result["attempts_omitted"] = True
         return result

@@ -6,6 +6,7 @@ private typealias UsageState<Value> = SwiftUI.State<Value>
 struct AgentUsageReport: Decodable {
     struct Total: Decodable {
         let calls: Int
+        let writes: Int?
         let bytes: Int
         let elapsedUs: Int
         let estimatedResponseTokens: Int
@@ -16,7 +17,17 @@ struct AgentUsageReport: Decodable {
         let estimatedResponseTokens: Int
     }
 
+    struct Codex: Decodable {
+        let enabled: Bool
+        let since: String?
+        let periods: [String: Int]?
+        let comparison: [String: Int]?
+        let message: String?
+    }
+
     let total: Total?
+    let codex: Codex?
+    let sinceBytes: [String: Int]?
     let periods: [String: Total]?
     let daily: [Day]?
     let bytesPerToken: Double?
@@ -50,7 +61,7 @@ private struct DailyUsageChart: View {
         let highlighted = selected?.date ?? (period == .today ? dates.last : nil)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Daily estimates · \(period.chartDays) days")
+                Text("DLite estimates · \(period.chartDays) days")
                 Spacer()
                 if let selected {
                     Text("\(selected.date) · \(selected.estimatedResponseTokens.formatted())")
@@ -86,7 +97,7 @@ private struct DailyUsageChart: View {
                 }
                 .frame(height: 90)
             } else {
-                Text("No compact reads recorded in the last \(period.chartDays) days.")
+                Text("No DLite output recorded in the last \(period.chartDays) days.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 58)
@@ -104,6 +115,8 @@ struct AgentUsageButton: View {
     @UsageState private var report: AgentUsageReport?
     @UsageState private var failure: String?
     @UsageState private var refresh = 0
+    @UsageState private var savingCodex = false
+    @UsageState private var codexError: String?
     @UsageState private var period = UsagePeriod.today
 
     private var status: String {
@@ -133,7 +146,7 @@ struct AgentUsageButton: View {
                     Button("Done") { showing = false }.buttonStyle(.borderless)
                 }
                 if let enabled {
-                    Toggle("Count compact responses", isOn: Binding(
+                    Toggle("Count DLite commands", isOn: Binding(
                         get: { enabled },
                         set: { store.setAgentUsage(enabled: $0) }
                     ))
@@ -142,7 +155,7 @@ struct AgentUsageButton: View {
                 } else {
                     Text("Counting status is unavailable. Refresh the dashboard to retry.")
                 }
-                Text("Only time, operation, size and duration are stored locally. Turning counting off keeps past totals.")
+                Text("Saves the command name, time, output size and duration locally. Turning counting off keeps past totals.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Divider()
@@ -158,11 +171,15 @@ struct AgentUsageButton: View {
                     summary(total)
                     DailyUsageChart(days: Array(days.suffix(period.chartDays)), period: period)
                         .id(period)
+                    if let codex = report.codex {
+                        Divider()
+                        codexComparison(codex, report: report)
+                    }
                     if let skipped = report.skipped, skipped > 0 {
                         Text("Skipped \(skipped) invalid records.").foregroundStyle(.orange)
                     }
                     if let ratio = report.bytesPerToken {
-                        Text("Local calendar days. Estimates cover only DLite responses at \(ratio.formatted()) bytes per token. Chat history and model replies are excluded.")
+                        Text("DLite output is estimated at \(ratio.formatted()) bytes per token. The comparison includes manual commands and all local Codex workspaces. It cannot attribute model use to a specific command.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 } else if failure != nil || report != nil {
@@ -177,7 +194,7 @@ struct AgentUsageButton: View {
             .font(.callout)
             .controlSize(.small)
             .padding(16)
-            .frame(width: 355)
+            .frame(width: 390)
             .task(id: refresh) {
                 report = nil
                 failure = nil
@@ -188,18 +205,63 @@ struct AgentUsageButton: View {
                     if !Task.isCancelled { failure = error.localizedDescription }
                 }
             }
+            .onChange(of: enabled) { _, _ in refresh += 1 }
+        }
+    }
+
+    @ViewBuilder
+    private func codexComparison(_ codex: AgentUsageReport.Codex, report: AgentUsageReport) -> some View {
+        Toggle("Compare with local Codex usage", isOn: Binding(
+            get: { codex.enabled },
+            set: { value in
+                savingCodex = true
+                codexError = nil
+                Task {
+                    defer { savingCodex = false }
+                    do {
+                        let result = try await store.setCodexUsage(enabled: value)
+                        if result.state == "applied" { refresh += 1 }
+                        else { codexError = result.message }
+                    } catch { codexError = error.localizedDescription }
+                }
+            }
+        ))
+        .toggleStyle(.switch)
+        .disabled(savingCodex)
+        if let problem = codexError ?? codex.message {
+            Text(problem).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        }
+        let window = String(period.rawValue)
+        if let tokens = codex.periods?[window] {
+            LabeledContent("Codex tokens observed", value: tokens.formatted()).monospacedDigit()
+        }
+        if codex.enabled, enabled == true, let bytes = report.sinceBytes?[window], let ratio = report.bytesPerToken,
+           let tokens = codex.comparison?[window], tokens > 0 {
+            let fraction = Double(bytes) / ratio / Double(tokens)
+            LabeledContent("DLite output / Codex tokens",
+                           value: fraction.formatted(.percent.precision(.significantDigits(2))))
+                .monospacedDigit()
+        }
+        if let since = codex.since, let date = ISO8601DateFormatter().date(from: since) {
+            Text("Since \(date.formatted(date: .abbreviated, time: .shortened)). Each thread’s first positive reading sets its baseline. Later increases count on the day observed.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text("Optional. Reads local thread counters only. Starts from a new baseline when enabled and never opens conversations.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func summary(_ total: AgentUsageReport.Total) -> some View {
         VStack(spacing: 5) {
-            LabeledContent("Estimated response tokens", value: total.estimatedResponseTokens.formatted())
+            LabeledContent("Estimated DLite tokens", value: total.estimatedResponseTokens.formatted())
                 .fontWeight(.semibold)
-            LabeledContent("Successful reads", value: total.calls.formatted())
+            LabeledContent("Read commands", value: total.calls.formatted())
+            LabeledContent("Write commands", value: (total.writes ?? 0).formatted())
             LabeledContent("Response bytes", value: total.bytes.formatted())
-            if total.calls > 0 {
-                let ms = Double(total.elapsedUs) / Double(total.calls) / 1000
-                LabeledContent("Mean lookup time", value: "\(ms.formatted(.number.precision(.fractionLength(2)))) ms")
+            let commands = total.calls + (total.writes ?? 0)
+            if commands > 0 {
+                let ms = Double(total.elapsedUs) / Double(commands) / 1000
+                LabeledContent("Mean command time", value: "\(ms.formatted(.number.precision(.fractionLength(2)))) ms")
             }
         }
         .monospacedDigit()

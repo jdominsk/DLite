@@ -122,7 +122,7 @@ class AgentUsageTests(unittest.TestCase):
         self.assertEqual(report["skipped"], 0)
         for days, calls in (("1", 2), ("7", 4), ("30", 6)):
             self.assertEqual(report["periods"][days], {
-                "calls": calls, "bytes": 12 * calls, "elapsed_us": 30 * calls,
+                "calls": calls, "writes": 0, "bytes": 12 * calls, "elapsed_us": 30 * calls,
                 "estimated_response_tokens": round(12 * calls / 3.5),
             })
         daily = report["daily"]
@@ -159,7 +159,7 @@ class AgentUsageTests(unittest.TestCase):
         self.assertEqual(self.report()["total"]["calls"], 0)
         self.assertFalse(self.directory.exists())
 
-    def test_only_successful_compact_reads_and_no_content(self):
+    def test_only_successful_reads_and_no_content(self):
         index = load_user_index()
         index["projects"][1]["name"] = "Bêta"
         save_user_index(index)
@@ -175,16 +175,16 @@ class AgentUsageTests(unittest.TestCase):
         ]
         self.assertEqual(original, results[0])
         self.cli("project-summary", "--project-uid", "missing", error=True)
-        self.cli("project-status", "--project-uid", "beta")
+        results.append(self.cli("project-status", "--project-uid", "beta"))
         record_read(None, "unknown operation", 10, 10)
         report = self.report()
-        self.assertEqual(report["total"]["calls"], 4)
+        self.assertEqual(report["total"]["calls"], 5)
         size = sum(len(s.encode("utf-8")) for s in results)
         self.assertEqual(report["total"]["bytes"], size)
         self.assertEqual(report["total"]["estimated_response_tokens"], round(size / 3.5))
         events = [json.loads(s) for s in self.events.read_bytes().splitlines()[1:]]
         self.assertEqual([e["operation"] for e in events],
-                         ["find-projects", "project-summary", "find-runs", "entity-evidence.failure"])
+                         ["find-projects", "project-summary", "find-runs", "entity-evidence.failure", "project-status"])
         for event, response in zip(events, results):
             self.assertEqual(set(event), {"utc", "operation", "bytes", "elapsed_us"})
             self.assertGreaterEqual(event["elapsed_us"], 0)

@@ -6,10 +6,11 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from .attempt_history import record_attempt
 from .db import migrate_project_entities, write_transaction
 from .project_metadata import OBSERVATION_TIMES, STATUS_SYNC_OBSERVATION, normalize_project_fields, observation, utc_stamp
 from .repository import LiteRepository
-from .restart import ATTEMPT_FIELDS, CHECKPOINT_FIELDS, newer_matching_progress, prepare_run_update
+from .restart import ATTEMPT_FIELDS, PROGRESS_FIELDS, newer_matching_progress, prepare_run_update
 from .run_evidence import RUN_TYPES
 from .validate import (
     PACKET_SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, format_issues, has_errors, validate_packet_data,
@@ -99,7 +100,7 @@ def _merge_observation(
             incoming.pop(key, None)
         if not is_run:
             return old["status"], False
-        for key in (ATTEMPT_FIELDS - CHECKPOINT_FIELDS if progress else ATTEMPT_FIELDS):
+        for key in (ATTEMPT_FIELDS - PROGRESS_FIELDS if progress else ATTEMPT_FIELDS):
             incoming.pop(key, None)
         if not progress:
             return old["status"], True
@@ -119,10 +120,13 @@ def _merge_observation(
             protected = True
             # A stale checkpoint's attempt ID can otherwise displace the current
             # attempt even after its path and step have been rejected.
-            stale_fields = ATTEMPT_FIELDS if CHECKPOINT_FIELDS.intersection(incoming) else {"last_progress_check_utc"}
+            stale_fields = ATTEMPT_FIELDS if PROGRESS_FIELDS.intersection(incoming) else {"last_progress_check_utc"}
             for key in stale_fields:
                 incoming.pop(key, None)
     prepare_run_update(repo.conn, old, previous, incoming, status)
+    if STATUS_SYNC_OBSERVATION in previous and PROGRESS_FIELDS.intersection(incoming):
+        # A matching sidecar can advance a monitored attempt between polls.
+        record_attempt(repo.conn, old["id"], status, {**previous, **incoming})
     return status, protected
 
 
@@ -164,7 +168,7 @@ def _import_entity(repo: LiteRepository, entity: dict[str, Any], version: int, p
 
 def _restart_detail(name: str) -> bool:
     name = name.casefold()
-    return "restart" in name or "checkpoint" in name or name == "saved_step"
+    return "restart" in name or "checkpoint" in name or name in PROGRESS_FIELDS
 
 
 def _import_details(repo: LiteRepository, packet: dict[str, Any], packet_dir: Path, protected: set[str]) -> None:

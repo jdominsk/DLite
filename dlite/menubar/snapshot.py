@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from dlite.core.agent_usage import usage_enabled
+from dlite.core.attempt_history import attempt_history
 from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, record, utc_stamp
 from dlite.core.repository import LiteRepository, ReadOnlyRepository
 from dlite.core.run_evidence import (
@@ -165,6 +166,7 @@ def simulation_details(
                               utc_stamp(remote_status.get("status_at"), sqlite=True)]),
         "observed_at": observation(metadata, status=row["status"]),
         "job_id": recorded_job_id(metadata, row["status"]),
+        "attempts": attempt_history(repo.conn, row["id"], limit=5) if remote_status else [],
         "scientific_status": scientific_status,
         "files": files,
         "file_count": file_count,
@@ -341,6 +343,7 @@ def project_details(
         "successful": counts["completed"] - dismissed, "dismissed": dismissed, "stale": stale,
         "simulations": sorted(simulations, key=simulation_order),
         "pool_groups": sorted(groups, key=lambda group: (group["name"].casefold(), group["uid"])),
+        "has_perlmutter_pools": any("Perlmutter" in pool_machines(pool) for pool in pools),
         "simulation_pools": sorted(simulation_pools, key=simulation_order),
         "catalog_uids": [row["uid"] for row in rows if row["type"] not in catalog_types],
         "machines": machines,
@@ -934,9 +937,18 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demo", action="store_true", help="Show example projects.")
+    parser.add_argument("--collect-usage", action="store_true", help="Collect opt-in personal usage during app refresh.")
     parser.add_argument("--config-dir", type=Path, help="Read projects.json from this directory.")
     args = parser.parse_args()
     now = datetime.now(timezone.utc)
+    if args.collect_usage and not args.demo:
+        from dlite.adapters.codex_usage import codex_usage
+        from dlite.core.agent_usage import collect_pending
+        collect_pending(args.config_dir)
+        try:
+            codex_usage(args.config_dir, sample_only=True)
+        except (OSError, ValueError, sqlite3.Error):
+            pass  # A private counter failure must not hide the research catalog.
     snapshot = demo_snapshot(now) if args.demo else local_snapshot(now, args.config_dir)
     print(json.dumps(snapshot, ensure_ascii=False))
 

@@ -59,10 +59,21 @@ struct StatusSyncTarget: Identifiable {
 
 struct StatusSyncBatch {
     let targets: [StatusSyncTarget]
+    var automatic = false
     var results: [StatusSyncTarget.ID: StatusSyncResult] = [:]
 
     var completed: Int { results.count }
     var isRunning: Bool { completed < targets.count }
+}
+
+struct PoolActivity: Decodable, Identifiable {
+    let uid: String
+    let name: String
+    let status: String
+    let observedAt: String
+    let attemptId: String?
+    let completedStep: Int?
+    var id: String { uid }
 }
 
 struct StatusSyncResult: Decodable {
@@ -78,6 +89,7 @@ struct StatusSyncResult: Decodable {
     let applied: Int?
     let recorded: Int?
     let unreadablePools: Int?
+    let reportedActive: [PoolActivity]?
 
     init(error: Error, source: StatusSyncSource) {
         state = "unavailable"
@@ -92,6 +104,7 @@ struct StatusSyncResult: Decodable {
         applied = nil
         recorded = nil
         unreadablePools = nil
+        reportedActive = nil
     }
 }
 
@@ -100,6 +113,11 @@ final class StatusSyncStore: ObservableObject {
     @Published private(set) var results: [String: [StatusSyncSource: StatusSyncResult]] = [:]
     @Published private(set) var operations: [String: StatusSyncSource] = [:]
     @Published private(set) var batch: StatusSyncBatch?
+    private var poolReports: [String: [String: PoolActivity]] = [:]
+
+    func poolReport(project: String, uid: String) -> PoolActivity? {
+        poolReports[project]?[uid]
+    }
     @Published private(set) var isSavingReview = false
     @Published private(set) var reviewError: String?
 
@@ -149,6 +167,15 @@ final class StatusSyncStore: ObservableObject {
         saveLocalChange(projectUID: nil, action: "set-agent-usage", request: UsageRequest(enabled: enabled))
     }
 
+    func setCodexUsage(enabled: Bool) async throws -> StatusSyncResult {
+        let (script, python, root, directory) = (self.script, self.python, liteRoot, configDirectory)
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.run(StatusSyncResult.self, action: "set-codex-usage", source: .database,
+                         script: script, python: python, liteRoot: root, configDirectory: directory,
+                         request: JSONEncoder().encode(["enabled": enabled]))
+        }.value
+    }
+
     func loadAgentUsage() async throws -> AgentUsageReport {
         let (script, python, root, directory) = (self.script, self.python, liteRoot, configDirectory)
         return try await Task.detached(priority: .userInitiated) {
@@ -189,17 +216,17 @@ final class StatusSyncStore: ObservableObject {
         }
     }
 
-    func refreshAll(_ targets: [StatusSyncTarget]) {
+    func refreshAll(_ targets: [StatusSyncTarget], automatic: Bool = false) {
         guard !targets.isEmpty, batch?.isRunning != true, operations.isEmpty else { return }
         var seen = Set<StatusSyncTarget.ID>()
-        batch = StatusSyncBatch(targets: targets.filter { seen.insert($0.id).inserted })
+        batch = StatusSyncBatch(targets: targets.filter { seen.insert($0.id).inserted }, automatic: automatic)
         refreshNextTarget()
     }
 
     private func refreshNextTarget() {
         guard let batch, batch.isRunning else { return }
         let target = batch.targets[batch.completed]
-        startRefresh(projectUID: target.projectUID, source: target.source) { [weak self] result in
+        startRefresh(projectUID: target.projectUID, source: target.source, automatic: batch.automatic) { [weak self] result in
             guard let self else { return }
             self.batch?.results[target.id] = result
             self.refreshNextTarget()
@@ -207,7 +234,8 @@ final class StatusSyncStore: ObservableObject {
     }
 
     private func startRefresh(
-        projectUID: String, source: StatusSyncSource, completion: ((StatusSyncResult) -> Void)? = nil
+        projectUID: String, source: StatusSyncSource, automatic: Bool = false,
+        completion: ((StatusSyncResult) -> Void)? = nil
     ) {
         operations[projectUID] = source
         results[projectUID]?[source] = nil
@@ -217,7 +245,8 @@ final class StatusSyncStore: ObservableObject {
         let configDirectory = self.configDirectory
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let outcome = Result {
-                try Self.run(StatusSyncResult.self, action: "refresh", source: source, projectUID: projectUID,
+                try Self.run(StatusSyncResult.self, action: automatic ? "poll" : "refresh",
+                             source: source, projectUID: projectUID,
                              script: script, python: python, liteRoot: liteRoot, configDirectory: configDirectory)
             }
             DispatchQueue.main.async { [weak self] in
@@ -229,6 +258,10 @@ final class StatusSyncStore: ObservableObject {
                     result = response
                 case .failure(let error):
                     result = StatusSyncResult(error: error, source: source)
+                }
+                if source == .database {
+                    self.poolReports[projectUID] = Dictionary(
+                        (result.reportedActive ?? []).map { ($0.uid, $0) }, uniquingKeysWith: { _, last in last })
                 }
                 self.results[projectUID, default: [:]][source] = result
                 if (result.recorded ?? 0) > 0 { self.onRecorded() }
