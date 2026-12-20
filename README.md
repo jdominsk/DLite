@@ -222,6 +222,15 @@ job, checkpoint or archive path alone cannot confirm current progress or
 availability. See [scope and pagination](docs/ARCHITECTURE.md#compact-agent-reads)
 and the [workflow comparison](tests/benchmarks/README.md#phase-3-results).
 
+#### Auditing a project
+
+For occasional cleanup, point the assistant to
+[`skills/dlite-audit/SKILL.md`](skills/dlite-audit/SKILL.md) in this checkout.
+For example, ask “Audit my project locally. Explain why old simulations look
+recent, check missing pool cases and propose corrections without changing
+anything.” The skill includes a read-only checker that reports counts and
+sample IDs. It keeps live checks and repairs separate.
+
 #### Optional local usage report
 
 Open **Token count** in the Mac app and enable **Count DLite commands**.

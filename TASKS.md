@@ -13,6 +13,14 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Make catalog audits repeatable without adding routine lookup overhead.**
+  The optional [DLite audit skill](skills/dlite-audit/SKILL.md) separates
+  local findings, live previews and authorized corrections. Four targeted
+  tests cover shared and legacy catalogs, timing evidence, restart conflicts,
+  pagination and scope. A synthetic replay found all 50 prepared simulations
+  with recorded worker ends and left the workspace unchanged. The entry
+  and summary used 2,442 bytes (about 698 tokens at 3.5 bytes per token).
+
 - [x] **Reconcile verified pool finishes hidden by later catalog edits.**
   The [status check](docs/ARCHITECTURE.md#remote-observations-and-attempts)
   can recover a prepared simulation's completion from two agreeing worker
