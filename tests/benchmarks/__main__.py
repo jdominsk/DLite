@@ -15,8 +15,24 @@ from .integrity import probe_integrity
 from .workloads import REPO, measure_catalog, measure_imports
 
 
+def agent_lookups(metrics: dict) -> dict:
+    """One context per scripted CLI call. The skill is measured separately."""
+    tasks = {
+        "status": (["uid_status"], ["compact_status"]),
+        "directory": (["uid_directory"], ["compact_directory"]),
+        "archive": (["uid_archive"], ["compact_archive"]),
+        "failure": (["uid_failure"], ["compact_failure"]),
+        "locate_failure": (["list", "uid_failure"], ["compact_failed_runs", "compact_failure"]),
+    }
+
+    def cost(names: list[str]) -> dict:
+        return {"contexts": names, "cli_calls": len(names), "bytes": sum(metrics[k + "_bytes"] for k in names)}
+
+    return {task: {"full": cost(full), "compact": cost(compact)} for task, (full, compact) in tasks.items()}
+
+
 def run(sizes: list[int], repeat: int) -> tuple[dict, dict]:
-    metrics, checks = {}, {}
+    metrics, checks, lookups = {}, {}, {}
     with tempfile.TemporaryDirectory(prefix="dlite-bench-") as tmp:
         home = Path(tmp).resolve()
         with patch.dict(os.environ, HOME=str(home), CODEX_HOME=str(home / "codex"),
@@ -30,6 +46,7 @@ def run(sizes: list[int], repeat: int) -> tuple[dict, dict]:
                 with patch.dict(os.environ, DATAMAK_HOME=str(root)):
                     readings, results, samples = measure_catalog(root, size, repeat)
                 prefix = f"{size}."
+                lookups[str(size)] = agent_lookups(readings)
                 metrics.update({prefix + key: value for key, value in readings.items()})
                 checks.update({prefix + key: value for key, value in results.items()})
                 if index == 0:
@@ -39,7 +56,7 @@ def run(sizes: list[int], repeat: int) -> tuple[dict, dict]:
         "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "environment": {"python": platform.python_version(), "sqlite": sqlite3.sqlite_version,
                         "system": platform.system(), "machine": platform.machine()},
-        "metrics": metrics, "checks": checks, "integrity": details,
+        "metrics": metrics, "checks": checks, "integrity": details, "agent_lookups": lookups,
     }, texts
 
 
@@ -64,6 +81,15 @@ def summary(report: dict, baseline: dict | None = None) -> str:
         if old is not None:
             delta = f"{(value - old) / old:+.1%}" if old else f"{value:+} absolute"
         lines.append(f"{name:<36} {value:>11,}  {delta}".rstrip())
+    if report.get("agent_lookups"):
+        lines.append("CLI response bytes (calls), excluding skill                 Full       Compact")
+        for size, tasks in report["agent_lookups"].items():
+            for task, pair in tasks.items():
+                row = f"{size}.{task}".ljust(48)
+                for route in ("full", "compact"):
+                    item = pair[route]
+                    row += f" {item['bytes']:>10,} ({item['cli_calls']})"
+                lines.append(row)
     checks = report["checks"]
     lines.append(f"Checks met: {sum(checks.values())}/{len(checks)}")
     for name, ok in checks.items():

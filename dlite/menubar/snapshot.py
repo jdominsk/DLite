@@ -14,15 +14,18 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
 
 from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, record, utc_stamp
 from dlite.core.repository import LiteRepository, ReadOnlyRepository
+from dlite.core.run_evidence import (
+    FOLLOW_UP_AFTER, GX_FINGERPRINT_METHOD, MACHINE_NAMES, POOL_TYPES, QUEUED_STATUSES,
+    RUN_STATES, RUN_TYPES, STATUS_DISPOSITIONS, directory_fingerprint, entity_location,
+    full_directory_revision, has_recorded_activity, machine_id, object_json, recorded_job_id,
+    remote_location, run_archive_evidence, run_presentation, run_state, stale_activity,
+)
 from dlite.core.user_config import load_user_index, read_profile_identity
 
 
-RUN_TYPES = {"run", "simulation", "simulation_segment"}
-POOL_TYPES = {"pool", "simulation_pool"}
 CATALOG_CATEGORIES = {
     "figure": "Figures", "analysis": "Analyses", "analysis_run": "Analyses",
     "analysis_pool": "Analyses", "diagnostic_run": "Analyses",
@@ -39,63 +42,12 @@ CATALOG_CATEGORIES = {
     "development_verification": "Code development",
 }
 RESULT_CATEGORIES = {"Figures", "Analyses", "Slides & presentations", "Papers & documents"}
-MACHINE_NAMES = {"perlmutter": "Perlmutter", "polaris": "Polaris", "aurora": "Aurora", "frontier": "Frontier"}
-RUN_STATES = {
-    "running": {"running", "running_from_pbs", "r"},
-    "pending": {"pending", "queued", "queued_from_pbs", "submitted", "submitted_pending",
-                "torun", "restart", "wait", "waiting", "pd", "q"},
-    "completed": {"success", "complete", "completed", "finished", "converged", "done"},
-    "attention": {"error", "failed", "crashed", "interrupted", "stopped_walltime_limit",
-                  "crashed_partial_output", "timeout", "cancelled", "canceled", "hold",
-                  "started_then_stopped_before_f3d", "walltime_stopped_medium_debug_variant",
-                  "walltime_stopped_xgca_outputs_present", "restart_available_output_missing"},
-}
 CRASHED_STATUSES = {"crashed", "crashed_partial_output"}
 FAILED_STATUSES = CRASHED_STATUSES | {"failed", "error"}
-QUEUED_STATUSES = {"queued", "queued_from_pbs", "submitted", "submitted_pending", "pd", "q"}
-STATUS_DISPOSITIONS = {
-    "accepted_failure": "accepted_failure", "failure_accepted": "accepted_failure",
-    "put_aside": "put_aside", "set_aside": "put_aside",
-}
 NO_REMOTE_DIRECTORY = {"alias_symlink", "no_run_directory"}
-FOLLOW_UP_AFTER = timedelta(days=1)
 SIMULATION_FILE_LIMIT = 8
 TIB = 1024**4
 GX_ARCHIVE_ROOT = "/pscratch/sd/j/jdominsk/GX"
-GX_FINGERPRINT_METHOD = "recursive_path_size_mtime_ns_symlink_sha256_v1"
-
-
-def object_json(value: str) -> dict[str, Any]:
-    try:
-        payload = json.loads(value)
-    except (TypeError, ValueError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
-
-
-def run_state(status: str) -> str:
-    normalized = status.strip().lower()
-    return next((state for state, keys in RUN_STATES.items() if normalized in keys), "other")
-
-
-def run_presentation(status: str, metadata: dict[str, Any]) -> tuple[str, str | None]:
-    """Group explicit review decisions separately from operational status."""
-    state = run_state(status)
-    value = metadata.get("status_disposition", status)
-    if not isinstance(value, str):
-        return state, None
-    disposition = STATUS_DISPOSITIONS.get(re.sub(r"[\s_-]+", "_", value.strip().casefold()))
-    review = record(metadata.get("status_review"))
-    active = has_recorded_activity(status, metadata)
-    if review and "status_disposition" in metadata:
-        reviewed_at = utc_stamp(review.get("reviewed_at"))
-        observed_at = observation(metadata, status=status)
-        if (review.get("status") != status or review.get("job_id") != recorded_job_id(metadata, status)
-                or not reviewed_at or (active and observed_at and observed_at >= reviewed_at)):
-            return state, None
-    elif active:
-        return state, None
-    return ("completed", disposition) if disposition else (state, None)
 
 
 def project_state(counts: Counter[str]) -> str:
@@ -104,63 +56,9 @@ def project_state(counts: Counter[str]) -> str:
     return next((key for key in ("running", "pending", "attention") if counts[key]), "idle")
 
 
-def has_recorded_activity(status: str, metadata: dict[str, Any]) -> bool:
-    scheduler = record(metadata.get(STATUS_SYNC_OBSERVATION))
-    return (run_state(status) == "running" or status.strip().casefold() in QUEUED_STATUSES
-            or (run_state(status) == "pending" and scheduler.get("local_status") == status
-                and scheduler.get("job_state") in ("PENDING", "Q", "W")))
-
-
-def stale_activity(
-    row: sqlite3.Row, metadata: dict[str, Any], now: datetime, *, jobs: bool = False,
-) -> bool:
-    status = row["status"]
-    observed = observation(metadata, status=status)
-    return bool((entity_location(row, metadata)[0] or observed or jobs)
-                and has_recorded_activity(status, metadata)
-                and (observed is None or datetime.fromisoformat(observed.replace("Z", "+00:00")) < now - FOLLOW_UP_AFTER))
-
-
 def review_version(row: sqlite3.Row) -> str:
     fields = [row[key] for key in ("id", "type", "path", "status", "updated_at", "metadata_json")]
     return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
-
-
-def machine_id(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    host = value.rsplit("@", 1)[-1].strip().lower().split(".", 1)[0]
-    return host if host in MACHINE_NAMES else None
-
-
-def remote_location(path: Any, metadata: dict[str, Any]) -> tuple[str | None, str | None]:
-    """Recognize explicitly recorded remote paths and NERSC's distinctive roots."""
-    host = next(
-        (machine for key in ("machine", "remote_host", "host", "source_host")
-         if (machine := machine_id(metadata.get(key)))),
-        None,
-    )
-    if not isinstance(path, str):
-        return host, None
-    if path.startswith("ssh://"):
-        try:
-            url = urlsplit(path)
-            host = machine_id(url.hostname) or host
-            path = unquote(url.path)
-        except ValueError:
-            return host, None
-    elif match := re.fullmatch(r"([^/]+):(/.*)", path):
-        host = machine_id(match[1]) or host
-        path = match[2]
-    if path.startswith(("/pscratch/", "/global/")):
-        host = host or "perlmutter"
-    if not host or not path.startswith("/") or path.startswith(("/Users/", "/private/", "/tmp/")):
-        return host, None
-    return host, posixpath.normpath(path)
-
-
-def entity_location(row: sqlite3.Row, metadata: dict[str, Any]) -> tuple[str | None, str | None]:
-    return remote_location(metadata.get("remote_path") or metadata.get("remote_root") or row["path"], metadata)
 
 
 def recorded_simulation_kind(metadata: dict[str, Any]) -> str | None:
@@ -224,23 +122,6 @@ def pool_goal(row: sqlite3.Row, metadata: dict[str, Any]) -> str | None:
 def simulation_order(simulation: dict[str, Any]) -> tuple[int, str, str]:
     order = {"running": 0, "pending": 1, "attention": 2, "completed": 3, "other": 4}
     return order[simulation["state"]], simulation["name"].casefold(), simulation["uid"]
-
-
-def recorded_job_id(metadata: dict[str, Any], status: str) -> str | None:
-    scheduler = record(metadata.get("scheduler"))
-    remote = record(metadata.get(STATUS_SYNC_OBSERVATION))
-    values = (
-        remote.get("job_id") if remote.get("local_status") == status else None,
-        scheduler.get("current_job_id"), metadata.get("slurm_job_id"), metadata.get("pbs_job_id"),
-        metadata.get("job_id"), scheduler.get("job_id"), scheduler.get("last_job_id"),
-        metadata.get("last_slurm_job_id"),
-    )
-    for value in values:
-        if type(value) is int and value > 0:
-            return str(value)
-        if isinstance(value, str) and value.strip().casefold() not in {"", "0", "none", "unknown", "null", "-"}:
-            return value.strip()
-    return None
 
 
 def recorded_simulation_files(repo: ReadOnlyRepository, row_id: int) -> tuple[list[dict[str, str]], int]:
@@ -505,62 +386,6 @@ def storage_item(
     if archive_source_kind is not None:
         item["archive_source_kind"] = archive_source_kind
     return machine, item
-
-
-def directory_fingerprint(metadata: dict[str, Any]) -> str | None:
-    fingerprint = metadata.get("directory_fingerprint")
-    if (metadata.get("fingerprint_method") == GX_FINGERPRINT_METHOD
-            and isinstance(fingerprint, str) and re.fullmatch(r"[0-9a-f]{64}", fingerprint)):
-        return fingerprint
-    return None
-
-
-def full_directory_revision(archive: dict[str, Any], archive_type: str) -> bool:
-    return (
-        archive_type == "hpss_archive_revision"
-        and archive.get("archive_policy") == "directory_snapshot"
-        and archive.get("verification_level") == "FULL_INVENTORY"
-    )
-
-
-def run_archive_evidence(
-    row: sqlite3.Row,
-    source: dict[str, Any],
-    relation: dict[str, Any],
-    archive: dict[str, Any],
-    artifact: dict[str, Any],
-    archive_type: str,
-) -> tuple[int, str, str]:
-    machine, path = entity_location(row, source)
-    recorded_paths = {
-        remote_location(value, {"machine": archive.get("source_host") or machine})
-        for value in (archive.get("source_path"), archive.get("source_resolved_path"),
-                      relation.get("source_path"), artifact.get("source_path"))
-        if value
-    }
-    if not machine or not path or (machine, path) not in recorded_paths:
-        return 0, "review", "A linked archive exists, but its source directory match is unverified."
-    if archive.get("source_entity_uid") and archive["source_entity_uid"] != row["uid"]:
-        return 0, "review", "The archive revision identifies a different source entity."
-
-    fingerprint = directory_fingerprint(archive)
-    verified_at = utc_stamp(archive.get("verification_completed_at_utc"))
-    if not full_directory_revision(archive, archive_type):
-        if archive.get("exclude_restart_files"):
-            return 1, "review", "The historical archive excluded restart files by policy."
-        return 1, "review", "An archive is recorded. Full directory verification is unavailable."
-
-    # A source observation uses the planner inventory fields for this exact path.
-    inventory = record(source.get("latest_source_inventory"))
-    observed_at = utc_stamp(inventory.get("observed_at_utc"))
-    current_fingerprint = directory_fingerprint(inventory)
-    observed_path = remote_location(inventory.get("source_path"), {"machine": machine})
-    if fingerprint and current_fingerprint and verified_at and observed_at and observed_path == (machine, path):
-        if current_fingerprint == fingerprint and observed_at >= verified_at:
-            return 4, "archived", "The verified archive matches the last recorded source inventory."
-        if current_fingerprint != fingerprint and observed_at > verified_at:
-            return 3, "review", "The recorded source inventory changed after this archive was verified."
-    return 2, "review", "A full archive was verified. The latest source inventory has not been matched."
 
 
 def gx_archive_plan_eligible(

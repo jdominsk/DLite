@@ -13,6 +13,22 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Phase 3. Reduce the context needed for agent reads.** The
+  [skill](skills/dlite/SKILL.md) loads maintenance and literature guidance
+  on demand. Four [compact reads](docs/ARCHITECTURE.md#compact-agent-reads)
+  share the dashboard's evidence rules. No hooks or MCP services are required.
+  - All 109 focused tests and 90 benchmark checks passed on disposable
+    catalogs. The 100-case status lookup fell from 1,240 to 616 estimated
+    input tokens including the distributed skill. At 10,000 cases the full
+    and compact UID status commands took 138 and 163 ms respectively.
+    Finding and inspecting one failure took two reads with either approach.
+    Response size fell from 1,079,862 to 550 bytes.
+  - In the [five-question exercise](tests/benchmarks/README.md#agent-exercise)
+    the final compact CLI and simulated MCP tools each took six lookups and
+    returned the evidence for all five answers. The earlier route took eight
+    and missed two facts. Keep the compact CLI as the default. Actual host
+    usage, automatic selection and live MCP overhead remain unmeasured.
+
 - [x] **Phase 2. Make each packet import atomic and avoid redundant writes.**
   The [import rules](docs/ARCHITECTURE.md#packet-imports) cover conflicts,
   replay, scheduler observations and review decisions. Pool packets can
@@ -33,19 +49,17 @@ This file is the prioritized engineering backlog and working upgrade log for the
   the filesystem untouched. The [read contract](docs/ARCHITECTURE.md#project-reads)
   covers legacy catalogs and shared pools. The targeted checks cover all three views.
   The [Phase 0 suite](tests/benchmarks/README.md) improved from 35 to 46 of
-  48 checks with no newly failing checks. Atomic packet import and preserving
-  history records during pool imports remain open.
+  48 checks. Phase 2 addresses the two remaining import failures.
   - At 100 cases, the distributed skill and direct status text took an
     estimated 1,240 o200k_base tokens. The comparable two-command route
-    took 1,247 tokens, down from 1,267. The 1,000-token target remains open.
+    took 1,247 tokens, down from 1,267. Phase 3 addresses the 1,000-token target.
 
 - [x] **Establish the Phase 0 DLite benchmark baseline.** The
   [benchmark guide](tests/benchmarks/README.md) and [saved results](tests/benchmarks/phase0.json)
   cover disposable catalogs with 100, 1,000 and 10,000 cases, packet imports,
   dashboard queries and CLI responses. The baseline uses local `main` at `ea3c8a5`.
-  DLite met 35 of 48 checks. Four integrity
-  issues and three project selection issues account for the remaining checks.
-  Fixes and paired agent trials remain open.
+  DLite initially met 35 of 48 checks. Four integrity issues and three project
+  selection issues accounted for the remaining checks.
 
 - [x] **Show code development stages in the DLite app.** Group development
   records under Code development and show each change’s recorded stage.
@@ -104,8 +118,10 @@ This file is the prioritized engineering backlog and working upgrade log for the
     measured a median of about 3,437 input tokens for the installed skill,
     project discovery, database resolution and status. The compact prototype
     estimated 311 tokens for a known project with one tool definition.
-    Project scope changed entity totals in 8 of 18 profiles. The paired
-    model comparison remains open.
+    Project scope changed entity totals in 8 of 18 profiles.
+  - **Phase 3** The [controlled comparison](tests/benchmarks/README.md#phase-3-results)
+    met the routine input target on synthetic records. Host-level measurements
+    of model usage and cache effects remain open.
 
 ### Datamak Lite app updates
 

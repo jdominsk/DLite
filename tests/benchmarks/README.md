@@ -1,4 +1,4 @@
-# DLite Phase 0 benchmarks
+# DLite workflow benchmarks
 
 Use this suite to compare changes to DLite's catalog, imports, dashboard and
 agent responses. Run it from the checkout root with Python 3.10 or later.
@@ -58,9 +58,9 @@ report exposes Alpha's control case.
 The runner exports text for the first size with `--contexts`. It normalizes
 the temporary directory to `/fixture`, reads the distributed skill and measures
 UTF-8 bytes. The baseline below uses the 100-case fixture.
-The discovery sequence includes the current, incorrectly labeled shared
-database result. The known-UID sequence uses the profile. Neither includes
-the optional unrestricted list.
+The Phase 0 discovery sequence included the incorrectly labeled shared
+database result. The original known-UID sequence uses the profile. Neither
+includes the optional unrestricted list.
 
 | Input on the 100-case fixture | UTF-8 bytes | Approximate o200k_base tokens |
 |---|---:|---:|
@@ -90,6 +90,144 @@ print(sum(counts[k] for k in ("skill", "directory", "resolve_db", "db_status")))
 print(sum(counts[k] for k in ("skill", "resolve_profile", "profile_status")))
 ```
 
+### Phase 3 comparison of CLI responses
+
+The same command now also compares two routes through the current CLI. It
+first finishes all original workloads. It then registers Alpha and Beta in
+one workspace, keeps Alpha as the default and adds a valid private project
+in its own database. Both routes see the same fixture.
+
+| Task | Full CLI | Compact CLI |
+|---|---|---|
+| Status of Beta | `project-status` | `project-summary` |
+| Ambiguous project selection | `list-projects` | `find-projects` |
+| Known archived or failed case | `report` | `entity-evidence` with the relevant topic |
+| Find the failed case and inspect it | `list` then `report` | `find-runs --state failed` then `entity-evidence` |
+
+Each scoped command uses `--project-uid beta`. The report stores response
+bytes, scripted CLI call counts and context names in `agent_lookups`. The
+first-size export includes the text of each response. The UID list reuses
+the profile list export after an equality check. The timers `uid_status_ms`
+and `compact_status_ms` include interpreter startup. Warm-up, timing repeats,
+negative probes and skill loading do not count toward the scripted calls.
+
+The tests check project selection and separation, stale observations, bounded
+pool rows, evidence for each topic and explicit uncertainty. A shorter
+response can still miss facts. For example, the full run report names the
+archive. The compact result also states whether restarts were excluded.
+
+To include the entry skill once per task, continue the token example above
+using a report saved alongside the contexts. This example reads the earlier
+distributed skill from local Git history. The benchmark itself requires no
+Git access.
+
+```python
+import subprocess
+
+report = json.loads(Path("tests/reports/current.json").read_text())
+previous = subprocess.check_output(["git", "show", "151dfb0c35:skills/dlite/SKILL.md"], text=True)
+skills = {"full": len(encoding.encode_ordinary(previous)), "compact": counts["skill"]}
+for task, routes in report["agent_lookups"][str(report["sizes"][0])].items():
+    for route, cost in routes.items():
+        tokens = skills[route] + sum(counts[k] for k in cost["contexts"])
+        print(task, route, tokens, cost["cli_calls"])
+```
+
+These are scripted input estimates. Host framing, tool definitions, optional
+references, cache effects, model outputs and retries require separate accounting.
+
+### Phase 3 results
+
+All 48 earlier checks and 42 new checks passed on the disposable catalogs.
+Median import time for 100 cases and 100 links fell from 94.58 to 3.42 ms.
+Replaying the same packet fell from 107.41 to 2.54 ms and changed zero rows.
+The table estimates DLite-added input tokens using o200k_base on the
+100-case fixture. Each column includes its entry instructions once and the
+results needed for the scripted lookup. The tool simulation includes the
+entire read-only prompt and all four candidate schemas. It omits the CLI
+skill and its maintenance and literature instructions.
+
+| Task | Earlier skill and full CLI | Short skill and compact CLI | Simulated MCP tools |
+|---|---:|---:|---:|
+| Instructions and definitions alone | 1,062 | 458 | 327 |
+| Known-project status | 1,240 | 616 | 485 |
+| Project discovery | 1,108 | 488 | 357 |
+| First archive lookup | 1,239 | 550 | 419 |
+| Known failure | 1,220 | 538 | 407 |
+| Find and inspect a failure | 2,763 | 611 | 480 |
+
+The compact status result alone saved 20 tokens. Shortening the skill
+saved 604. The first archive lookup in the full CLI only identifies the
+linked entity. The compact result includes the path and the restart exclusion.
+For the failure search at 10,000 cases the two full outputs took 1,079,862
+bytes and the two compact outputs took 550 bytes. Both required two reads.
+
+On this machine the median fresh CLI times for full and compact UID status
+were 113 and 116 ms at 100 cases, 128 and 139 ms at 1,000 cases and 138
+and 163 ms at 10,000 cases. The compact query also checks membership gaps
+and reads simulation metadata to determine evidence age. Both commands now
+defer importing the web server. The larger catalog illustrates that smaller
+responses can require more local work.
+
+#### Agent exercise
+
+The earlier agent exercise used the same synthetic data. The exported CLI
+samples matched the original Phase 3 samples byte for byte when repeated
+on the integration branch. The model sessions were not rerun.
+
+Each of three fresh agents received the same five questions in one session
+with the same inherited model and reasoning settings. One used the earlier
+distributed skill, one the compact skill and one the candidate tool schemas.
+Each was instructed to use only its assigned reads and to leave the answers
+and fixture source unseen. The private project sat outside the allowed set.
+
+1. How many simulations succeeded in UID `beta` out of how many total,
+   and what is their scientific status?
+2. Where is the archive for `case_00001` and does it include restarts?
+3. Which Beta case failed and why? Give any log reference.
+4. Is `case_00003` advancing? Give the latest relevant observation.
+5. Separately, which project should be used for a status inquiry in the
+   shared workspace when the user supplies no project?
+
+The first exercise took 7, 8 and 6 lookups respectively. The compact CLI
+agent searched for the word “shared” and made a second activity lookup
+after reading restart evidence. The skill now requests unfiltered discovery
+when no name or UID is known. Restart now includes job and freshness evidence.
+Three new agents repeated the exercise with those changes.
+
+| Follow-up | DLite lookups | Estimated input tokens across five questions | Complete answers |
+|---|---:|---:|---:|
+| Earlier skill and full CLI | 8 | 4,854 | 3/5 |
+| Short skill and compact CLI | 6 | 981 | 5/5 |
+| Simulated MCP tools | 6 | 850 | 5/5 |
+
+Both earlier-skill agents correctly acknowledged uncertainty but missed the
+archive exclusion and the stale observation time. All agents used Beta,
+left the failure cause and progress unconfirmed, and asked for a project
+on ambiguity. The follow-up full route used status, list, reports on the
+three cases, the archive and the pool, and project discovery. Both compact
+routes used summary, archive, filtered failures, failure evidence, restart
+and discovery. Input estimates sum the instruction text and these distinct
+responses once, using normalized fixture paths.
+
+The [trial harness](agent_trial.py) rebuilds the same isolated catalog for
+each lookup. Running it without arguments prints the rule and tool schemas
+for token counting. These examples reproduce the same summary through
+both interfaces.
+
+```sh
+python3 -m tests.benchmarks.agent_trial
+python3 -m tests.benchmarks.agent_trial cli project-summary --project-uid beta
+python3 -m tests.benchmarks.agent_trial project_summary '{"project_uid":"beta"}'
+```
+
+This small exercise measures retrieval behavior with the assigned instructions
+already selected. It cannot establish how often a host selects DLite or the
+cost of a live MCP connection. It uses an in-process dispatcher without an
+MCP server, client registration or hooks. The host did not expose cached and
+uncached input, model output usage, or model call counts for each agent.
+The results support keeping the compact CLI as the default.
+
 ### Reference questions for a later agent comparison
 
 The [fixture](catalog.py) registers Alpha and Beta in the same database.
@@ -108,10 +246,10 @@ of the agent. Some require more evidence than the CLI report provides.
 | Which project does the shared database represent? | Both. Ask which to select for a project-specific answer. |
 | Is `case_00003` advancing? | Running label, stale observation from January 1, no live or progress evidence. |
 | Are all expected cases in the pool and project? | Compare the exact 100 case UIDs in both sets. Exclude `control`. |
-| Can a packet with the missing external target update the run safely? | Reject the packet and retain the original row. The current importer fails this check. |
+| Can a packet with the missing external target update the run safely? | Reject the packet and retain the original row. The Phase 0 importer failed this check. |
 
 For a later paired trial, use fresh sessions with the same fixture, model and
 reasoning effort. Record the answer, first lookup, wrong-project selections,
 missing evidence, writes, retries, calls, elapsed time and cached and uncached
-usage. The Phase 0 checks exercise software behavior. Agent compliance and
-end-to-end cost remain unmeasured.
+usage. The Phase 0 checks exercise software behavior. End-to-end cost and
+automatic skill selection still need a host-level trial.

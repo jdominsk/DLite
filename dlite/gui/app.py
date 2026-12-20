@@ -31,10 +31,9 @@ from dlite.core.project_use_map import (
 )
 from dlite.core.display_titles import display_group_for_object, display_title_for_object, metadata_from_json
 from dlite.core.repository import LiteRepository
+from dlite.gui import DEFAULT_HOST, DEFAULT_PORT
 
 
-DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 8765
 PREVIEW_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
 
 

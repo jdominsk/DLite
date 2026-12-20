@@ -16,6 +16,7 @@ class CatalogSource:
     project_uid: str | None
     profile: dict[str, Any]
     profile_path: Path | None = None
+    registered_private: bool = False
 
     @contextmanager
     def open(self) -> Iterator[ReadOnlyRepository]:
@@ -67,4 +68,5 @@ def resolve_catalog(
         if (entry.get("uid") != uid or _registered_path(entry, "profile") != source
                 or _registered_path(entry, "database") != database):
             raise ValueError("Project UID, profile or database differs from its registration.")
-    return CatalogSource(database, uid, profile, source)
+    return CatalogSource(database, uid, profile, source,
+                         registered_private=any(p.get("visibility") == "private" for p in registrations))

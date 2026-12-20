@@ -17,7 +17,8 @@ from dlite.core.project_status import build_project_status_from_path
 from dlite.core.repository import LiteRepository
 from dlite.menubar import snapshot
 
-from .catalog import ARCHIVED, FAILED, NOW, RESTART, seed_catalog, snapshot_checks
+from .catalog import (ARCHIVED, FAILED, NOW, RESTART, agent_checks, prepare_agent_directory,
+                      seed_catalog, snapshot_checks)
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -117,6 +118,32 @@ def measure_snapshot(root: Path, size: int, repeat: int, metrics: dict, checks: 
     checks.update(snapshot_checks(result, size))
 
 
+def measure_agent(root: Path, size: int, repeat: int, metrics: dict, checks: dict, texts: dict) -> None:
+    """Compare direct UID reads on identical catalogs, including shared and private registrations."""
+    prepare_agent_directory(root)
+    project = ("--project-uid", "beta")
+    for key, action in (("uid_status", "project-status"), ("compact_status", "project-summary")):
+        metrics[key + "_ms"], texts[key] = measure(lambda: cli(action, *project), repeat)
+    texts["uid_directory"] = cli("list-projects")
+    texts["compact_directory"] = cli("find-projects")
+    texts["compact_runs"] = cli("find-runs", *project, "--pool-uid", "scan")
+    texts["compact_stale"] = cli("find-runs", *project, "--state", "running")
+    texts["compact_failed_runs"] = cli("find-runs", *project, "--state", "failed")
+    for key, topic, uid in (("failure", "failure", FAILED), ("archive", "archive", ARCHIVED),
+                            ("restart", "restart", RESTART), ("figure", "lineage", "chart")):
+        if key in ("failure", "archive"):
+            texts["uid_" + key] = cli("report", *project, "--entity", uid)
+        texts["compact_" + key] = cli("entity-evidence", *project, "--entity", uid, "--topic", topic)
+    # Reuse the existing list export after verifying the UID path returns the same rows.
+    checks["agent_uid_equivalence"] = cli("list", *project) == texts["list"] and all(
+        texts["uid_" + key] == texts[key] for key in ("directory", "failure", "archive")
+    ) and texts["uid_status"] == texts["profile_status"]
+    checks["agent_private_denied"] = scope_rejection(command("project-summary", "--project-uid", "hidden"))
+    checks["agent_foreign_denied"] = scope_rejection(
+        command("entity-evidence", *project, "--entity", "control", "--topic", "failure"))
+    checks.update(agent_checks(texts, size))
+
+
 def measure_catalog(root: Path, size: int, repeat: int):
     profile = seed_catalog(root, size)
     metrics, checks = {}, {}
@@ -156,6 +183,7 @@ def measure_catalog(root: Path, size: int, repeat: int):
     checks["archive_link"] = "archived_in" in texts["archive"] and "`archive`" in texts["archive"]
     checks["restart_record"] = f"{RESTART}/restart.nc" in texts["restart"]
     checks["figure_source"] = "plots" in texts["figure"] and ARCHIVED in texts["figure"]
+    measure_agent(root, size, repeat, metrics, checks, texts)
     texts = {key: text.replace(str(root), "/fixture") for key, text in texts.items()}
     for key, text in texts.items():
         metrics[f"{key}_bytes"] = len(text.encode("utf-8"))

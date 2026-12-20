@@ -82,8 +82,10 @@ broad filesystem scans or raw simulation-data imports as an installation step.
 
 ## 3. Create or adapt the reusable skill
 
-The `$dlite` skill uses `skills/dlite/SKILL.md` as its starting point.
-Create the local skill in a location supported by the user's assistant:
+Install `skills/dlite/SKILL.md` and the adjacent `references/` directory
+together. When updating an existing skill, merge the changes and preserve
+local guidance in both the entry file and its references. Use the location
+supported by the user's assistant.
 
 | Assistant | Project skill | Personal skill |
 | --- | --- | --- |
@@ -95,10 +97,11 @@ Honor the user's chosen scope and any configured skill roots. For another
 assistant or a different version, check its supported convention rather than
 assuming these paths apply. Do not install into both scopes by default.
 
-Adapt the skill to the environment, replacing its **Local installation** section
-with the verified checkout and Python paths and links to the checkout's
-maintenance and figure-metadata guides. Keep project discovery through the
-user index; do not embed one project as the skill's permanent target. Preserve
+Replace **Local installation** with the verified checkout, Python path
+and CLI invocation. Keep the relative links to the references intact and
+verify both resolve from the installed skill. The maintenance reference
+points to the checkout's packet and figure guides. Use the user index for
+discovery. Avoid embedding a permanent target project in the skill. Preserve
 an existing registry default unless the user requests a change (the first
 registered project becomes the default automatically). Preserve the skill's
 normal automatic discovery.

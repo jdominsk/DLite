@@ -1,101 +1,48 @@
 ---
 name: dlite
-description: Find and maintain simulation and analysis provenance with DLite (Datamak Lite), including literature catalogue lookup and registration, project discovery, run status, input/output and restart/history availability, figure lineage, source-code links, and compact metadata updates. Use for research-record lookup and maintenance, not scientific calculations or interpretation.
+description: Use DLite (Datamak Lite) for project discovery, simulation status, files, restart/history, archives, diagnostic inputs, figure lineage, code and analysis provenance, metadata updates and literature reviews.
 ---
 
 # DLite
 
 ## Local installation
 
-During setup, adapt this section with the verified DLite checkout and Python
-paths and the user's chosen skill scope. In the source distribution, the
-checkout is two levels above this file. An installed copy must use its recorded
-checkout path or `DATAMAK_LITE_ROOT`; do not assume its parent is the source tree.
-Run the CLI from that checkout with the selected interpreter. Read
-`agents/maintenance_protocol.md` there for packet/import conventions, and
-`docs/figure_metadata_policy.md` when generating figures.
+Run `python3 -m dlite.cli` from `DATAMAK_LITE_ROOT` or the DLite checkout
+(two levels above this file in the source tree). At installation record the
+verified checkout and interpreter here.
 
-## Find records before searching files
+## Read the catalog first
 
-Use Datamak Lite first for simulation provenance, status, produced files,
-restart/history availability, case lists, and diagnostic inputs when a project
-database, registry, sidecar, or pool database exists.
+Use the exact project UID. If unknown, use `find-projects` with no argument
+unless you have a name or UID fragment. Ask on ambiguity. Compact reads
+exclude private projects and bare databases. A profile path can replace
+`--project-uid UID`.
 
-1. Select an exact UID with `python3 -m dlite.cli list-projects` if unknown.
-   Ask on ambiguity. A profile path can replace `--project-uid PROJECT_UID`.
-   A bare database path includes every project.
+Choose the smallest read for the question. Append it to the CLI above.
 
-   ```bash
-   python3 -m dlite.cli project-status --project-uid PROJECT_UID
-   python3 -m dlite.cli report --project-uid PROJECT_UID --entity ENTITY_UID
-   ```
-
-2. With the same selector, use `project-coverage` for membership gaps and
-   `list` only when you need all records.
-
-3. If records are missing or stale, say so and inspect only the necessary
-   sidecars, inputs, summaries, logs, or source files. A recorded path or status
-   is provenance evidence, not proof that a file still exists or a job is live.
-   Resolve ambiguous project or dataset mappings before changing records.
-
-## Complete the provenance loop
-
-As part of authorized research work, keep a compact metadata trace for new or
-updated simulations, analyses, results, figures, and their source code. Record
-input/output paths and parameters, analysis/plotting scripts, relevant code
-revision when known, and dependencies such as `uses_input`, `uses_history`,
-`produces`, `plots`, or `uses_code`. Keep operational status separate from
-scientific status; do not declare a result scientifically validated because
-its run finished.
-
-When fallback investigation resolves a metadata gap, record the verified facts
-in the relevant sidecar and import them when project maintenance is authorized.
-Preserve identifiers and existing relations. Ask before an ambiguous update;
-otherwise report unresolved gaps explicitly rather than leaving guessed data.
-
-Use the maintained CLI instead of ad hoc production SQL writes:
-
-```bash
-python3 -m dlite.cli validate-packet /path/to/datamak_lite.json
-python3 -m dlite.cli import-packet /path/to/project.sqlite /path/to/datamak_lite.json
-python3 -m dlite.cli report --project-uid PROJECT_UID --entity ROOT_UID
+```text
+project-summary --project-uid UID
+find-runs --project-uid UID [--pool-uid POOL] [--state STATUS]
+entity-evidence --project-uid UID --entity ID --topic TOPIC
 ```
 
-Use `refresh-project PROFILE` for an established profile workflow after
-checking its sources; use `sync-packet` for an authorized small remote sidecar
-transfer. Report the packet path, the database updated, and remaining uncertainty.
-If write access or authorization is unavailable, provide the update to apply
-instead of claiming it was recorded.
+Filter by recorded status, e.g. `--state failed`. For one run’s progress,
+use `restart` for the job, stale flag and saved step. Other topics are
+`failure`, `archive`, `files` and `lineage`. Pass `next_cursor` as `--cursor N`
+for another page. For gaps or detail, use `project-coverage` or
+`report --entity ID` with the same project selector.
 
-## Keep the tool lightweight
+Keep status requests read-only. Report stale or missing evidence. Check only
+necessary files and respect transfer limits. Recorded paths and statuses
+cannot confirm file availability or live progress. For live pools, distinguish
+catalog, current worker attempt and scheduler evidence. Confirm advancement
+with a saved step or time beyond the restart point. Keep scientific and
+operational status separate.
 
-- Store paths, relations, notes and compact metrics; leave large simulation
-  outputs in their existing storage. Respect the user's transfer limits.
-- Prefer existing project adapters and metadata over broad directory scans.
-- Datamak records diagnostics and results; domain analysis code owns formulas,
-  transport calculations, and scientific interpretation.
-- Setup and provenance maintenance do not authorize job submission, resource
-  allocation, simulation changes, or changes to global assistant settings.
+## When needed
 
-## Distributed literature reviews
-
-Use the literature catalogue for “have I reviewed this paper?” and review/PDF
-location questions. It defaults to `$DATAMAK_HOME/literature.sqlite` or
-`~/.datamak/literature.sqlite`; project DB placement stays unchanged.
-
-```bash
-python3 -m dlite.cli literature-reviews
-python3 -m dlite.cli literature-find 'title words or DOI' --json
-python3 -m dlite.cli literature-discover /user/supplied/review/root
-python3 -m dlite.cli literature-import /selected/review --dry-run
-python3 -m dlite.cli literature-import /selected/review
-```
-
-Consult existing PDF/note paths before downloading or repeating extraction.
-Register only authorized review folders. Preserve local Markdown as the source
-of scientific claims and user positions; review depth and provisional membership
-belong to each review's use of a paper. Exact identifiers can resolve paper
-identity; title similarity only suggests duplicates. Catalogue-only work does
-not regenerate review reports/slides or alter the selected local corpus. See
-the checkout's README section “Literature Catalogue” for metadata fields and
-`literature-add-paper` enrichment examples.
+- For authorized provenance updates or figure creation, read
+  [maintenance](references/maintenance.md). Preserve IDs and relations.
+  Setup and maintenance grant no authority to launch or change jobs.
+- For paper lookup, review registration or PDF locations, read
+  [literature](references/literature.md).

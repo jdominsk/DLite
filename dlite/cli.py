@@ -15,6 +15,8 @@ from dlite.adapters.datamak_pool_marker import build_datamak_pool_marker, write_
 from dlite.adapters.figure_audit import discover_figure_audit_files, import_figure_audits
 from dlite.adapters.folder_inventory import import_folder_inventory, read_inventory_file
 from dlite.adapters.pool_packet import build_pool_packet, write_pool_packet
+from dlite.core.agent_read import find_projects, find_runs, project_summary
+from dlite.core.entity_evidence import TOPICS, entity_evidence
 from dlite.core.project_profile import format_refresh_summary, refresh_project
 from dlite.core.project_coverage import build_project_coverage, format_project_coverage
 from dlite.core.project_read import CatalogSource, resolve_catalog
@@ -35,7 +37,7 @@ from dlite.core.user_config import (
 )
 from dlite.core.validate import format_issues, has_errors, issues_as_json, validate_packet
 from dlite.demo_seed import FIGURE_UID, seed as seed_demo
-from dlite.gui.app import DEFAULT_HOST, DEFAULT_PORT, serve
+from dlite.gui import DEFAULT_HOST, DEFAULT_PORT
 
 
 def _catalog_errors(command):
@@ -271,6 +273,24 @@ def _catalog(args: argparse.Namespace) -> CatalogSource:
 
 
 @_catalog_errors
+def cmd_agent_read(args: argparse.Namespace) -> None:
+    if args.command == "find-projects":
+        result = find_projects(args.query, config_dir=args.config_dir)
+    elif args.command == "project-summary":
+        result = project_summary(_catalog(args))
+    elif args.command == "find-runs":
+        result = find_runs(_catalog(args), pool_uid=args.pool_uid, state=args.state, cursor=args.cursor)
+    elif args.command == "entity-evidence":
+        result = entity_evidence(_catalog(args), args.entity, args.topic, cursor=args.cursor)
+    else:
+        raise ValueError("Unknown catalog read.")
+    text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    if len(text.encode("utf-8")) > 16384:
+        raise ValueError("Compact result exceeds 16 KiB. Narrow the query or use a scoped full report.")
+    print(text)
+
+
+@_catalog_errors
 def cmd_project_status(args: argparse.Namespace) -> None:
     source = _catalog(args)
     with source.open() as repo:
@@ -326,6 +346,8 @@ def cmd_report(args: argparse.Namespace) -> None:
 
 @_catalog_errors
 def cmd_serve(args: argparse.Namespace) -> None:
+    from dlite.gui.app import serve
+
     serve(args.db, host=args.host, port=args.port)
 
 
@@ -558,11 +580,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_resolve.add_argument("--json", action="store_true", help="Print the full project entry as JSON.")
     p_resolve.set_defaults(func=cmd_resolve_project)
 
-    def catalog_arguments(command: argparse.ArgumentParser) -> None:
+    def catalog_arguments(command: argparse.ArgumentParser, *, profile_only: bool = False) -> None:
         choice = command.add_mutually_exclusive_group(required=True)
-        choice.add_argument("db_or_profile", type=Path, nargs="?", help="Project profile JSON or entire SQLite DB.")
+        choice.add_argument("db_or_profile", type=Path, nargs="?",
+                            metavar="PROFILE" if profile_only else "db_or_profile",
+                            help="Project profile JSON." if profile_only else "Project profile JSON or entire SQLite DB.")
         choice.add_argument("--project-uid", help="Select exactly one registered project by UID.")
         command.add_argument("--config-dir", type=Path, help="Override the Datamak user registry directory.")
+
+    directory = sub.add_parser("find-projects", help="Find up to five non-private project names and UIDs as JSON.")
+    directory.add_argument("query", nargs="?", default="", help="Match a substring of the name or UID.")
+    directory.add_argument("--config-dir", type=Path, help="Override the Datamak user registry directory.")
+    directory.set_defaults(func=cmd_agent_read)
+
+    summary = sub.add_parser("project-summary", help="Count cataloged simulations and stale activity as JSON.")
+    runs = sub.add_parser("find-runs", help="Read up to ten simulations in UID order as JSON.")
+    evidence = sub.add_parser("entity-evidence", help="Read one topic of catalog evidence as JSON.")
+    for command in (summary, runs, evidence):
+        catalog_arguments(command, profile_only=True)
+        command.set_defaults(func=cmd_agent_read)
+    for command in (runs, evidence):
+        command.add_argument("--cursor", type=int, default=0, help="Offset from the previous result's next_cursor.")
+    runs.add_argument("--pool-uid", help="Require direct membership in this selected project's pool.")
+    runs.add_argument("--state", help="Match the recorded operational status, ignoring case.")
+    evidence.add_argument("--entity", required=True, help="Exact entity UID in this project.")
+    evidence.add_argument("--topic", choices=TOPICS, required=True)
 
     p_status = sub.add_parser(
         "project-status", aliases=["campaign-status"], help="Summarize one project or an entire database.",

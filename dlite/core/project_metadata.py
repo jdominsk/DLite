@@ -21,6 +21,7 @@ OBSERVATION_TIMES = (
     "checked_at", "last_status_check_utc", "last_progress_check_utc", "status_observed_at",
     "status_observed_at_utc", "last_observed_at", "last_seen_at",
 )
+_OBSERVATION_FIELDS = frozenset((*OBSERVATION_TIMES, "last_status_check", "scheduler", STATUS_SYNC_OBSERVATION))
 
 
 def record(value: Any) -> dict[str, Any]:
@@ -46,6 +47,8 @@ def latest(values: list[str | None]) -> str | None:
 
 
 def observation(metadata: dict[str, Any], *, status: str | None = None) -> str | None:
+    if _OBSERVATION_FIELDS.isdisjoint(metadata):
+        return None
     dates = [metadata.get(key) for key in OBSERVATION_TIMES]
     last_check = record(metadata.get("last_status_check"))
     scheduler = record(metadata.get("scheduler"))

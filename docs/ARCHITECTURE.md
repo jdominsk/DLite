@@ -56,8 +56,44 @@ records from records assigned elsewhere. It omits their identities.
 CLI reports and web views stop at project boundaries. Dashboard simulation
 details follow only visible results and archives. Machine storage totals
 remain database-wide. Visibility controls discovery. Local file permissions
-govern access. An explicit UID or profile can select a private project. Discovery
-uses the registered visibility when a profile is offline.
+govern access. An explicit UID or profile can select a private project in
+the full CLI. Discovery uses the registered visibility when a profile is offline.
+
+### Compact agent reads
+
+The [agent reads](../dlite/core/agent_read.py) and
+[evidence queries](../dlite/core/entity_evidence.py) use the same read-only
+snapshot and membership rules. They reject bare databases and projects
+marked private in the registry or profile. No schema or status changes are
+required. These commands never refresh, open recorded artifacts, or contact
+workers or schedulers. The CLI limits each JSON response to 16 KiB and
+reports an error instead of truncating identifiers or paths.
+
+- `find-projects` matches a substring of a UID or name, returning up to five
+  candidates and the total. It searches the registry without inferring
+  ownership from a working directory or selecting a default.
+- `project-summary` counts all visible entity types. Operational and
+  scientific counts cover only runs, simulations and simulation segments.
+  The ten most frequent labels per group are shown. A corresponding
+  `*_omitted` field counts rows with other labels when present. Attention
+  uses raw operational labels before dashboard review decisions. Outside
+  counts flag membership gaps without returning external identities.
+- `find-runs` filters by exact operational label ignoring case and by direct
+  pool membership within the selected project. Results are in UID order.
+  The [shared helpers](../dlite/core/run_evidence.py) distinguish an active
+  label from an observation. The stale flag covers observations older than
+  24 hours and remote activity lacking an observation time. Undated active
+  cases can overlap with stale cases. The job ID can be the last recorded ID.
+- `entity-evidence` returns one topic. Failure gives log references and
+  leaves the cause unknown. Restart includes recorded activity, checkpoint
+  path and saved step. Files distinguish planned artifacts. Lineage shows
+  direct links other than membership, with both endpoints in scope. Archive
+  checks recorded HPSS source and verification evidence using the dashboard
+  rules. A historical archive can exclude restart files.
+
+Run and evidence pages have up to ten rows. Repeat the same query with
+`--cursor` set to the returned `next_cursor` until it is null. Each page
+uses a new snapshot, so concurrent changes can shift offsets.
 
 ### Packet imports
 

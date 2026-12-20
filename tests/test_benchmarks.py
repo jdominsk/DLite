@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.benchmarks.__main__ import run, summary
+from tests.benchmarks.catalog import agent_checks
 from tests.benchmarks.workloads import measure, scope_rejection
 
 
@@ -17,25 +18,45 @@ class BenchmarkTests(unittest.TestCase):
             registry = Path(parent) / "projects.json"
             registry.write_text("this registry must never be loaded")
             with patch.dict(os.environ, DATAMAK_HOME=parent, HOME=parent, CODEX_HOME=parent):
-                report, texts = run([5], 1)
+                report, texts = run([11], 1)
                 self.assertEqual(os.environ["DATAMAK_HOME"], parent)
             self.assertEqual(registry.read_text(), "this registry must never be loaded")
             self.assertEqual(list(Path(parent).iterdir()), [registry])
         self.assertNotIn(parent, json.dumps([report, texts]))
         self.assertNotIn("dlite-bench-", json.dumps([report, texts]))
         self.assertEqual(texts["resolve_profile"], "/fixture/beta/profile.json\n")
-        self.assertIn("simulation: 5\n", texts["profile_status"])
+        self.assertIn("simulation: 11\n", texts["profile_status"])
         for name in ("profile_scope", "cli_scope", "project_cases", "pool_membership", "case_counts",
                      "archive_review", "stale_activity", "failure_log", "restart_record", "figure_source"):
-            self.assertTrue(report["checks"]["5." + name], name)
+            self.assertTrue(report["checks"]["11." + name], name)
         for stage in ("insert", "replay"):
             self.assertTrue(report["checks"][f"import.{stage}_members"])
-        self.assertGreater(report["metrics"]["5.snapshot_selects"], 0)
-        self.assertEqual(report["metrics"]["5.skill_bytes"], len(texts["skill"].encode("utf-8")))
+        self.assertGreater(report["metrics"]["11.snapshot_selects"], 0)
+        self.assertEqual(report["metrics"]["11.skill_bytes"], len(texts["skill"].encode("utf-8")))
         for name in ("failed_import_atomic", "pool_preserves_history", "missing_status_read_only",
                      "sync_dry_run_read_only"):
             item = report["integrity"][name]
             self.assertEqual(report["checks"][name], item["observed"] == item["expected"])
+        for name, ok in report["checks"].items():
+            if name.startswith("11.agent_"):
+                self.assertTrue(ok, name)
+        tasks = report["agent_lookups"]["11"]
+        self.assertEqual(tasks["status"]["compact"]["cli_calls"], 1)
+        self.assertEqual(tasks["locate_failure"]["full"]["cli_calls"], 2)
+        for pair in tasks.values():
+            for route in pair.values():
+                self.assertEqual(route["bytes"], sum(len(texts[k].encode()) for k in route["contexts"]))
+        self.assertIn("11.locate_failure", summary(report))
+
+        # Shorter or overconfident answers must lose the corresponding evidence checks.
+        altered = dict(texts)
+        for key, changes in (("failure", {"cause": "guessed"}), ("archive", {"items": []}),
+                             ("status", {"live_checked": True}), ("directory", {"ambiguous": False})):
+            field = "compact_" + key
+            altered[field] = json.dumps({**json.loads(texts[field]), **changes})
+        results = agent_checks(altered, 11)
+        for name in ("agent_failure", "agent_archive", "agent_catalog_only", "agent_ambiguity"):
+            self.assertFalse(results[name], name)
 
     def test_timing_excludes_warmup(self):
         outputs = iter(["warm", "one", "two", "three"])

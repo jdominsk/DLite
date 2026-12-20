@@ -203,6 +203,25 @@ non-dry-run refresh. Use `--no-register` to suppress that side effect.
 Datamak Lite can read an older `campaigns.json` index until the first project
 registration writes `projects.json`.
 
+### Compact agent reads
+
+The [DLite skill](skills/dlite/SKILL.md) handles these lookups for you.
+For a known project it can answer a routine status question with one local
+read. The commands below return JSON and leave the catalog unchanged.
+
+| Question | Command after `python3 -m dlite.cli` |
+|---|---|
+| Which registered projects match this name? | `find-projects [query]` |
+| How many simulations succeeded and how old are the observations? | `project-summary --project-uid UID` |
+| Which cases in this pool have status `failed`? | `find-runs --project-uid UID --pool-uid POOL --state failed` |
+| What evidence is recorded for this case? | `entity-evidence --project-uid UID --entity CASE --topic archive` |
+
+Other topics are `failure`, `restart`, `files` and `lineage`. A profile can
+replace the UID selector. Compact reads exclude private projects. A recorded
+job, checkpoint or archive path alone cannot confirm current progress or
+availability. See [scope and pagination](docs/ARCHITECTURE.md#compact-agent-reads)
+and the [workflow comparison](tests/benchmarks/README.md#phase-3-results).
+
 ## Literature Catalogue
 
 Datamak Lite can keep a shared paper/review metadata catalogue at
