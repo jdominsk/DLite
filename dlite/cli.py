@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
+from dataclasses import asdict
+from functools import wraps
 from pathlib import Path
 
 from dlite.adapters.literature_cli import add_literature_commands
@@ -13,20 +16,19 @@ from dlite.adapters.figure_audit import discover_figure_audit_files, import_figu
 from dlite.adapters.folder_inventory import import_folder_inventory, read_inventory_file
 from dlite.adapters.pool_packet import build_pool_packet, write_pool_packet
 from dlite.core.project_profile import format_refresh_summary, refresh_project
-from dlite.core.project_status import (
-    build_project_status_from_path,
-    format_project_status,
-    resolve_database_path,
-)
+from dlite.core.project_coverage import build_project_coverage, format_project_coverage
+from dlite.core.project_read import CatalogSource, resolve_catalog
+from dlite.core.project_status import build_project_status, format_project_status
 from dlite.core.db import init_db
 from dlite.core.packet import import_packet
 from dlite.core.report import render_entity_report
 from dlite.core.repository import LiteRepository
-from dlite.core.sync import PacketSyncError, PacketValidationError, sync_and_import_packet
+from dlite.core.sync import PacketSyncError, PacketValidationError, planned_packet_path, sync_and_import_packet
 from dlite.core.user_config import (
     format_projects,
     list_registered_projects,
     locate_project_profile,
+    private_registration,
     register_project_profile,
     resolve_registered_project,
     user_index_path,
@@ -68,6 +70,10 @@ def cmd_validate_packet(args: argparse.Namespace) -> None:
 
 
 def cmd_sync_packet(args: argparse.Namespace) -> None:
+    if args.dry_run:
+        destination = planned_packet_path(args.db, args.packet, args.cache_dir)
+        print(f"Would cache packet at: {destination}")
+        return
     init_db(args.db)
     with LiteRepository(args.db) as repo:
         try:
@@ -75,7 +81,6 @@ def cmd_sync_packet(args: argparse.Namespace) -> None:
                 repo,
                 args.packet,
                 cache_dir=args.cache_dir,
-                dry_run=args.dry_run,
                 timeout_seconds=args.timeout,
             )
         except PacketSyncError as exc:
@@ -84,9 +89,6 @@ def cmd_sync_packet(args: argparse.Namespace) -> None:
         except PacketValidationError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             raise SystemExit(1) from None
-        if args.dry_run:
-            print(f"Would cache packet at: {local_packet}")
-            return
         print(f"Synced packet cache: {local_packet}")
         print(f"Root entity: {root_uid}")
         if args.report:
@@ -245,29 +247,68 @@ def cmd_refresh_project(args: argparse.Namespace) -> None:
             print(f"Registered Datamak project: {entry['uid']} in {user_index_path()}")
 
 
+def _read_errors(command):
+    @wraps(command)
+    def checked(args: argparse.Namespace) -> None:
+        try:
+            command(args)
+        except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            raise SystemExit(1) from None
+    return checked
+
+
+def _catalog(args: argparse.Namespace) -> CatalogSource:
+    return resolve_catalog(args.db_or_profile, project_uid=args.project_uid, config_dir=args.config_dir)
+
+
+@_read_errors
 def cmd_project_status(args: argparse.Namespace) -> None:
-    try:
-        status = build_project_status_from_path(args.db_or_profile)
-    except ValueError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
-    print(format_project_status(status), end="")
+    source = _catalog(args)
+    with source.open() as repo:
+        status = build_project_status(repo, project_uid=source.project_uid)
+    if args.json:
+        print(json.dumps(asdict(status)))
+    else:
+        print(format_project_status(status), end="")
 
 
+@_read_errors
+def cmd_project_coverage(args: argparse.Namespace) -> None:
+    source = _catalog(args)
+    if source.project_uid is None:
+        raise ValueError("Project coverage requires a profile or --project-uid UID.")
+    with source.open() as repo:
+        coverage = build_project_coverage(repo, source.project_uid)
+    if args.json:
+        print(json.dumps(asdict(coverage)))
+    else:
+        print(format_project_coverage(coverage), end="")
+
+
+@_read_errors
 def cmd_list(args: argparse.Namespace) -> None:
-    with LiteRepository(resolve_database_path(args.db)) as repo:
-        for entity in repo.list_entities():
+    source = _catalog(args)
+    with source.open() as repo:
+        entities = repo.list_entities(project_uid=source.project_uid)
+        if source.project_uid is None:
+            print("Database listing (all entities)", file=sys.stderr)
+        for entity in entities:
             print(
                 f"{entity['uid']:48s} {entity['type']:14s} "
                 f"{entity['status']:18s} {entity['scientific_status']:14s} {entity['name']}"
             )
 
 
+@_read_errors
 def cmd_report(args: argparse.Namespace) -> None:
-    with LiteRepository(resolve_database_path(args.db)) as repo:
-        text = render_entity_report(repo, args.entity)
+    source = _catalog(args)
+    with source.open() as repo:
+        text = render_entity_report(repo, args.entity, project_uid=source.project_uid)
     if args.output:
         output = Path(args.output)
+        if output.exists() and any(output.samefile(p) for p in (source.database, source.profile_path) if p):
+            raise ValueError("Report output would overwrite the source database or profile.")
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(text)
         print(f"Wrote report: {output}")
@@ -275,9 +316,9 @@ def cmd_report(args: argparse.Namespace) -> None:
         print(text, end="")
 
 
+@_read_errors
 def cmd_serve(args: argparse.Namespace) -> None:
     serve(args.db, host=args.host, port=args.port)
-
 
 
 def cmd_register_project(args: argparse.Namespace) -> None:
@@ -306,6 +347,8 @@ def cmd_register_project(args: argparse.Namespace) -> None:
 def cmd_list_projects(args: argparse.Namespace) -> None:
     try:
         projects = list_registered_projects(config_dir=args.config_dir)
+        if not args.include_private:
+            projects = [p for p in projects if not private_registration(p)]
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
@@ -317,7 +360,7 @@ def cmd_list_projects(args: argparse.Namespace) -> None:
 
 def cmd_resolve_project(args: argparse.Namespace) -> None:
     try:
-        entry = resolve_registered_project(args.project, config_dir=args.config_dir)
+        entry = resolve_registered_project(args.project, config_dir=args.config_dir, discovery=True)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
@@ -497,6 +540,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_projects = sub.add_parser("list-projects", aliases=["list-campaigns"], help="List projects registered in the user-level Datamak index.")
     p_projects.add_argument("--config-dir", type=Path, help="Datamak user config directory. Defaults to $DATAMAK_HOME or ~/.datamak.")
     p_projects.add_argument("--json", action="store_true", help="Print JSON instead of a text table.")
+    p_projects.add_argument("--include-private", action="store_true", help="Also list projects marked private.")
     p_projects.set_defaults(func=cmd_list_projects)
 
     p_resolve = sub.add_parser("resolve-project", aliases=["resolve-campaign"], help="Resolve a registered project by uid, name, profile stem, or default.")
@@ -506,19 +550,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_resolve.add_argument("--json", action="store_true", help="Print the full project entry as JSON.")
     p_resolve.set_defaults(func=cmd_resolve_project)
 
+    def catalog_arguments(command: argparse.ArgumentParser) -> None:
+        choice = command.add_mutually_exclusive_group(required=True)
+        choice.add_argument("db_or_profile", type=Path, nargs="?", help="Project profile JSON or entire SQLite DB.")
+        choice.add_argument("--project-uid", help="Select exactly one registered project by UID.")
+        command.add_argument("--config-dir", type=Path, help="Override the Datamak user registry directory.")
+
     p_status = sub.add_parser(
-        "project-status", aliases=["campaign-status"],
-        help="Print a project-wide status summary from a SQLite DB or project profile.",
+        "project-status", aliases=["campaign-status"], help="Summarize one project or an entire database.",
     )
-    p_status.add_argument("db_or_profile", type=Path)
+    catalog_arguments(p_status)
+    p_status.add_argument("--json", action="store_true", help="Print structured status.")
     p_status.set_defaults(func=cmd_project_status)
 
-    p_list = sub.add_parser("list", help="List registered entities.")
-    p_list.add_argument("db", type=Path, help="SQLite DB or project profile JSON.")
+    p_coverage = sub.add_parser("project-coverage", help="Count linked records outside a project by UID or profile.")
+    catalog_arguments(p_coverage)
+    p_coverage.add_argument("--json", action="store_true", help="Print structured membership counts.")
+    p_coverage.set_defaults(func=cmd_project_coverage)
+
+    p_list = sub.add_parser("list", help="List entities in one project or an entire database.")
+    catalog_arguments(p_list)
     p_list.set_defaults(func=cmd_list)
 
     p_report = sub.add_parser("report", help="Render a Markdown report for one entity.")
-    p_report.add_argument("db", type=Path, help="SQLite DB or project profile JSON.")
+    catalog_arguments(p_report)
     p_report.add_argument("--entity", default=FIGURE_UID, help="Entity uid to report.")
     p_report.add_argument("--output", type=Path, help="Write report to this file instead of stdout.")
     p_report.set_defaults(func=cmd_report)

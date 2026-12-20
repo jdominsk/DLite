@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from .project_metadata import normalize_project_fields
+from .project_read import resolve_catalog
 from .repository import LiteRepository
 
 
@@ -37,6 +36,7 @@ class AttentionItem:
 @dataclass(frozen=True)
 class ProjectStatus:
     project: EntityRef | None
+    scope: Literal["database", "direct", "legacy"]
     entity_total: int
     counts_by_type: dict[str, int]
     counts_by_status: dict[str, int]
@@ -47,19 +47,8 @@ class ProjectStatus:
 
 
 def resolve_database_path(path: str | Path) -> Path:
-    """Resolve either a Lite SQLite path or a project profile JSON path."""
-    candidate = Path(path).expanduser()
-    if candidate.suffix.lower() != ".json":
-        return candidate
-
-    data = json.loads(candidate.read_text())
-    database = data.get("database")
-    if not isinstance(database, str) or not database:
-        raise ValueError(f"Project profile does not define a database path: {candidate}")
-    db_path = Path(database).expanduser()
-    if db_path.is_absolute():
-        return db_path
-    return (candidate.parent / db_path).resolve()
+    """Return the database location only. Use resolve_catalog for scoped reads."""
+    return resolve_catalog(path).database
 
 
 def build_project_status(
@@ -71,7 +60,7 @@ def build_project_status(
 ) -> ProjectStatus:
     project = _load_project(repo, project_uid)
     scope_uid = project_uid
-    if project_uid and not repo.uses_project_scoping(project_uid):
+    if project_uid is not None and not repo.uses_project_scoping(project_uid):
         scope_uid = None
     counts_by_type = _count_by(repo, "type", scope_uid)
     counts_by_status = _count_by(repo, "status", scope_uid)
@@ -125,6 +114,7 @@ def build_project_status(
 
     return ProjectStatus(
         project=project,
+        scope="database" if project is None else "direct" if scope_uid else "legacy",
         entity_total=entity_total,
         counts_by_type=counts_by_type,
         counts_by_status=counts_by_status,
@@ -136,25 +126,20 @@ def build_project_status(
 
 
 def build_project_status_from_path(path: str | Path) -> ProjectStatus:
-    source_path = Path(path).expanduser()
-    project_uid: str | None = None
-    if source_path.suffix.lower() == ".json":
-        data = json.loads(source_path.read_text())
-        value = normalize_project_fields(data).get("project_uid")
-        project_uid = value if isinstance(value, str) and value else None
-    db_path = resolve_database_path(source_path)
-    with LiteRepository(db_path) as repo:
-        return build_project_status(repo, project_uid=project_uid)
+    source = resolve_catalog(path)
+    with source.open() as repo:
+        return build_project_status(repo, project_uid=source.project_uid)
 
 
 def format_project_status(status: ProjectStatus) -> str:
-    project_name = status.project.name if status.project else "Unspecified project"
     lines = [
-        f"Project status: {project_name}",
+        f"Project status: {status.project.name}" if status.project else "Database status (all entities)",
         f"Entities: {status.entity_total}",
-        "",
-        "Entity types:",
     ]
+    if status.project:
+        scope = "direct members" if status.scope == "direct" else "legacy, all entities"
+        lines.append(f"Project UID: {status.project.uid} ({scope})")
+    lines.extend(["", "Entity types:"])
     lines.extend(f"  {key}: {value}" for key, value in sorted(status.counts_by_type.items()))
     lines.append("")
     lines.append("Operational status:")
@@ -177,7 +162,7 @@ def format_project_status(status: ProjectStatus) -> str:
 def _count_by(repo: LiteRepository, column: str, project_uid: str | None) -> dict[str, int]:
     if column not in {"type", "status", "scientific_status"}:
         raise ValueError(f"Unsupported count column: {column}")
-    scope_sql, scope_params = _project_scope_sql(repo, project_uid)
+    scope_sql, scope_params = repo.project_scope_sql(project_uid)
     rows = repo.conn.execute(
         f"""
         SELECT e.{column} AS key, COUNT(*) AS n
@@ -198,7 +183,7 @@ def _count_by(repo: LiteRepository, column: str, project_uid: str | None) -> dic
 
 
 def _note_counts(repo: LiteRepository, project_uid: str | None) -> dict[str, int]:
-    scope_sql, scope_params = _project_scope_sql(repo, project_uid)
+    scope_sql, scope_params = repo.project_scope_sql(project_uid)
     rows = repo.conn.execute(
         f"""
         SELECT n.note_type, COUNT(*) AS n
@@ -214,27 +199,18 @@ def _note_counts(repo: LiteRepository, project_uid: str | None) -> dict[str, int
 
 
 def _load_project(repo: LiteRepository, project_uid: str | None) -> EntityRef | None:
-    if project_uid:
-        row = repo.conn.execute(
-            """
-            SELECT uid, name, 'project' AS type, status, scientific_status
-            FROM entity
-            WHERE type=? AND uid=?
-            """,
-            (repo.project_entity_type, project_uid),
-        ).fetchone()
-    else:
-        row = repo.conn.execute(
-            """
+    if project_uid is None:
+        return None
+    row = repo.conn.execute(
+        """
         SELECT uid, name, 'project' AS type, status, scientific_status
-        FROM entity
-        WHERE type=?
-        ORDER BY name, uid
-        LIMIT 1
-            """,
-            (repo.project_entity_type,),
-        ).fetchone()
-    return _entity_ref(row) if row else None
+        FROM entity WHERE type=? AND uid=?
+        """,
+        (repo.project_entity_type, project_uid),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"Project {project_uid!r} is missing from the database.")
+    return _entity_ref(row)
 
 
 def _pools_missing_datamak_marker(
@@ -279,7 +255,7 @@ def _figures_with_warnings(
 def _discovered_entities(
     repo: LiteRepository, limit: int, project_uid: str | None
 ) -> tuple[int, list[EntityRef]]:
-    scope_sql, scope_params = _project_scope_sql(repo, project_uid)
+    scope_sql, scope_params = repo.project_scope_sql(project_uid)
     rows = repo.conn.execute(
         f"""
         SELECT e.uid, e.name, e.type, e.status, e.scientific_status
@@ -304,7 +280,7 @@ def _discovered_entities(
 def _entities_with_note_type(
     repo: LiteRepository, note_type: str, limit: int, project_uid: str | None
 ) -> list[EntityRef]:
-    scope_sql, scope_params = _project_scope_sql(repo, project_uid)
+    scope_sql, scope_params = repo.project_scope_sql(project_uid)
     rows = repo.conn.execute(
         f"""
         SELECT DISTINCT e.uid, e.name, e.type, e.status, e.scientific_status
@@ -322,7 +298,7 @@ def _entities_with_note_type(
 def _count_and_sample(
     repo: LiteRepository, where_sql: str, limit: int, project_uid: str | None
 ) -> tuple[int, list[EntityRef]]:
-    scope_sql, scope_params = _project_scope_sql(repo, project_uid)
+    scope_sql, scope_params = repo.project_scope_sql(project_uid)
     count_row = repo.conn.execute(
         f"SELECT COUNT(*) AS n FROM entity e WHERE {where_sql} {scope_sql}", scope_params
     ).fetchone()
@@ -340,7 +316,7 @@ def _count_and_sample(
 
 
 def _recent_notes(repo: LiteRepository, limit: int, project_uid: str | None) -> list[RecentNote]:
-    scope_sql, scope_params = _project_scope_sql(repo, project_uid)
+    scope_sql, scope_params = repo.project_scope_sql(project_uid)
     rows = repo.conn.execute(
         f"""
         SELECT
@@ -372,30 +348,6 @@ def _recent_notes(repo: LiteRepository, limit: int, project_uid: str | None) -> 
             )
         )
     return notes
-
-
-def _project_scope_sql(
-    repo: LiteRepository, project_uid: str | None, *, entity_alias: str = "e"
-) -> tuple[str, tuple[str, ...]]:
-    if project_uid is None:
-        return "", ()
-    return (
-        f"""
-        AND (
-            {entity_alias}.uid = ?
-            OR EXISTS (
-                SELECT 1
-                FROM relation project_membership
-                JOIN entity project ON project.id=project_membership.target_entity_id
-                WHERE project_membership.source_entity_id={entity_alias}.id
-                  AND project_membership.relation_type='member_of'
-                  AND project.type=?
-                  AND project.uid=?
-            )
-        )
-        """,
-        (project_uid, repo.project_entity_type, project_uid),
-    )
 
 
 def _entity_ref(row: Any) -> EntityRef:

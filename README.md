@@ -176,8 +176,18 @@ Register a project profile explicitly:
 ```bash
 python3 -m dlite.cli register-project path/to/project_profile.json --set-default
 python3 -m dlite.cli list-projects
-python3 -m dlite.cli resolve-project campaign_west57929 --field database
+python3 -m dlite.cli project-status --project-uid campaign_west57929
+python3 -m dlite.cli project-coverage --project-uid campaign_west57929
+python3 -m dlite.cli list --project-uid campaign_west57929
+python3 -m dlite.cli report --project-uid campaign_west57929 --entity ENTITY_UID
 ```
+
+Use the exact UID or replace `--project-uid UID` with the profile JSON path.
+Use `--json` with status or coverage for structured results. Coverage counts
+linked records outside the selected project, including cases in shared pools.
+It leaves membership unchanged. A bare SQLite path selects the whole database.
+To open one project in the browser, run `python3 -m dlite.cli serve path/to/project_profile.json`.
+Use `list-projects --include-private` to include private registrations.
 
 `refresh-project` updates this index automatically after a successful
 non-dry-run refresh. Use `--no-register` to suppress that side effect.

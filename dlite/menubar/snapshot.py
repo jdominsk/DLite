@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from dlite.core.repository import LiteRepository
-from dlite.core.user_config import load_user_index
+from dlite.core.repository import LiteRepository, ReadOnlyRepository
+from dlite.core.user_config import load_user_index, read_profile_identity
 
 
 RUN_TYPES = {"run", "simulation", "simulation_segment"}
@@ -63,17 +63,6 @@ SIMULATION_FILE_LIMIT = 8
 TIB = 1024**4
 GX_ARCHIVE_ROOT = "/pscratch/sd/j/jdominsk/GX"
 GX_FINGERPRINT_METHOD = "recursive_path_size_mtime_ns_symlink_sha256_v1"
-
-
-class ReadOnlyRepository(LiteRepository):
-    """Reuse Lite's project scoping without its create-on-open behavior."""
-
-    def __init__(self, path: Path):
-        self.db_path = path
-        self.conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA query_only = ON")
-        self.conn.execute("BEGIN")
 
 
 def object_json(value: str) -> dict[str, Any]:
@@ -309,7 +298,7 @@ def recorded_simulation_files(repo: ReadOnlyRepository, row_id: int) -> tuple[li
 
 
 def simulation_details(
-    repo: ReadOnlyRepository, row: sqlite3.Row, metadata: dict[str, Any], archive: dict[str, str],
+    repo: ReadOnlyRepository, row: sqlite3.Row, metadata: dict[str, Any],
 ) -> dict[str, Any]:
     machine, run_path = entity_location(row, metadata)
     if not run_path:
@@ -331,8 +320,6 @@ def simulation_details(
         "observed_at": observation(metadata, status=row["status"]),
         "job_id": recorded_job_id(metadata, row["status"]),
         "scientific_status": scientific_status,
-        "archive_path": archive.get("archive_path"),
-        "archive_state": archive.get("archive_state"),
         "files": files,
         "file_count": file_count,
     }
@@ -386,7 +373,9 @@ def catalog_objects(
     return objects, consumers
 
 
-def related_results(run_id: int, objects: dict[int, dict], consumers: dict[int, set[int]]) -> list[str]:
+def related_results(
+    run_id: int, objects: dict[int, dict], consumers: dict[int, set[int]], visible: set[str],
+) -> list[str]:
     """Follow explicit downstream provenance without walking through other simulations or pools."""
     pending = list(consumers.get(run_id, ()))
     seen = {run_id}
@@ -397,7 +386,7 @@ def related_results(run_id: int, objects: dict[int, dict], consumers: dict[int, 
             continue
         seen.add(target)
         item = objects.get(target)
-        if item is None:
+        if item is None or item["uid"] not in visible:
             continue
         if item["category"] in RESULT_CATEGORIES:
             results.append(item)
@@ -618,11 +607,24 @@ def gx_archive_plan_eligible(
     return machine == "perlmutter" and path.startswith(GX_ARCHIVE_ROOT + "/") and is_gx
 
 
+# Keep every candidate until the selected project is known. A shared run
+# can have a different best visible archive in each project.
+ArchiveCandidates = dict[int, list[tuple[tuple[int, str], str, dict[str, str]]]]
+
+
+def best_archive(candidates: ArchiveCandidates, row_id: int, visible: set[str] | None = None) -> dict[str, str]:
+    if row_id not in candidates:
+        return {}
+    choices = (item for item in candidates[row_id] if visible is None or item[1] in visible)
+    best = max(choices, key=lambda item: item[0], default=None)
+    return best[2] if best else {}
+
+
 def archived_sources(
     repo: ReadOnlyRepository, rows: dict[int, sqlite3.Row], metadata: dict[int, dict[str, Any]],
-) -> tuple[list[tuple[str, dict[str, Any]]], dict[int, dict[str, str]]]:
+) -> tuple[list[tuple[str, dict[str, Any]]], ArchiveCandidates]:
     records = []
-    best_evidence = {}
+    candidates: ArchiveCandidates = defaultdict(list)
     archive_artifacts = {
         (item["entity_id"], item["path"]): object_json(item["metadata_json"])
         for item in repo.conn.execute(
@@ -632,7 +634,7 @@ def archived_sources(
     }
     links = repo.conn.execute(
         """
-        SELECT r.source_entity_id, r.metadata_json, a.path AS archive_path,
+        SELECT r.source_entity_id, r.metadata_json, a.uid AS archive_uid, a.path AS archive_path,
                a.type AS archive_type, a.metadata_json AS archive_metadata
         FROM relation r
         JOIN entity a ON a.id=r.target_entity_id
@@ -677,14 +679,10 @@ def archived_sources(
                 row, metadata[row["id"]], relation, archive, artifact, link["archive_type"],
             )
             priority = (rank, archived_at or "")
-            previous = best_evidence.get(row["id"])
-            if previous is None or priority > previous[0]:
-                best_evidence[row["id"]] = (priority, {
-                    "archive_state": state,
-                    "archive_detail": detail,
-                    "archive_path": archive_path,
-                })
-    return records, {entity_id: entry[1] for entity_id, entry in best_evidence.items()}
+            candidates[row["id"]].append((priority, link["archive_uid"], {
+                "archive_state": state, "archive_detail": detail, "archive_path": archive_path,
+            }))
+    return records, candidates
 
 
 def measured_directories(
@@ -838,10 +836,14 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
         return snapshot
 
     entries = {}
+    duplicates = set()
     unregistered = 0
     for entry in registry:
         if not isinstance(entry, dict) or not isinstance(entry.get("uid"), str) or not entry["uid"].strip():
             unregistered += 1
+            continue
+        if entry["uid"] in entries:
+            duplicates.add(entry["uid"])
             continue
         entries[entry["uid"]] = {
             "uid": entry["uid"], "name": str(entry.get("name") or entry["uid"]),
@@ -895,6 +897,19 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                 database_projects = []
                 for entry in registered:
                     try:
+                        if entry["uid"] in duplicates:
+                            raise ValueError("Duplicate project UID")
+                        # Older registries can identify a database without a profile.
+                        if entry["profile_path"] is not None:
+                            profile, database = read_profile_identity(Path(entry["profile_path"]).expanduser().resolve())
+                            if profile["project_uid"] != entry["uid"] or database != path:
+                                raise ValueError("Project identity mismatch")
+                            entry["is_private"] |= profile.get("visibility") == "private"
+                    except (OSError, ValueError, RuntimeError):
+                        add_unavailable(projects, alerts, entry, "Project registration is ambiguous or invalid.")
+                        remaining.remove(entry)
+                        continue
+                    try:
                         entity = repo.get_entity(entry["uid"])
                     except KeyError:
                         entity = None
@@ -920,15 +935,24 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                 archives, archive_evidence = archived_sources(repo, all_rows, info)
                 objects, consumers = catalog_objects(repo, all_rows, info)
                 objects_by_uid = {item["uid"]: item for item in objects.values()}
-                details_by_uid = {
-                    row["uid"]: {**simulation_details(repo, row, info[row_id], archive_evidence.get(row_id, {})),
-                                 "related_uids": related_results(row_id, objects, consumers)}
+                # Read files once for a shared run. Its linked evidence depends on the selected project.
+                runs = {
+                    row["uid"]: (row_id, simulation_details(repo, row, info[row_id]))
                     for row_id, row in all_rows.items() if row["type"] in RUN_TYPES
                 }
                 for project in database_projects:
-                    project["catalog"] = [objects_by_uid[uid] for uid in project.pop("catalog_uids")]
+                    catalog = project.pop("catalog_uids")
+                    visible = set(catalog)
+                    project["catalog"] = [objects_by_uid[uid] for uid in catalog]
                     for simulation in project["simulations"]:
-                        simulation["details"] = details_by_uid[simulation["uid"]]
+                        row_id, details = runs[simulation["uid"]]
+                        archive = best_archive(archive_evidence, row_id, visible)
+                        simulation["details"] = {
+                            **details,
+                            "archive_path": archive.get("archive_path"),
+                            "archive_state": archive.get("archive_state"),
+                            "related_uids": related_results(row_id, objects, consumers, visible),
+                        }
                 gx_input_entities = {
                     row["entity_id"]
                     for row in repo.conn.execute("SELECT DISTINCT entity_id FROM artifact WHERE kind='gx_input'")
@@ -950,7 +974,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                             archive_plan_eligible=gx_archive_plan_eligible(
                                 machine, remote_path, metadata, row_id in gx_input_entities,
                             ),
-                            **archive_evidence.get(row_id, {}),
+                            **best_archive(archive_evidence, row_id),
                         ))
                 storage.extend(archives)
                 storage.extend(measured_directories(repo, all_rows, info))

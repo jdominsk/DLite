@@ -46,6 +46,13 @@ def cached_packet_path(remote_packet: str, cache_dir: str | Path) -> Path:
     return Path(cache_dir).expanduser().resolve() / f"{Path(basename).stem}_{digest}.json"
 
 
+def planned_packet_path(db: str | Path, packet: str, cache_dir: str | Path | None = None) -> Path:
+    """Resolve a dry run without opening the database or creating the cache."""
+    if not is_remote_packet_spec(packet):
+        return Path(packet).expanduser()
+    return cached_packet_path(packet, cache_dir if cache_dir is not None else Path(db).parent / "packets")
+
+
 def sync_packet_to_cache(
     remote_packet: str,
     cache_dir: str | Path,
@@ -56,6 +63,8 @@ def sync_packet_to_cache(
     """Copy a remote packet into a local cache with scp and return its path."""
 
     destination = cached_packet_path(remote_packet, cache_dir)
+    if dry_run:
+        return destination
     destination.parent.mkdir(parents=True, exist_ok=True)
     command = [
         "scp",
@@ -66,8 +75,6 @@ def sync_packet_to_cache(
         remote_packet,
         str(destination),
     ]
-    if dry_run:
-        return destination
     try:
         subprocess.run(command, check=True, timeout=timeout_seconds, text=True, capture_output=True)
     except subprocess.TimeoutExpired as exc:
@@ -92,20 +99,19 @@ def sync_and_import_packet(
     performed and ``root_uid`` is ``None``.
     """
 
+    if dry_run:
+        return None, planned_packet_path(repo.db_path, packet, cache_dir)
     if is_remote_packet_spec(packet):
         if cache_dir is None:
             cache_dir = repo.db_path.parent / "packets"
         local_packet = sync_packet_to_cache(
             packet,
             cache_dir,
-            dry_run=dry_run,
             timeout_seconds=timeout_seconds,
         )
     else:
         local_packet = Path(packet).expanduser()
 
-    if dry_run:
-        return None, local_packet
     issues = validate_packet(local_packet)
     if has_errors(issues):
         raise PacketValidationError(f"Invalid Datamak Lite packet:\n{format_issues(issues)}")

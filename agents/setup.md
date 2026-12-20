@@ -36,13 +36,15 @@ Check the machine-level index before searching research directories:
 
 ```bash
 python3 -m dlite.cli list-projects
-python3 -m dlite.cli resolve-project PROJECT_UID --field database
+python3 -m dlite.cli project-status --project-uid PROJECT_UID
 ```
 
 The index lives at `$DATAMAK_HOME/projects.json`, or
 `~/.datamak/projects.json` when `DATAMAK_HOME` is unset. If several projects
 match, resolve the relevant one before importing anything. Preserve existing
 profiles, databases, sidecars, and identifiers.
+Use the exact UID or a profile path for project reads. A bare database
+path includes every project in that file.
 
 For an unregistered workspace, look for profiles under `.DLite` and
 `.datamak_lite` before creating one. Reuse an existing profile when it

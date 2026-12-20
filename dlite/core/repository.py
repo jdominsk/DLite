@@ -93,28 +93,33 @@ class LiteRepository:
         projects while each case remains visible only in its true shot.
         """
 
-        if project_uid is None or not self.uses_project_scoping(project_uid):
-            return list(self.conn.execute("SELECT * FROM entity ORDER BY type, name"))
-        return list(
-            self.conn.execute(
-                """
-                SELECT e.*
-                FROM entity e
-                WHERE e.uid = ?
-                   OR EXISTS (
-                       SELECT 1
-                       FROM relation r
-                       JOIN entity project ON project.id = r.target_entity_id
-                       WHERE r.source_entity_id = e.id
-                         AND r.relation_type = 'member_of'
-                         AND project.type = ?
-                         AND project.uid = ?
-                   )
-                ORDER BY e.type, e.name
-                """,
-                (project_uid, self.project_entity_type, project_uid),
-            )
+        if project_uid is not None and not self.uses_project_scoping(project_uid):
+            project_uid = None
+        scope, params = self.project_scope_sql(project_uid)
+        return list(self.conn.execute(f"SELECT e.* FROM entity e WHERE 1=1 {scope} ORDER BY e.type, e.name", params))
+
+    def project_scope_sql(self, project_uid: str | None) -> tuple[str, tuple[str, ...]]:
+        """Filter entity alias e by direct membership. None selects the entire database."""
+        if project_uid is None:
+            return "", ()
+        return (
+            """
+            AND (e.uid = ? OR EXISTS (
+                SELECT 1 FROM relation r
+                JOIN entity project ON project.id = r.target_entity_id
+                WHERE r.source_entity_id = e.id AND r.relation_type = 'member_of'
+                  AND project.type = ? AND project.uid = ?
+            ))
+            """,
+            (project_uid, self.project_entity_type, project_uid),
         )
+
+    def entity_in_project(self, entity_id: int, project_uid: str) -> bool:
+        """Check the project itself or a direct member after deciding whether to scope."""
+        scope, params = self.project_scope_sql(project_uid)
+        return self.conn.execute(
+            f"SELECT 1 FROM entity e WHERE e.id=? {scope}", (entity_id, *params)
+        ).fetchone() is not None
 
     def project_entity_ids(self, project_uid: str) -> set[int]:
         return {int(row["id"]) for row in self.list_entities(project_uid=project_uid)}
@@ -128,24 +133,17 @@ class LiteRepository:
         explicit direct membership for this project, uses filtered views.
         """
 
-        explicit = self.conn.execute(
+        row = self.conn.execute(
             """
-            SELECT 1
-            FROM relation r
-            JOIN entity project ON project.id=r.target_entity_id
-            WHERE r.relation_type='member_of'
-              AND project.type=?
-              AND project.uid=?
-            LIMIT 1
+            SELECT EXISTS(SELECT 1 FROM entity other WHERE other.type=p.type AND other.id<>p.id)
+                OR EXISTS(SELECT 1 FROM relation r WHERE r.target_entity_id=p.id AND r.relation_type='member_of')
+            FROM entity p WHERE p.uid=? AND p.type=?
             """,
-            (self.project_entity_type, project_uid),
+            (project_uid, self.project_entity_type),
         ).fetchone()
-        if explicit is not None:
-            return True
-        project_count = self.conn.execute(
-            "SELECT COUNT(*) AS n FROM entity WHERE type=?", (self.project_entity_type,)
-        ).fetchone()
-        return int(project_count["n"]) > 1
+        if row is None:
+            raise ValueError(f"Project {project_uid!r} is missing from the database.")
+        return bool(row[0])
 
     def add_relation(
         self,
@@ -326,3 +324,16 @@ class LiteRepository:
 
     def notes_for_entity(self, entity_id: int) -> list[sqlite3.Row]:
         return list(self.conn.execute("SELECT * FROM note WHERE entity_id=? ORDER BY created_at, id", (entity_id,)))
+
+
+class ReadOnlyRepository(LiteRepository):
+    """Open one consistent snapshot without creating or migrating a catalog."""
+
+    def __init__(self, path: str | Path):
+        self.db_path = Path(path).expanduser().resolve()
+        if not self.db_path.is_file():
+            raise FileNotFoundError(f"Project database does not exist: {self.db_path}")
+        self.conn = sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True, timeout=2)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA query_only = ON")
+        self.conn.execute("BEGIN")

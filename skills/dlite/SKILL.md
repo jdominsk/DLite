@@ -21,22 +21,17 @@ Use Datamak Lite first for simulation provenance, status, produced files,
 restart/history availability, case lists, and diagnostic inputs when a project
 database, registry, sidecar, or pool database exists.
 
-1. Check the explicitly named database/profile first. Otherwise discover the
-   project through `$DATAMAK_HOME/projects.json` or `~/.datamak/projects.json`:
+1. Select an exact UID with `python3 -m dlite.cli list-projects` if unknown.
+   Ask on ambiguity. A profile path can replace `--project-uid PROJECT_UID`.
+   A bare database path includes every project.
 
    ```bash
-   python3 -m dlite.cli list-projects
-   python3 -m dlite.cli resolve-project PROJECT_UID --field database
+   python3 -m dlite.cli project-status --project-uid PROJECT_UID
+   python3 -m dlite.cli report --project-uid PROJECT_UID --entity ENTITY_UID
    ```
 
-2. Inspect the relevant project and entity records, including upstream
-   relations, file paths, statuses, and notes:
-
-   ```bash
-   python3 -m dlite.cli project-status /path/to/project.sqlite
-   python3 -m dlite.cli list /path/to/project.sqlite
-   python3 -m dlite.cli report /path/to/project.sqlite --entity ENTITY_UID
-   ```
+2. With the same selector, use `project-coverage` for membership gaps and
+   `list` only when you need all records.
 
 3. If records are missing or stale, say so and inspect only the necessary
    sidecars, inputs, summaries, logs, or source files. A recorded path or status
@@ -63,7 +58,7 @@ Use the maintained CLI instead of ad hoc production SQL writes:
 ```bash
 python3 -m dlite.cli validate-packet /path/to/datamak_lite.json
 python3 -m dlite.cli import-packet /path/to/project.sqlite /path/to/datamak_lite.json
-python3 -m dlite.cli report /path/to/project.sqlite --entity ROOT_UID
+python3 -m dlite.cli report --project-uid PROJECT_UID --entity ROOT_UID
 ```
 
 Use `refresh-project PROFILE` for an established profile workflow after

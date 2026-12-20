@@ -13,6 +13,19 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Phase 1. Preserve project identity on reads.** Status, listing,
+  reporting and membership coverage accept an exact registered UID or profile.
+  A database path selects the whole catalog. CLI, web and dashboard reads
+  share the membership rules. Missing reads and packet sync dry runs leave
+  the filesystem untouched. The [read contract](docs/ARCHITECTURE.md#project-reads)
+  covers legacy catalogs and shared pools. The targeted checks cover all three views.
+  The [Phase 0 suite](tests/benchmarks/README.md) improved from 35 to 46 of
+  48 checks with no newly failing checks. Atomic packet import and preserving
+  history records during pool imports remain open.
+  - At 100 cases, the distributed skill and direct status text took an
+    estimated 1,240 o200k_base tokens. The comparable two-command route
+    took 1,247 tokens, down from 1,267. The 1,000-token target remains open.
+
 - [x] **Establish the Phase 0 DLite benchmark baseline.** The
   [benchmark guide](tests/benchmarks/README.md) and [saved results](tests/benchmarks/phase0.json)
   cover disposable catalogs with 100, 1,000 and 10,000 cases, packet imports,

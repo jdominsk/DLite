@@ -13,13 +13,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from dlite.core.project_metadata import normalize_project_fields
+from dlite.core.project_read import CatalogSource, resolve_catalog
 from dlite.core.project_status import (
     AttentionItem,
     ProjectStatus,
     EntityRef,
     build_project_status,
-    resolve_database_path,
 )
 from dlite.core.project_use_map import (
     ProjectUseMap,
@@ -30,7 +29,6 @@ from dlite.core.project_use_map import (
     metadata_summary,
     object_summary_label,
 )
-from dlite.core.db import init_db
 from dlite.core.display_titles import display_group_for_object, display_title_for_object, metadata_from_json
 from dlite.core.repository import LiteRepository
 
@@ -41,13 +39,13 @@ PREVIEW_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
 
 
 def serve(db_path: str | Path, *, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> None:
-    source_path = Path(db_path).expanduser()
-    profile_path = source_path if source_path.suffix.lower() == ".json" else None
-    db_path = init_db(resolve_database_path(source_path))
-    handler = _make_handler(Path(db_path), profile_path=profile_path)
+    # Resolve once so editing a profile cannot switch the running server to another project.
+    source = resolve_catalog(db_path)
+    with source.open():
+        handler = _make_handler(source)
     server = ThreadingHTTPServer((host, port), handler)
-    print(f"Datamak Lite GUI: http://{host}:{port}/?db={Path(db_path).name}")
-    print(f"Database: {db_path}")
+    print(f"Datamak Lite GUI: http://{host}:{port}/?db={source.database.name}")
+    print(f"Database: {source.database}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -56,7 +54,7 @@ def serve(db_path: str | Path, *, host: str = DEFAULT_HOST, port: int = DEFAULT_
         server.server_close()
 
 
-def _make_handler(db_path: Path, *, profile_path: Path | None = None) -> type[BaseHTTPRequestHandler]:
+def _make_handler(source: CatalogSource) -> type[BaseHTTPRequestHandler]:
     class LiteRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
@@ -65,13 +63,14 @@ def _make_handler(db_path: Path, *, profile_path: Path | None = None) -> type[Ba
                 entity_uid = (query.get("entity") or [None])[0]
                 view = (query.get("view") or [None])[0]
                 lineage_sort = (query.get("lineage_sort") or [None])[0]
-                html_text = render_index(
-                    db_path,
-                    selected_uid=entity_uid,
-                    view=view,
-                    lineage_sort=lineage_sort,
-                    profile_path=profile_path,
-                )
+                try:
+                    html_text = _render_index(source, selected_uid=entity_uid, view=view, lineage_sort=lineage_sort)
+                except KeyError:
+                    self.send_error(HTTPStatus.NOT_FOUND, "Object not found")
+                    return
+                except (OSError, ValueError, sqlite3.Error):
+                    self.send_error(HTTPStatus.SERVICE_UNAVAILABLE, "Catalog unavailable")
+                    return
                 self._send_text(html_text, "text/html; charset=utf-8")
                 return
             if parsed.path == "/static/lite.css":
@@ -85,7 +84,7 @@ def _make_handler(db_path: Path, *, profile_path: Path | None = None) -> type[Ba
             if parsed.path == "/remote-status":
                 query = parse_qs(parsed.query)
                 entity_uid = (query.get("uid") or [None])[0]
-                payload = _check_remote_status(db_path, entity_uid)
+                payload = _check_remote_status(source, entity_uid)
                 self._send_json(payload)
                 return
             if parsed.path == "/health":
@@ -116,9 +115,9 @@ def _make_handler(db_path: Path, *, profile_path: Path | None = None) -> type[Ba
 
         def _send_artifact(self, artifact_id: str | None) -> None:
             try:
-                artifact = _load_artifact_for_preview(db_path, artifact_id)
-                file_path = _resolve_existing_artifact_path(str(artifact["path"]), db_path)
-            except (KeyError, ValueError):
+                artifact = _load_artifact_for_preview(source, artifact_id)
+                file_path = _resolve_existing_artifact_path(str(artifact["path"]), source.database)
+            except (KeyError, ValueError, OSError, sqlite3.Error):
                 self.send_error(HTTPStatus.NOT_FOUND, "Artifact not found")
                 return
             if file_path is None or not _is_preview_image(file_path, artifact["format"]):
@@ -143,11 +142,21 @@ def render_index(
     lineage_sort: str | None = None,
     profile_path: str | Path | None = None,
 ) -> str:
-    profile_path = _profile_path_from_source(db_path, profile_path)
-    db_path = resolve_database_path(db_path)
-    profile_config = _load_profile_config(profile_path)
-    project_uid = _profile_project_uid(profile_config)
-    with LiteRepository(db_path) as repo:
+    source = resolve_catalog(db_path)
+    if profile_path is not None:
+        profile = resolve_catalog(profile_path)
+        if (profile.project_uid is None or profile.database != source.database
+                or (source.project_uid is not None and profile.project_uid != source.project_uid)):
+            raise ValueError("The supplied profile and catalog disagree.")
+        source = profile
+    return _render_index(source, selected_uid=selected_uid, view=view, lineage_sort=lineage_sort)
+
+
+def _render_index(
+    source: CatalogSource, *, selected_uid: str | None, view: str | None, lineage_sort: str | None,
+) -> str:
+    db_path, profile_config, project_uid = source.database, source.profile, source.project_uid
+    with source.open() as repo:
         entities = repo.list_entities(project_uid=project_uid)
         status = build_project_status(repo, project_uid=project_uid)
         entity_ids = {int(entity["id"]) for entity in entities}
@@ -158,8 +167,8 @@ def render_index(
         selected = _select_entity(entities, selected_uid, project_uid=project_uid,
                                   project_entity_type=repo.project_entity_type)
         selected_id = int(selected["id"])
-        outgoing = repo.outgoing_relations(selected_id)
-        incoming = repo.incoming_relations(selected_id)
+        outgoing = [rel for rel in relations if rel["source_entity_id"] == selected_id]
+        incoming = [rel for rel in relations if rel["target_entity_id"] == selected_id]
         artifacts = repo.artifacts_for_entity(selected_id)
         metrics = repo.metrics_for_entity(selected_id)
         notes = repo.notes_for_entity(selected_id)
@@ -232,6 +241,7 @@ def _select_entity(
         selected = next((entity for entity in entities if entity["uid"] == selected_uid), None)
         if selected is not None:
             return selected
+        raise KeyError("Object not found in the selected catalog.")
     if project_uid:
         project = next((entity for entity in entities if entity["uid"] == project_uid), None)
         if project is not None:
@@ -270,33 +280,9 @@ def _load_relations(repo: LiteRepository, *, entity_ids: set[int] | None = None)
     ]
 
 
-def _profile_path_from_source(source: str | Path, explicit: str | Path | None) -> Path | None:
-    if explicit is not None:
-        return Path(explicit).expanduser()
-    source_path = Path(source).expanduser()
-    return source_path if source_path.suffix.lower() == ".json" else None
-
-
-def _load_profile_config(profile_path: Path | None) -> dict[str, object]:
-    if profile_path is None:
-        return {}
-    try:
-        data = json.loads(profile_path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    return normalize_project_fields(data)
-
-
 def _profile_overview(profile_config: dict[str, object]) -> dict[str, object]:
     overview = profile_config.get("overview")
     return overview if isinstance(overview, dict) else {}
-
-
-def _profile_project_uid(profile_config: dict[str, object]) -> str | None:
-    value = profile_config.get("project_uid")
-    return value if isinstance(value, str) and value else None
 
 
 def _project_type(profile_config: dict[str, object]) -> str | None:
@@ -1450,7 +1436,7 @@ def _overview2_format(value: object) -> str:
 
 
 def _render_project_info(status: ProjectStatus, profile_overview: dict[str, object]) -> str:
-    project_name = status.project.name if status.project else "Unspecified project"
+    project_name = status.project.name if status.project else "Database"
     headline = str(profile_overview.get("headline") or project_name)
     summary = str(
         profile_overview.get("summary")
@@ -2477,14 +2463,23 @@ def _remote_status_title_for_hint(hint: dict[str, object], state: str) -> str:
     return "; ".join(parts)
 
 
-def _check_remote_status(db_path: Path, uid: str | None) -> dict[str, object]:
+def _require_visible(repo: LiteRepository, project_uid: str | None, entity_id: int) -> None:
+    if (project_uid is not None and repo.uses_project_scoping(project_uid)
+            and not repo.entity_in_project(entity_id, project_uid)):
+        raise KeyError("Object not found in the selected catalog.")
+
+
+def _check_remote_status(source: CatalogSource, uid: str | None) -> dict[str, object]:
     if not uid:
         return _remote_status_payload("error", "Missing object uid.")
     try:
-        with LiteRepository(db_path) as repo:
+        with source.open() as repo:
             entity = repo.get_entity(uid)
+            _require_visible(repo, source.project_uid, entity["id"])
     except KeyError:
         return _remote_status_payload("error", f"Unknown object: {uid}")
+    except (OSError, ValueError, sqlite3.Error):
+        return _remote_status_payload("error", "Catalog unavailable.")
     hint = _remote_status_hint(entity)
     if not hint["available"]:
         return _remote_status_payload("unavailable", "No remote scheduler metadata is recorded for this object.")
@@ -2647,10 +2642,10 @@ def _remote_status_payload(state: str, message: str, **extra: object) -> dict[st
     return payload
 
 
-def _load_artifact_for_preview(db_path: Path, artifact_id: str | None) -> sqlite3.Row:
+def _load_artifact_for_preview(source: CatalogSource, artifact_id: str | None) -> sqlite3.Row:
     if artifact_id is None or not artifact_id.isdigit():
         raise ValueError("Invalid artifact id")
-    with LiteRepository(db_path) as repo:
+    with source.open() as repo:
         row = repo.conn.execute(
             """
             SELECT a.*
@@ -2660,8 +2655,9 @@ def _load_artifact_for_preview(db_path: Path, artifact_id: str | None) -> sqlite
             """,
             (int(artifact_id),),
         ).fetchone()
-    if row is None:
-        raise KeyError(f"Unknown figure artifact: {artifact_id}")
+        if row is None:
+            raise KeyError(f"Unknown figure artifact: {artifact_id}")
+        _require_visible(repo, source.project_uid, row["entity_id"])
     return row
 
 

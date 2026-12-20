@@ -37,6 +37,28 @@ uses `project` for registered projects. The importer still reads version 1
 sidecars and preserves the distinction between registered projects and
 umbrella groups.
 
+### Project reads
+
+The [catalog reader](../dlite/core/project_read.py) resolves an exact
+registered UID or a profile, checks the registered identity and database
+path, and opens an existing SQLite database read-only. The project row
+must exist. An unregistered profile also works. A bare database path
+selects the entire catalog without assigning the totals to a project.
+Initialization and migration stay in explicit write workflows.
+
+The selected project includes its own row and direct members. A catalog
+with one matching project and no direct membership links retains its
+legacy all-records view. A shared pool never implies project ownership of
+its cases. The [coverage report](../dlite/core/project_coverage.py) counts
+linked records one relation outside the view, distinguishing unassigned
+records from records assigned elsewhere. It omits their identities.
+
+CLI reports and web views stop at project boundaries. Dashboard simulation
+details follow only visible results and archives. Machine storage totals
+remain database-wide. Visibility controls discovery. Local file permissions
+govern access. An explicit UID or profile can select a private project. Discovery
+uses the registered visibility when a profile is offline.
+
 ## Allocation-local SQLite pool runtime
 
 The [pool runtime](../dlite/core/pool_runtime.py) provides reusable state transitions

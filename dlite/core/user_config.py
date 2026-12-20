@@ -73,6 +73,20 @@ def list_registered_projects(config_dir: str | Path | None = None) -> list[dict[
     return sorted((dict(item) for item in projects), key=lambda item: (item.get("name", ""), item.get("uid", "")))
 
 
+def private_registration(entry: dict[str, Any]) -> bool:
+    """The profile may have become private since its last registration."""
+    if entry.get("visibility") == "private":
+        return True
+    profile = entry.get("profile")
+    if not isinstance(profile, str) or not profile:
+        return False
+    try:
+        return _load_profile(Path(profile).expanduser()).get("visibility") == "private"
+    except (OSError, ValueError):
+        # Keep offline registrations discoverable using the stored visibility.
+        return False
+
+
 def locate_project_profile(path: Path, *, project_dir: str | None = None) -> Path:
     """Accept a profile path or find the sole profile in a workspace."""
     path = path.expanduser()
@@ -107,6 +121,14 @@ def locate_project_profile(path: Path, *, project_dir: str | None = None) -> Pat
     return profiles[0]
 
 
+def read_profile_identity(profile_file: Path) -> tuple[dict[str, Any], Path]:
+    """Read the project and database from the same version of a profile."""
+    profile = _load_profile(profile_file)
+    _required_string(profile, "project_uid", profile_file)
+    database = _required_string(profile, "database", profile_file)
+    return profile, _resolve_profile_path(database, profile_file.parent)
+
+
 def register_project_profile(
     profile_path: str | Path,
     *,
@@ -117,8 +139,8 @@ def register_project_profile(
 ) -> dict[str, Any]:
     """Register one project profile in the machine-level Datamak index."""
     profile_file = Path(profile_path).expanduser().resolve()
-    profile = _load_profile(profile_file)
-    project_uid = _required_string(profile, "project_uid", profile_file)
+    profile, database = read_profile_identity(profile_file)
+    project_uid = profile["project_uid"]
     project_name = str(profile.get("project_name") or project_uid)
     now = _now_iso()
 
@@ -132,7 +154,7 @@ def register_project_profile(
         "name": project_name,
         "project_type": str(profile.get("project_type") or ""),
         "profile": str(profile_file),
-        "database": str(_resolve_profile_path(_required_string(profile, "database", profile_file), profile_file.parent)),
+        "database": str(database),
         "workspace": str(_resolve_workspace(profile_file, workspace)),
         "overview": str(profile.get("overview") or ""),
         "local_only": bool(profile.get("local_only", False)),
@@ -165,6 +187,7 @@ def resolve_registered_project(
     selector: str | None = None,
     *,
     config_dir: str | Path | None = None,
+    discovery: bool = False,
 ) -> dict[str, Any]:
     """Resolve a project by uid, name, profile stem, or the configured default."""
     index = load_user_index(config_dir)
@@ -185,6 +208,8 @@ def resolve_registered_project(
             for item in projects
             if Path(str(item.get("profile", ""))).stem == key
         ]
+    if discovery and any(item.get("uid") != selector and private_registration(item) for item in exact):
+        raise ValueError("Use an explicit project UID for this lookup.")
     if len(exact) == 1:
         return dict(exact[0])
     if len(exact) > 1:
@@ -226,7 +251,7 @@ def _load_profile(profile_file: Path) -> dict[str, Any]:
 
 def _required_string(profile: dict[str, Any], key: str, profile_file: Path) -> str:
     value = profile.get(key)
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or not value.strip():
         raise ValueError(f"Project profile must define string field {key!r}: {profile_file}")
     return value
 
