@@ -177,9 +177,15 @@ Then import:
 python3 -m dlite.cli import-packet campaign.sqlite path/to/datamak_lite.json
 ```
 
-The import is designed to be idempotent for the same packet: entities,
-relations, artifacts, metrics, and identical notes should not multiply on a
-second import.
+Each packet commits as a unit. Identical records retain their IDs and
+timestamps. See [packet imports](../ARCHITECTURE.md#packet-imports) for
+conflict and replay behavior.
+
+To reference an existing entity, omit it from `entities` and set
+`"metadata": {"external_target": true}` on the relation. An optional
+`target_type` in that metadata checks the destination entity type.
+Validation checks packet structure. Import checks the actual target in
+the destination catalog. A missing or incompatible target rejects the packet.
 
 ## Remote Sync And Import
 
@@ -208,6 +214,12 @@ copies metadata only, validates the copied sidecar, and does not copy
 simulation data.  Use `--dry-run` to check where a remote packet would be
 cached before copying it.
 
+Use absolute paths or external identifiers for entities and artifacts in
+remote packets. Relative paths would point into the laptop cache and are
+rejected. Transfer and validation failures leave the previous cache intact.
+Cache replacement follows database commit. A cache publication failure
+is reported separately and the same packet can be retried.
+
 Remote sync uses `scp` with SSH batch mode and a timeout so it fails cleanly
 instead of waiting for interactive input:
 
@@ -229,6 +241,12 @@ python3 -m dlite.cli create-pool-packet POOL_ROOT \
   --dataset-path /path/to/input_or_history_dataset \
   --note "Why this pool was prepared."
 ```
+
+UIDs alone reference existing records. The example defines a dataset by
+including its path. Omit `--dataset-path` when referencing a saved history
+by UID. Supply a project name to define a project. The writer reuses an
+identical sidecar and refuses to replace different content. Pass `--output`
+to choose another path.
 
 The command writes:
 

@@ -111,6 +111,10 @@ python3 -m dlite.cli validate-packet path/to/datamak_lite.json
 python3 -m dlite.cli import-packet project.sqlite path/to/datamak_lite.json
 ```
 
+DLite commits a complete packet in one transaction. A missing external target
+or an existing UID with a different type or path rejects the whole packet.
+See [import behavior](docs/ARCHITECTURE.md#packet-imports) for replay rules.
+
 Create a generic pool sidecar:
 
 ```bash
@@ -124,6 +128,11 @@ python3 -m dlite.cli create-pool-packet POOL_ROOT \
 
 `create-pool-marker` writes `README.md` and `datamak_pool.json` so future
 humans and agents can recognize the directory as a Datamak-style pool.
+The example links an existing project and defines an input dataset. To
+reference an existing input or history, pass its UID alone and omit
+`--dataset-path`. To define a project, supply its UID and `--project-name`.
+An existing sidecar with different content is preserved. Use `--output`
+to write a separate proposal.
 
 Run the machine-level acceptance checks before trusting Datamak-style worker
 pools on a new HPC system or after changing the scheduler/runtime wrapper:

@@ -97,9 +97,14 @@ python3 -m dlite.cli create-pool-marker POOL_ROOT
 python3 -m dlite.cli create-pool-packet POOL_ROOT \
   --project-uid PROJECT_UID \
   --uses-dataset-uid DATASET_UID \
-  --dataset-path /path/to/input_or_history_dataset \
   --note "Why this pool was prepared."
 ```
+
+This links existing project and input records by UID. Confirm both in the
+destination catalog. Use `--project-name` or `--dataset-path` only when
+defining the corresponding record. A different existing sidecar stays
+intact. Reconcile its evidence before updating it, or choose a separate
+`--output` path. Verify case membership separately from the pool receipt.
 
 `create-pool-marker` writes or preserves `README.md` and `datamak_pool.json`.
 These files identify the directory as a Datamak-style pool and tell future
@@ -148,9 +153,10 @@ python3 -m dlite.cli sync-packet PROJECT.sqlite \
   --report
 ```
 
-`sync-packet` copies only the small sidecar JSON into the local `packets/`
-cache next to the SQLite database, validates it, then imports it.  Do not copy
-large simulation or analysis outputs merely to update the registry.
+`sync-packet` stages the small remote JSON and publishes it to the local
+`packets/` cache after successful import. Use absolute paths or URIs for
+remote entities and artifacts. Do not copy large simulation or analysis
+outputs merely to update the registry.
 
 ## Manual Responsibilities
 

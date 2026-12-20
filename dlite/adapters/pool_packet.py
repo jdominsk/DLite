@@ -27,16 +27,18 @@ def build_pool_packet(
 ) -> dict[str, Any]:
     """Build a sidecar packet for a generic pool directory.
 
-    This adapter is intentionally conservative.  It records the pool root,
-    obvious local artifacts, simple metadata parsed from the folder name, and
-    explicit upstream data supplied by the caller.  It should be cheap enough
-    to run whenever an agent prepares or updates a pool.
+    A UID alone references an existing record. Supply a project name or
+    dataset path to include a definition of that entity in the packet.
     """
 
     root = Path(pool_root).expanduser()
     root_path = str(root.resolve())
     pool_uid = uid or _slug(f"pool_{root.name}")
     pool_name = name or _humanize_pool_name(root.name)
+    dataset_uid = uses_dataset_uid or (_slug(f"{dataset_type}_{Path(dataset_path).stem}") if dataset_path else None)
+    uids = [value for value in (pool_uid, project_uid, dataset_uid) if value]
+    if len(set(uids)) != len(uids):
+        raise ValueError("The pool, project and input dataset must have distinct UIDs.")
     manifest_path = root / "pool_manifest.json"
     manifest = _read_json_if_present(manifest_path)
     inferred = _infer_metadata_from_name(root.name)
@@ -74,56 +76,72 @@ def build_pool_packet(
         ],
     }
 
-    if project_uid:
+    if project_uid and project_name:
         packet["entities"].append(
             {
                 "uid": project_uid,
                 "type": "project",
-                "name": project_name or project_uid,
+                "name": project_name,
                 "status": "active",
                 "scientific_status": "candidate",
                 "description": "Project containing this pool.",
                 "metadata": {},
             }
         )
-        packet["relations"].append(
-            {
-                "source_uid": pool_uid,
-                "relation_type": "member_of",
-                "target_uid": project_uid,
-            }
-        )
+    if project_uid:
+        membership: dict[str, Any] = {
+            "source_uid": pool_uid,
+            "relation_type": "member_of",
+            "target_uid": project_uid,
+        }
+        if not project_name:
+            membership["metadata"] = {"external_target": True, "target_type": "project"}
+        packet["relations"].append(membership)
 
-    dataset_uid = uses_dataset_uid or (_slug(f"{dataset_type}_{Path(dataset_path).stem}") if dataset_path else None)
-    if dataset_uid:
+    if dataset_uid and dataset_path:
         packet["entities"].append(
             {
                 "uid": dataset_uid,
                 "type": dataset_type,
-                "name": dataset_name or (Path(str(dataset_path)).name if dataset_path else dataset_uid),
+                "name": dataset_name or Path(dataset_path).name,
                 "path": dataset_path,
-                "status": "available" if dataset_path else "unknown",
+                "status": "available",
                 "scientific_status": "candidate",
                 "description": "Input dataset used by this pool.",
                 "metadata": {},
             }
         )
-        packet["relations"].append(
-            {
-                "source_uid": pool_uid,
-                "relation_type": relation_type,
-                "target_uid": dataset_uid,
-                "note": "Input dataset for the pool.",
-            }
-        )
+    if dataset_uid:
+        dependency: dict[str, Any] = {
+            "source_uid": pool_uid,
+            "relation_type": relation_type,
+            "target_uid": dataset_uid,
+            "note": "Input dataset for the pool.",
+        }
+        if not dataset_path:
+            dependency["metadata"] = {"external_target": True}
+        packet["relations"].append(dependency)
 
     return packet
 
 
 def write_pool_packet(packet: dict[str, Any], pool_root: str | Path, output: str | Path | None = None) -> Path:
+    """Create a pool sidecar or reuse the same packet without altering its contents."""
     output_path = Path(output).expanduser() if output else Path(pool_root).expanduser() / "datamak_lite.json"
+    payload = json.dumps(packet, indent=2) + "\n"
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(packet, indent=2, sort_keys=False) + "\n")
+    try:
+        with output_path.open("x", encoding="utf-8") as stream:
+            stream.write(payload)
+    except FileExistsError:
+        try:
+            existing = json.loads(output_path.read_text(encoding="utf-8")) if output_path.is_file() else None
+        except (OSError, ValueError):
+            existing = None
+        if json.dumps(existing, sort_keys=True) != json.dumps(packet, sort_keys=True):
+            raise ValueError(
+                f"Existing sidecar left unchanged at {output_path}. Review it or choose a new --output path."
+            ) from None
     return output_path
 
 

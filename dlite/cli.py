@@ -38,6 +38,17 @@ from dlite.demo_seed import FIGURE_UID, seed as seed_demo
 from dlite.gui.app import DEFAULT_HOST, DEFAULT_PORT, serve
 
 
+def _catalog_errors(command):
+    @wraps(command)
+    def checked(args: argparse.Namespace) -> None:
+        try:
+            command(args)
+        except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            raise SystemExit(1) from None
+    return checked
+
+
 def cmd_init(args: argparse.Namespace) -> None:
     path = init_db(args.db)
     print(f"Initialized Datamak Lite database: {path}")
@@ -50,10 +61,18 @@ def cmd_seed_demo(args: argparse.Namespace) -> None:
     print(f"Seeded example graph. Report target: {figure_uid}")
 
 
+def _packet_repository(database: Path) -> LiteRepository:
+    # Empty files can be preallocated by the caller. Let import_packet migrate
+    # existing catalogs only inside its transaction.
+    if database.is_file() and database.stat().st_size == 0:
+        init_db(database)
+    return LiteRepository(database)
+
+
+@_catalog_errors
 def cmd_import_packet(args: argparse.Namespace) -> None:
     _validate_packet_or_exit(args.packet)
-    init_db(args.db)
-    with LiteRepository(args.db) as repo:
+    with _packet_repository(args.db) as repo:
         root_uid = import_packet(repo, args.packet)
     print(f"Imported packet: {args.packet}")
     print(f"Root entity: {root_uid}")
@@ -69,13 +88,13 @@ def cmd_validate_packet(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+@_catalog_errors
 def cmd_sync_packet(args: argparse.Namespace) -> None:
     if args.dry_run:
         destination = planned_packet_path(args.db, args.packet, args.cache_dir)
         print(f"Would cache packet at: {destination}")
         return
-    init_db(args.db)
-    with LiteRepository(args.db) as repo:
+    with _packet_repository(args.db) as repo:
         try:
             root_uid, local_packet = sync_and_import_packet(
                 repo,
@@ -96,6 +115,7 @@ def cmd_sync_packet(args: argparse.Namespace) -> None:
             print(render_entity_report(repo, str(root_uid)), end="")
 
 
+@_catalog_errors
 def cmd_create_pool_packet(args: argparse.Namespace) -> None:
     packet = build_pool_packet(
         args.pool_root,
@@ -120,11 +140,10 @@ def cmd_create_pool_packet(args: argparse.Namespace) -> None:
         return
 
     packet_path = write_pool_packet(packet, args.pool_root, args.output)
-    print(f"Wrote packet: {packet_path}")
+    print(f"Pool packet: {packet_path}")
     if args.import_db:
         _validate_packet_or_exit(packet_path)
-        init_db(args.import_db)
-        with LiteRepository(args.import_db) as repo:
+        with _packet_repository(args.import_db) as repo:
             root_uid = import_packet(repo, packet_path)
             print(f"Imported packet into: {args.import_db}")
             print(f"Root entity: {root_uid}")
@@ -247,22 +266,11 @@ def cmd_refresh_project(args: argparse.Namespace) -> None:
             print(f"Registered Datamak project: {entry['uid']} in {user_index_path()}")
 
 
-def _read_errors(command):
-    @wraps(command)
-    def checked(args: argparse.Namespace) -> None:
-        try:
-            command(args)
-        except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            raise SystemExit(1) from None
-    return checked
-
-
 def _catalog(args: argparse.Namespace) -> CatalogSource:
     return resolve_catalog(args.db_or_profile, project_uid=args.project_uid, config_dir=args.config_dir)
 
 
-@_read_errors
+@_catalog_errors
 def cmd_project_status(args: argparse.Namespace) -> None:
     source = _catalog(args)
     with source.open() as repo:
@@ -273,7 +281,7 @@ def cmd_project_status(args: argparse.Namespace) -> None:
         print(format_project_status(status), end="")
 
 
-@_read_errors
+@_catalog_errors
 def cmd_project_coverage(args: argparse.Namespace) -> None:
     source = _catalog(args)
     if source.project_uid is None:
@@ -286,7 +294,7 @@ def cmd_project_coverage(args: argparse.Namespace) -> None:
         print(format_project_coverage(coverage), end="")
 
 
-@_read_errors
+@_catalog_errors
 def cmd_list(args: argparse.Namespace) -> None:
     source = _catalog(args)
     with source.open() as repo:
@@ -300,7 +308,7 @@ def cmd_list(args: argparse.Namespace) -> None:
             )
 
 
-@_read_errors
+@_catalog_errors
 def cmd_report(args: argparse.Namespace) -> None:
     source = _catalog(args)
     with source.open() as repo:
@@ -316,7 +324,7 @@ def cmd_report(args: argparse.Namespace) -> None:
         print(text, end="")
 
 
-@_read_errors
+@_catalog_errors
 def cmd_serve(args: argparse.Namespace) -> None:
     serve(args.db, host=args.host, port=args.port)
 
@@ -419,9 +427,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_pool.add_argument("pool_root", type=Path)
     p_pool.add_argument("--uid", help="Stable uid for the pool entity. Defaults to a slug from the folder name.")
     p_pool.add_argument("--name", help="Human-readable pool name. Defaults to the folder name.")
-    p_pool.add_argument("--project-uid", "--campaign-uid", help="Project uid to relate this pool to.")
+    p_pool.add_argument("--project-uid", "--campaign-uid", help="Existing project UID. Supply --project-name to define a project.")
     p_pool.add_argument("--project-name", "--campaign-name", help="Project name to include if --project-uid is set.")
-    p_pool.add_argument("--uses-dataset-uid", help="Input dataset uid used by this pool.")
+    p_pool.add_argument("--uses-dataset-uid", help="Existing input UID. Supply --dataset-path to define a dataset.")
     p_pool.add_argument("--dataset-name", help="Human-readable name for the input dataset entity.")
     p_pool.add_argument("--dataset-path", help="Path to the input dataset used by this pool.")
     p_pool.add_argument("--dataset-type", default="dataset", help="Entity type for the input dataset.")
@@ -430,7 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pool.add_argument("--scientific-status", default="candidate", help="Scientific status for the pool entity.")
     p_pool.add_argument("--note", help="Markdown note attached to the pool.")
     p_pool.add_argument("--author", default="", help="Optional note author.")
-    p_pool.add_argument("--output", type=Path, help="Packet output path. Defaults to POOL_ROOT/datamak_lite.json.")
+    p_pool.add_argument("--output", type=Path, help="New output path. Existing sidecars are reused only if identical.")
     p_pool.add_argument("--dry-run", action="store_true", help="Print packet JSON without writing it.")
     p_pool.add_argument("--import-db", type=Path, help="Import the packet into this SQLite DB after writing it.")
     p_pool.add_argument("--report", action="store_true", help="Print the imported root entity report.")

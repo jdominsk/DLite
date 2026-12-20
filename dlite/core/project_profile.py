@@ -14,7 +14,6 @@ from .packet import import_packet
 from .project_metadata import normalize_project_fields
 from .repository import LiteRepository
 from .sync import PacketSyncError, PacketValidationError, sync_and_import_packet
-from .validate import has_errors, validate_packet
 
 
 PROFILE_SCHEMA_VERSION = 1
@@ -107,10 +106,6 @@ def refresh_project(profile_path: str | Path, *, dry_run: bool = False) -> Refre
         # shallow folder/figure-discovery placeholders.
         for packet in _discover_local_packets(profile, base_dir):
             try:
-                issues = validate_packet(packet)
-                if has_errors(issues):
-                    summary.errors.append(f"Packet validation failed for {packet}")
-                    continue
                 root_uid = import_packet(repo, packet)
                 summary.packets += 1
                 summary.imported_roots.append(root_uid)

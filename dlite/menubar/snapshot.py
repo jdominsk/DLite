@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, record, utc_stamp
 from dlite.core.repository import LiteRepository, ReadOnlyRepository
 from dlite.core.user_config import load_user_index, read_profile_identity
 
@@ -58,7 +59,6 @@ STATUS_DISPOSITIONS = {
 }
 NO_REMOTE_DIRECTORY = {"alias_symlink", "no_run_directory"}
 FOLLOW_UP_AFTER = timedelta(days=1)
-STATUS_SYNC_OBSERVATION = "remote_status_sync"
 SIMULATION_FILE_LIMIT = 8
 TIB = 1024**4
 GX_ARCHIVE_ROOT = "/pscratch/sd/j/jdominsk/GX"
@@ -71,28 +71,6 @@ def object_json(value: str) -> dict[str, Any]:
     except (TypeError, ValueError):
         return {}
     return payload if isinstance(payload, dict) else {}
-
-
-def record(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def utc_stamp(value: Any, *, sqlite: bool = False) -> str | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if timestamp.tzinfo is None:
-        if not sqlite:
-            return None
-        timestamp = timestamp.replace(tzinfo=timezone.utc)
-    return timestamp.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-
-
-def latest(values: list[str | None]) -> str | None:
-    return max((value for value in values if value), default=None)
 
 
 def run_state(status: str) -> str:
@@ -124,20 +102,6 @@ def project_state(counts: Counter[str]) -> str:
     if counts["completed"] and counts["completed"] == sum(counts.values()):
         return "completed"
     return next((key for key in ("running", "pending", "attention") if counts[key]), "idle")
-
-
-def observation(metadata: dict[str, Any], *, status: str | None = None) -> str | None:
-    dates = [metadata.get(key) for key in (
-        "checked_at", "last_status_check_utc", "last_progress_check_utc", "status_observed_at",
-        "status_observed_at_utc", "last_observed_at", "last_seen_at",
-    )]
-    last_check = record(metadata.get("last_status_check"))
-    scheduler = record(metadata.get("scheduler"))
-    dates.extend([last_check.get("observed_at_utc"), scheduler.get("checked_at")])
-    status_sync = record(metadata.get(STATUS_SYNC_OBSERVATION))
-    if status is not None and status_sync.get("local_status") == status:
-        dates.append(status_sync.get("observed_at"))
-    return latest([utc_stamp(value) for value in dates])
 
 
 def has_recorded_activity(status: str, metadata: dict[str, Any]) -> bool:

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -22,12 +24,32 @@ def project_entity_type(conn: sqlite3.Connection) -> str:
     return "project" if version >= PROJECT_ENTITY_SCHEMA_VERSION else "campaign"
 
 
+@contextmanager
+def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
+    """Lock before reading current values, or isolate changes inside the caller's transaction."""
+    if not conn.in_transaction:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            yield
+        return
+
+    conn.execute("SAVEPOINT dlite_write")
+    try:
+        yield
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO dlite_write")
+        raise
+    finally:
+        if conn.in_transaction:
+            conn.execute("RELEASE dlite_write")
+
+
 def migrate_project_entities(conn: sqlite3.Connection) -> None:
     """Rename registered projects while preserving broader project group entities."""
     if project_entity_type(conn) == "project":
         return
-    with conn:
-        conn.execute("BEGIN IMMEDIATE")
+    with write_transaction(conn):
         if project_entity_type(conn) == "campaign":
             conn.execute("UPDATE entity SET type='project_group' WHERE type='project'")
             conn.execute("UPDATE entity SET type='project' WHERE type='campaign'")

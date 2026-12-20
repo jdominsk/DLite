@@ -5,7 +5,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .packet import SUPPORTED_SCHEMA_VERSIONS
+PACKET_SCHEMA_VERSION = 2
+SUPPORTED_SCHEMA_VERSIONS = (1, PACKET_SCHEMA_VERSION)
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,16 @@ def validate_packet_data(packet: dict[str, Any]) -> list[PacketIssue]:
     metrics = _expect_list(packet, "metrics", issues, default=[])
     notes = _expect_list(packet, "notes", issues, default=[])
 
+    if not entities:
+        issues.append(PacketIssue("error", "Packet must contain at least one entity.", "$.entities"))
+    for section, records, field in (
+        ("entities", entities, "metadata"), ("relations", relations, "metadata"),
+        ("artifacts", artifacts, "metadata"), ("metrics", metrics, "context"),
+    ):
+        for index, item in enumerate(records):
+            if isinstance(item, dict) and field in item and not isinstance(item[field], dict):
+                issues.append(PacketIssue("error", f"{field} must be an object.", f"$.{section}[{index}].{field}"))
+
     entity_uids: set[str] = set()
     entity_types: dict[str, str] = {}
     for index, entity in enumerate(entities):
@@ -64,6 +75,9 @@ def validate_packet_data(packet: dict[str, Any]) -> list[PacketIssue]:
         uid = _required_string(entity, "uid", issues, path)
         _required_string(entity, "type", issues, path)
         _required_string(entity, "name", issues, path)
+        for field in ("path", "status", "scientific_status", "description"):
+            if entity.get(field) is not None and not isinstance(entity[field], str):
+                issues.append(PacketIssue("error", f"{field} must be a string.", f"{path}.{field}"))
         if uid:
             if uid in entity_uids:
                 issues.append(PacketIssue("error", f"Duplicate entity uid: {uid}", f"{path}.uid"))
@@ -73,7 +87,7 @@ def validate_packet_data(packet: dict[str, Any]) -> list[PacketIssue]:
     root_uid = packet.get("root_uid") or (entities[0].get("uid") if entities and isinstance(entities[0], dict) else None)
     if not root_uid:
         issues.append(PacketIssue("error", "Packet must define root_uid or put uid on the first entity.", "$.root_uid"))
-    elif root_uid not in entity_uids:
+    elif not isinstance(root_uid, str) or root_uid not in entity_uids:
         issues.append(PacketIssue("error", f"root_uid={root_uid!r} is not defined in entities.", "$.root_uid"))
 
     relation_keys: set[tuple[str, str, str]] = set()
@@ -86,7 +100,9 @@ def validate_packet_data(packet: dict[str, Any]) -> list[PacketIssue]:
         relation_type = _required_string(relation, "relation_type", issues, path)
         target_uid = _required_string(relation, "target_uid", issues, path)
         metadata = relation.get("metadata") if isinstance(relation.get("metadata"), dict) else {}
-        target_is_external = bool(metadata.get("external_target") or metadata.get("external"))
+        target_is_external = metadata.get("external_target") is True or metadata.get("external") is True
+        if target_is_external and target_uid in entity_uids:
+            issues.append(PacketIssue("error", f"External target {target_uid!r} is also defined in the packet.", path))
         if source_uid and source_uid not in entity_uids:
             issues.append(PacketIssue("error", f"Relation source_uid is not defined: {source_uid}", f"{path}.source_uid"))
         if target_uid and target_uid not in entity_uids and not target_is_external:
@@ -139,7 +155,7 @@ def validate_packet_data(packet: dict[str, Any]) -> list[PacketIssue]:
         relation_id = note.get("relation_id")
         if not entity_uid and relation_id in (None, ""):
             issues.append(PacketIssue("error", "Note must define entity_uid or relation_id.", path))
-        if entity_uid and entity_uid not in entity_uids:
+        if entity_uid and (not isinstance(entity_uid, str) or entity_uid not in entity_uids):
             issues.append(PacketIssue("error", f"Note entity_uid is not defined: {entity_uid}", f"{path}.entity_uid"))
         if relation_id not in (None, ""):
             issues.append(

@@ -59,6 +59,31 @@ remain database-wide. Visibility controls discovery. Local file permissions
 govern access. An explicit UID or profile can select a private project. Discovery
 uses the registered visibility when a profile is offline.
 
+### Packet imports
+
+The [packet importer](../dlite/core/packet.py) validates the JSON and
+checks external targets under the same SQLite write lock as the update.
+One packet is one transaction. When the caller already has a transaction,
+a savepoint isolates the packet and leaves the final commit to the caller.
+A project refresh can import several independent packets and other sources.
+Earlier successful sources remain committed if a later packet fails.
+
+The [repository](../dlite/core/repository.py) compares existing records
+before writing. Replaying the same values leaves row IDs, timestamps and
+SQLite sequences unchanged. File observations can change if a local
+artifact changes. Direct repository writes still commit individually when
+the caller has no transaction open.
+
+For a matching entity UID, the importer preserves an omitted path or
+description and merges metadata by top-level key. An incompatible type,
+a different nonempty path or a conflict between two explicit scientific
+decisions rejects the packet. Candidate and unknown defaults preserve the
+existing scientific status. A preparation receipt cannot reset an observed
+run to its initial state. The dashboard owns its synchronized status and
+review fields, including a reopened review. For other timestamped scheduler
+observations, only newer evidence can supersede the recorded status and job.
+The status vocabulary and database schema are unchanged.
+
 ## Allocation-local SQLite pool runtime
 
 The [pool runtime](../dlite/core/pool_runtime.py) provides reusable state transitions

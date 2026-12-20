@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from .db import connect, init_db, migrate_project_entities, project_entity_type
+from .db import connect, init_db, migrate_project_entities, project_entity_type, write_transaction
 from .project_metadata import normalize_project_fields
 
 
@@ -31,6 +32,35 @@ class LiteRepository:
     def __exit__(self, *_exc: object) -> None:
         self.close()
 
+    def _upsert(self, table: str, key: dict[str, Any], values: dict[str, Any]) -> int:
+        """Keep the row ID and skip writes, including AUTOINCREMENT, on replay.
+
+        Table and column names come only from the fixed helpers below. Bind
+        every value, including nullable note keys. Join an open transaction
+        so an importer can commit or roll back the whole packet.
+        """
+        with nullcontext() if self.conn.in_transaction else write_transaction(self.conn):
+            where = " AND ".join(f"{column} IS ?" for column in key)
+            row = self.conn.execute(
+                f"SELECT * FROM {table} WHERE {where}", tuple(key.values())
+            ).fetchone()
+            if row is None:
+                fields = {**key, **values}
+                columns = ", ".join(fields)
+                placeholders = ", ".join("?" for _ in fields)
+                cursor = self.conn.execute(
+                    f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", tuple(fields.values())
+                )
+                return int(cursor.lastrowid)
+            if any(row[column] != value for column, value in values.items()):
+                assignments = ", ".join(f"{column}=?" for column in values)
+                if table == "entity":
+                    assignments += ", updated_at=datetime('now')"
+                self.conn.execute(
+                    f"UPDATE {table} SET {assignments} WHERE id=?", (*values.values(), row["id"])
+                )
+            return int(row["id"])
+
     def upsert_entity(
         self,
         *,
@@ -47,28 +77,11 @@ class LiteRepository:
             type = "project"
         if type in {"project", "project_group"}:
             migrate_project_entities(self.conn)
-        metadata_json = _json(normalize_project_fields(metadata or {}))
-        self.conn.execute(
-            """
-            INSERT INTO entity (
-                uid, type, name, path, status, scientific_status,
-                description, metadata_json
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(uid) DO UPDATE SET
-                type=excluded.type,
-                name=excluded.name,
-                path=excluded.path,
-                status=excluded.status,
-                scientific_status=excluded.scientific_status,
-                description=excluded.description,
-                metadata_json=excluded.metadata_json,
-                updated_at=datetime('now')
-            """,
-            (uid, type, name, path, status, scientific_status, description, metadata_json),
-        )
-        self.conn.commit()
-        return int(self.get_entity(uid)["id"])
+        return self._upsert("entity", {"uid": uid}, {
+            "type": type, "name": name, "path": path, "status": status,
+            "scientific_status": scientific_status, "description": description,
+            "metadata_json": _json(normalize_project_fields(metadata or {})),
+        })
 
     def get_entity(self, uid_or_id: str | int) -> sqlite3.Row:
         if isinstance(uid_or_id, int):
@@ -154,28 +167,10 @@ class LiteRepository:
         note: str = "",
         metadata: dict[str, Any] | None = None,
     ) -> int:
-        source_id = int(self.get_entity(source_uid)["id"])
-        target_id = int(self.get_entity(target_uid)["id"])
-        self.conn.execute(
-            """
-            INSERT INTO relation (
-                source_entity_id, relation_type, target_entity_id, note, metadata_json
-            )
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(source_entity_id, relation_type, target_entity_id)
-            DO UPDATE SET note=excluded.note, metadata_json=excluded.metadata_json
-            """,
-            (source_id, relation_type, target_id, note, _json(metadata)),
-        )
-        self.conn.commit()
-        row = self.conn.execute(
-            """
-            SELECT id FROM relation
-            WHERE source_entity_id=? AND relation_type=? AND target_entity_id=?
-            """,
-            (source_id, relation_type, target_id),
-        ).fetchone()
-        return int(row["id"])
+        return self._upsert("relation", {
+            "source_entity_id": self.get_entity(source_uid)["id"],
+            "relation_type": relation_type, "target_entity_id": self.get_entity(target_uid)["id"],
+        }, {"note": note, "metadata_json": _json(metadata)})
 
     def outgoing_relations(self, entity_id: int) -> list[sqlite3.Row]:
         return list(
@@ -215,43 +210,15 @@ class LiteRepository:
         description: str = "",
         metadata: dict[str, Any] | None = None,
     ) -> int:
-        entity_id = int(self.get_entity(entity_uid)["id"])
         file_path = Path(path).expanduser()
-        exists = file_path.exists()
-        stat = file_path.stat() if exists else None
-        self.conn.execute(
-            """
-            INSERT INTO artifact (
-                entity_id, kind, path, format, description, exists_on_disk,
-                size_bytes, mtime, metadata_json
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, datetime(?, 'unixepoch'), ?)
-            ON CONFLICT(entity_id, kind, path) DO UPDATE SET
-                format=excluded.format,
-                description=excluded.description,
-                exists_on_disk=excluded.exists_on_disk,
-                size_bytes=excluded.size_bytes,
-                mtime=excluded.mtime,
-                metadata_json=excluded.metadata_json
-            """,
-            (
-                entity_id,
-                kind,
-                path,
-                format,
-                description,
-                int(exists),
-                stat.st_size if stat else None,
-                stat.st_mtime if stat else None,
-                _json(metadata),
-            ),
-        )
-        self.conn.commit()
-        row = self.conn.execute(
-            "SELECT id FROM artifact WHERE entity_id=? AND kind=? AND path=?",
-            (entity_id, kind, path),
-        ).fetchone()
-        return int(row["id"])
+        stat = file_path.stat() if file_path.exists() else None
+        mtime = self.conn.execute("SELECT datetime(?, 'unixepoch')", (stat.st_mtime,)).fetchone()[0] if stat else None
+        return self._upsert("artifact", {
+            "entity_id": self.get_entity(entity_uid)["id"], "kind": kind, "path": path,
+        }, {
+            "format": format, "description": description, "exists_on_disk": int(stat is not None),
+            "size_bytes": stat.st_size if stat else None, "mtime": mtime, "metadata_json": _json(metadata),
+        })
 
     def artifacts_for_entity(self, entity_id: int) -> list[sqlite3.Row]:
         return list(self.conn.execute("SELECT * FROM artifact WHERE entity_id=? ORDER BY kind, path", (entity_id,)))
@@ -266,25 +233,9 @@ class LiteRepository:
         context: dict[str, Any] | None = None,
         source_artifact_id: int | None = None,
     ) -> int:
-        entity_id = int(self.get_entity(entity_uid)["id"])
-        context_json = _json(context)
-        self.conn.execute(
-            """
-            INSERT INTO metric (entity_id, name, value, unit, context_json, source_artifact_id)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(entity_id, name, context_json) DO UPDATE SET
-                value=excluded.value,
-                unit=excluded.unit,
-                source_artifact_id=excluded.source_artifact_id
-            """,
-            (entity_id, name, value, unit, context_json, source_artifact_id),
-        )
-        self.conn.commit()
-        row = self.conn.execute(
-            "SELECT id FROM metric WHERE entity_id=? AND name=? AND context_json=?",
-            (entity_id, name, context_json),
-        ).fetchone()
-        return int(row["id"])
+        return self._upsert("metric", {
+            "entity_id": self.get_entity(entity_uid)["id"], "name": name, "context_json": _json(context),
+        }, {"value": value, "unit": unit, "source_artifact_id": source_artifact_id})
 
     def metrics_for_entity(self, entity_id: int) -> list[sqlite3.Row]:
         return list(self.conn.execute("SELECT * FROM metric WHERE entity_id=? ORDER BY name", (entity_id,)))
@@ -298,29 +249,10 @@ class LiteRepository:
         author: str = "",
         note_type: str = "comment",
     ) -> int:
-        entity_id = int(self.get_entity(entity_uid)["id"]) if entity_uid else None
-        existing = self.conn.execute(
-            """
-            SELECT id FROM note
-            WHERE (entity_id IS ? OR entity_id = ?)
-              AND (relation_id IS ? OR relation_id = ?)
-              AND author = ?
-              AND note_type = ?
-              AND markdown_text = ?
-            """,
-            (entity_id, entity_id, relation_id, relation_id, author, note_type, markdown_text),
-        ).fetchone()
-        if existing is not None:
-            return int(existing["id"])
-        cur = self.conn.execute(
-            """
-            INSERT INTO note (entity_id, relation_id, author, note_type, markdown_text)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (entity_id, relation_id, author, note_type, markdown_text),
-        )
-        self.conn.commit()
-        return int(cur.lastrowid)
+        return self._upsert("note", {
+            "entity_id": self.get_entity(entity_uid)["id"] if entity_uid else None,
+            "relation_id": relation_id, "author": author, "note_type": note_type, "markdown_text": markdown_text,
+        }, {})
 
     def notes_for_entity(self, entity_id: int) -> list[sqlite3.Row]:
         return list(self.conn.execute("SELECT * FROM note WHERE entity_id=? ORDER BY created_at, id", (entity_id,)))

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 import subprocess
+import tempfile
 from pathlib import Path
 
 from .packet import import_packet
 from .repository import LiteRepository
-from .validate import format_issues, has_errors, validate_packet
 
 
 class PacketSyncError(RuntimeError):
@@ -14,7 +15,7 @@ class PacketSyncError(RuntimeError):
 
 
 class PacketValidationError(RuntimeError):
-    """Raised when a sidecar packet fails validation before import."""
+    """Raised when a packet or its destination references are invalid."""
 
 
 def is_remote_packet_spec(packet: str) -> bool:
@@ -99,20 +100,24 @@ def sync_and_import_packet(
     performed and ``root_uid`` is ``None``.
     """
 
+    destination = planned_packet_path(repo.db_path, packet, cache_dir)
     if dry_run:
-        return None, planned_packet_path(repo.db_path, packet, cache_dir)
-    if is_remote_packet_spec(packet):
-        if cache_dir is None:
-            cache_dir = repo.db_path.parent / "packets"
-        local_packet = sync_packet_to_cache(
-            packet,
-            cache_dir,
-            timeout_seconds=timeout_seconds,
-        )
-    else:
-        local_packet = Path(packet).expanduser()
+        return None, destination
+    try:
+        if not is_remote_packet_spec(packet):
+            return import_packet(repo, destination), destination
 
-    issues = validate_packet(local_packet)
-    if has_errors(issues):
-        raise PacketValidationError(f"Invalid Datamak Lite packet:\n{format_issues(issues)}")
-    return import_packet(repo, local_packet), local_packet
+        # A failed transfer or rejected import must leave the last valid cache intact.
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+            candidate = sync_packet_to_cache(packet, staging, timeout_seconds=timeout_seconds)
+            root_uid = import_packet(repo, candidate, remote=True)
+            try:
+                candidate.replace(destination)
+            except OSError as exc:
+                raise PacketSyncError(f"Imported {root_uid!r} but could not publish cache {destination}: {exc}") from exc
+            return root_uid, destination
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        raise PacketValidationError(f"Invalid Datamak Lite packet: {exc}") from exc
+    except OSError as exc:
+        raise PacketSyncError(f"Cannot read or stage packet {packet}: {exc}") from exc

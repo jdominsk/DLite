@@ -133,6 +133,11 @@ python3 -m dlite.cli create-pool-packet POOL_ROOT \
   --report
 ```
 
+This example links an existing project. Supply `--project-name` when
+defining one. Use the input UID alone for an existing dataset or history.
+The writer preserves a different existing sidecar. Choose a separate
+`--output` path to compare a new proposal.
+
 For a hand-written sidecar:
 
 ```bash

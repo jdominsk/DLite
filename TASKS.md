@@ -13,6 +13,19 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Phase 2. Make each packet import atomic and avoid redundant writes.**
+  The [import rules](docs/ARCHITECTURE.md#packet-imports) cover conflicts,
+  replay, scheduler observations and review decisions. Pool packets can
+  reference an existing project or input by UID and preserve an existing
+  sidecar. A rejected remote import preserves the prior cached receipt.
+  - The import tests use disposable catalogs and simulated remote transfers.
+    A late failure rolled back every table. Caller-owned
+    transactions, legacy migration and standalone helper commits were tested.
+  - All 48 [baseline checks](tests/benchmarks/README.md) passed, up from
+    46 after Phase 1. Commits fell from 201 to one per packet. The
+    initial import changed 201 rows and identical replay changed zero.
+    The 10,000-case dashboard still issued 20,014 SELECTs.
+
 - [x] **Phase 1. Preserve project identity on reads.** Status, listing,
   reporting and membership coverage accept an exact registered UID or profile.
   A database path selects the whole catalog. CLI, web and dashboard reads
