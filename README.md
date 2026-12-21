@@ -127,7 +127,7 @@ python3 -m dlite.cli create-pool-packet POOL_ROOT \
 ```
 
 `create-pool-marker` writes `README.md` and `datamak_pool.json` so future
-humans and agents can recognize the directory as a Datamak-style pool.
+humans and agents can recognize the directory as a DLite pool.
 The example links an existing project and defines an input dataset. To
 reference an existing input or history, pass its UID alone and omit
 `--dataset-path`. To define a project, supply its UID and `--project-name`.
@@ -141,12 +141,13 @@ pools on a new HPC system or after changing the scheduler/runtime wrapper:
 python3 dlite/tools/datamak_hpc_acceptance.py run \
   --machine MACHINE_NAME \
   --scheduler pbs \
-  --datamak-root "$(pwd)" \
+  --dlite-root "$(pwd)" \
   --require-allocation
 ```
 
-The report is stored under `~/.datamak/hpc_acceptance/MACHINE_NAME/`, with a
-machine-specific profile at `~/.datamak/machine_profile_MACHINE_NAME.json`.
+The tool writes `hpc_acceptance/MACHINE_NAME/` and
+`machine_profile_MACHINE_NAME.json` under the selected DLite home.
+Use `--dlite-home` or `--dlite-root` to override the home or checkout.
 
 Import an existing project registry or folder inventory:
 
@@ -173,13 +174,23 @@ when a workspace has multiple profiles.
 python3 -m dlite.cli refresh-project /path/to/workspace --project-dir .datamak_lite
 ```
 
-The user-level index stores the registered paths:
+### DLite home and checkout
 
-```text
-~/.datamak/projects.json
-```
+A new installation stores the project index in `~/.dlite/projects.json`.
+The registry, literature catalogue and usage history
+share one home. An explicit `--config-dir` takes precedence where supported,
+followed by a nonempty `DLITE_HOME`, then the older `DATAMAK_HOME`.
 
-Set `DATAMAK_HOME` or pass `--config-dir` to use a different config directory.
+With no override, DLite checks `~/.dlite` and then `~/.datamak` for
+`projects.json` or `campaigns.json`. If both homes have an index, the
+new one wins. An empty new directory leaves the old registry visible.
+Discovery never copies, merges or moves files.
+
+Use `DLITE_ROOT` to select the checkout for the launcher and
+standalone acceptance tool. Use an absolute `DLITE_PYTHON` path for the
+Mac app. The older `DATAMAK_LITE_ROOT` and `DATAMAK_PYTHON` variables
+remain available as fallbacks.
+
 Register a project profile explicitly:
 
 ```bash
@@ -236,7 +247,7 @@ sample IDs. It keeps live checks and repairs separate.
 Open **Token count** in the Mac app and enable **Count DLite commands**.
 The CLI equivalent is `python3 -m dlite.cli agent-usage --enable`. Omit
 the flag to see totals by operation or use `--disable` to stop recording
-and keep past measurements. Counting starts off for each Datamak config
+and keep past measurements. Counting starts off for each DLite config
 directory. The app and CLI can work without a hook.
 
 DLite counts successful compact lookups, reports, registry queries, imports
@@ -246,8 +257,8 @@ calls and simulation CPU or GPU time are excluded. The estimate divides
 combined UTF-8 output bytes by 3.5. [Accuracy](tests/benchmarks/README.md#compact-read-efficiency)
 depends on the response.
 
-The local history in `$DATAMAK_HOME/agent-usage/events.jsonl` defaults to
-`~/.datamak/agent-usage/events.jsonl`. It records UTC time, operation, output
+The local history is stored in `agent-usage/events.jsonl` under the DLite
+home (by default `~/.dlite` for new installations). It records UTC time, operation, output
 size and elapsed microseconds. Arguments, paths, project IDs and response
 text are excluded. When a workspace can read this history but cannot append,
 the CLI can leave a receipt in a private account-specific directory under
@@ -261,10 +272,9 @@ specific to the Mac user and stays outside research databases.
 
 ## Literature Catalogue
 
-Datamak Lite can keep a shared paper/review metadata catalogue at
-`$DATAMAK_HOME/literature.sqlite` (default `~/.datamak/literature.sqlite`).
-Datamak Lite databases remain in their project workspaces. The literature catalogue
-stores bibliographic identities and references to existing files; review notes,
+DLite keeps the shared paper and review catalogue in `literature.sqlite`
+under the selected DLite home. Project databases remain in their workspaces.
+The catalogue stores bibliographic identities and file references. Review notes,
 PDFs, claims, reports, and slides stay in their current folders.
 
 Discover and register existing reviews from explicitly supplied local roots:

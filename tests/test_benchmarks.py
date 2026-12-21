@@ -17,9 +17,9 @@ class BenchmarkTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as parent:
             registry = Path(parent) / "projects.json"
             registry.write_text("this registry must never be loaded")
-            with patch.dict(os.environ, DATAMAK_HOME=parent, HOME=parent, CODEX_HOME=parent):
+            with patch.dict(os.environ, DLITE_HOME=parent, HOME=parent, CODEX_HOME=parent):
                 report, texts = run([11], 1)
-                self.assertEqual(os.environ["DATAMAK_HOME"], parent)
+                self.assertEqual(os.environ["DLITE_HOME"], parent)
             self.assertEqual(registry.read_text(), "this registry must never be loaded")
             self.assertEqual(list(Path(parent).iterdir()), [registry])
         self.assertNotIn(parent, json.dumps([report, texts]))

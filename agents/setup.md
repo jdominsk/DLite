@@ -1,7 +1,7 @@
-# Set up Datamak Lite with an AI assistant
+# Set up DLite with an AI assistant
 
 This guide is for Codex, Claude Code, and other assistants helping a new user
-adopt Datamak Lite. Set up the local CLI and skill in the requested scope. Offer
+adopt DLite. Set up the local CLI and skill in the requested scope. Offer
 persistent instructions and, for a Mac app installation, Open at Login. Apply
 and verify the choices the user authorizes.
 
@@ -14,9 +14,15 @@ Read this checkout's `AGENTS.md`, [Lite overview](../docs/lite_overview.md), and
 [maintenance protocol](maintenance_protocol.md). Identify the DLite source
 checkout and the user's research workspace.
 
-Inspect the existing assistant skills and instructions before creating new
-ones. Reuse an applicable Datamak skill instead of installing a duplicate or
-replacing user-maintained guidance.
+Inspect the active skill roots and instructions before installing anything.
+Reuse the existing `dlite` skill, including a symlink to a user-maintained
+repository. Preserve local guidance and keep retired skills disabled.
+
+For an existing installation, use `DLITE_ROOT` and `DLITE_PYTHON` first,
+then their legacy equivalents `DATAMAK_LITE_ROOT` and `DATAMAK_PYTHON`.
+For unspecified settings, consult `~/.config/dlite/lite.json` or, if absent,
+`~/.config/datamak/lite.json`. These are preferences for the assistant.
+Check the configured checkout and interpreter before use.
 
 Choose Python 3.10 or later and run this from the checkout:
 
@@ -39,8 +45,9 @@ python3 -m dlite.cli list-projects
 python3 -m dlite.cli project-status --project-uid PROJECT_UID
 ```
 
-The index lives at `$DATAMAK_HOME/projects.json`, or
-`~/.datamak/projects.json` when `DATAMAK_HOME` is unset. If several projects
+The index lives in the [DLite home](../README.md#dlite-home-and-checkout).
+New installations use `~/.dlite/projects.json`. Leave `DLITE_HOME` unset
+to discover existing registries automatically. If several projects
 match, resolve the relevant one before importing anything. Preserve existing
 profiles, databases, sidecars, and identifiers.
 Use the exact UID or a profile path for project reads. A bare database
@@ -93,9 +100,11 @@ supported by the user's assistant.
 | Claude Code | `.claude/skills/dlite/SKILL.md` | `~/.claude/skills/dlite/SKILL.md` |
 
 For a project skill, use the research workspace where the assistant will run.
-Honor the user's chosen scope and any configured skill roots. For another
-assistant or a different version, check its supported convention rather than
-assuming these paths apply. Do not install into both scopes by default.
+Honor the user's chosen scope and configured skill roots. For example, if
+Codex already loads `~/.codex/skills/dlite`, update that installation in
+place. Avoid creating a second copy under `~/.agents/skills`. For another
+assistant or version, check its supported convention. Install in one scope
+by default.
 
 Replace **Local installation** with the verified checkout, Python path
 and CLI invocation. Keep the relative links to the references intact and
@@ -114,9 +123,9 @@ The skill supplies the workflow. Persistent instructions help the assistant
 consult it before falling back to file searches. Use these two rules for
 personalization or project instructions.
 
-> Use Datamak Lite first for simulation provenance, status, produced files, restart/history availability, case lists, and diagnostic inputs when a project database, registry, sidecar, or pool database exists.
+> Use the `dlite` skill to query DLite first for simulation provenance, status, produced files, restart/history availability, case lists, and diagnostic inputs when a project database, registry, sidecar, or pool database exists.
 
-> When Datamak Lite metadata is missing or stale, inspect the necessary files, record what you verified in the relevant sidecar or project database, and report remaining uncertainty. Preserve existing identifiers and update only unambiguous mappings within the authorized task.
+> When DLite metadata is missing or stale, inspect the necessary files, record what you verified in the relevant sidecar or project database, and report remaining uncertainty. Preserve existing identifiers and update only unambiguous mappings within the authorized task.
 
 1. Resolve the target on the machine where the assistant runs. For Codex
    Personalization, identify the selected machine and its `CODEX_HOME` (normally
@@ -143,7 +152,7 @@ launches, research data changes, and provenance imports.
 
 ## 5. Install the Mac menu-bar app
 
-If the user requested the Mac app, build it on their Mac from the Datamak
+If the user requested the Mac app, build it on their Mac from the DLite
 checkout. In a remote VS Code session, use a local Mac terminal for this step.
 The app needs macOS 14 or later, Python 3.10 or later, and the Xcode Command
 Line Tools. Check for the tools with `xcode-select -p`. If they are missing,
@@ -155,8 +164,8 @@ If DLite User is already running, quit it before reinstalling.
 ```
 
 The launcher uses `python3` by default. If you selected another interpreter
-for the CLI, set `DATAMAK_PYTHON` to its absolute path when running the launcher.
-If the CLI uses a custom `DATAMAK_HOME`, pass the same value at build time so
+for the CLI, set `DLITE_PYTHON` to its absolute path when running the launcher.
+If the CLI uses a custom `DLITE_HOME`, pass the same value at build time so
 the app opens the same registry.
 
 The launcher installs and opens `~/Applications/Datamak Lite User.app`. Click

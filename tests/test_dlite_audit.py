@@ -24,7 +24,7 @@ class AuditSkillTests(unittest.TestCase):
         self.db = self.home / "shared.sqlite"
 
     def read(self, *args, reject=False):
-        env = dict(os.environ, DATAMAK_HOME=str(self.home), HOME=str(self.home), CODEX_HOME=str(self.home))
+        env = dict(os.environ, DLITE_HOME=str(self.home), HOME=str(self.home), CODEX_HOME=str(self.home))
         proc = subprocess.run([sys.executable, "-B", SCRIPT, *args], cwd=self.home, env=env,
                               capture_output=True, text=True)
         if reject:

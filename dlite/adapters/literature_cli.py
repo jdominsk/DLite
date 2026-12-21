@@ -122,7 +122,7 @@ def add_literature_commands(sub: argparse._SubParsersAction) -> None:
 
     for parser in (imp, reviews, find, duplicates, paper):
         parser.add_argument('--db', type=Path,
-                            help='Catalogue path; defaults to $DATAMAK_HOME/literature.sqlite or ~/.datamak/literature.sqlite.')
+                            help='Catalogue path. Defaults to literature.sqlite in the active DLite home ($DLITE_HOME or ~/.dlite with legacy fallback).')
         if parser is not imp:
             parser.add_argument('--json', action='store_true')
         parser.set_defaults(func=_run)

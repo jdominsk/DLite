@@ -36,14 +36,14 @@ def run(sizes: list[int], repeat: int) -> tuple[dict, dict]:
     with tempfile.TemporaryDirectory(prefix="dlite-bench-") as tmp:
         home = Path(tmp).resolve()
         with patch.dict(os.environ, HOME=str(home), CODEX_HOME=str(home / "codex"),
-                        DATAMAK_HOME=str(home), DATAMAK_LITE_ROOT=str(REPO)):
+                        DLITE_HOME=str(home), DLITE_ROOT=str(REPO)):
             details = probe_integrity(home)
             checks.update({name: item["ok"] for name, item in details.items()})
             measure_imports(home, repeat, metrics, checks)
             for index, size in enumerate(sizes):
                 root = home / str(size)
                 root.mkdir()
-                with patch.dict(os.environ, DATAMAK_HOME=str(root)):
+                with patch.dict(os.environ, DLITE_HOME=str(root)):
                     readings, results, samples = measure_catalog(root, size, repeat)
                 prefix = f"{size}."
                 lookups[str(size)] = agent_lookups(readings)

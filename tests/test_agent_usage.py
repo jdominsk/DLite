@@ -23,7 +23,7 @@ class AgentUsageTests(unittest.TestCase):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.root = Path(home.name)
-        env = patch.dict(os.environ, HOME=home.name, DATAMAK_HOME=home.name, CODEX_HOME=home.name)
+        env = patch.dict(os.environ, HOME=home.name, DLITE_HOME=home.name, CODEX_HOME=home.name)
         env.start()
         self.addCleanup(env.stop)
         seed_catalog(self.root, 5)
@@ -61,7 +61,7 @@ class AgentUsageTests(unittest.TestCase):
     def test_app_and_cli_share_counts_without_touching_registry(self):
         registry = self.root / "projects.json"
         before = registry.read_bytes()
-        with patch.dict(os.environ, DATAMAK_HOME=str(self.root / "other")):
+        with patch.dict(os.environ, DLITE_HOME=str(self.root / "other")):
             self.assertFalse(local_snapshot(NOW, self.root)["agent_usage_enabled"])
             self.assertFalse(self.app("agent-usage")["enabled"])
             self.assertFalse(self.directory.exists())

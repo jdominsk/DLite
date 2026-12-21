@@ -22,7 +22,7 @@ class ProjectReadTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
-        home = patch.dict(os.environ, DATAMAK_HOME=str(self.root), HOME=str(self.root), CODEX_HOME=str(self.root))
+        home = patch.dict(os.environ, DLITE_HOME=str(self.root), HOME=str(self.root), CODEX_HOME=str(self.root))
         home.start()
         self.addCleanup(home.stop)
         self.profile = seed_catalog(self.root, 5)

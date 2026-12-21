@@ -17,7 +17,7 @@ class WebScopeTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
-        env = patch.dict(os.environ, DATAMAK_HOME=str(self.root))
+        env = patch.dict(os.environ, DLITE_HOME=str(self.root))
         env.start()
         self.addCleanup(env.stop)
         self.beta = seed_catalog(self.root, 5)

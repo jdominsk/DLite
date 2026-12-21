@@ -45,7 +45,7 @@ def _catalog_errors(command):
 
 def cmd_init(args: argparse.Namespace) -> None:
     path = init_db(args.db)
-    print(f"Initialized Datamak Lite database: {path}")
+    print(f"Initialized DLite database: {path}")
 
 
 def cmd_seed_demo(args: argparse.Namespace) -> None:
@@ -172,7 +172,7 @@ def cmd_create_pool_marker(args: argparse.Namespace) -> None:
         write_readme=not args.no_readme,
         overwrite=args.overwrite,
     )
-    print(f"Wrote Datamak pool marker: {written['marker']}")
+    print(f"Wrote DLite pool marker: {written['marker']}")
     if "readme" in written:
         print(f"Wrote pool README: {written['readme']}")
     if not args.overwrite:
@@ -274,7 +274,7 @@ def cmd_refresh_project(args: argparse.Namespace) -> None:
         except ValueError as exc:
             print(f"WARNING: project refresh succeeded but registration failed: {exc}", file=sys.stderr)
         else:
-            print(f"Registered Datamak project: {entry['uid']} in {user_index_path()}")
+            print(f"Registered DLite project: {entry['uid']} in {user_index_path()}")
 
 
 def _catalog(args: argparse.Namespace) -> CatalogSource:
@@ -396,7 +396,7 @@ def cmd_register_project(args: argparse.Namespace) -> None:
     if args.json:
         print(json.dumps(entry, indent=2, sort_keys=True))
         return
-    print(f"Registered Datamak project: {entry['uid']} ({entry['name']})")
+    print(f"Registered DLite project: {entry['uid']} ({entry['name']})")
     print(f"Project index: {user_index_path(args.config_dir)}")
     print(f"Profile: {entry['profile']}")
     print(f"Database: {entry['database']}")
@@ -480,10 +480,12 @@ def _measure_response(operation: str, handler):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Datamak Lite project registry prototype")
+    config_help = ("Override the DLite home. Defaults to $DLITE_HOME or ~/.dlite, "
+                   "with support for $DATAMAK_HOME and existing ~/.datamak registries.")
+    parser = argparse.ArgumentParser(description="DLite project registry")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_init = sub.add_parser("init", help="Create or migrate a Datamak Lite SQLite database.")
+    p_init = sub.add_parser("init", help="Create or migrate a DLite SQLite database.")
     p_init.add_argument("db", type=Path)
     p_init.set_defaults(func=cmd_init)
 
@@ -539,7 +541,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_marker = sub.add_parser(
         "create-pool-marker",
-        help="Create README.md and datamak_pool.json for a Datamak-style pool.",
+        help="Create README.md and datamak_pool.json for a DLite pool.",
     )
     p_marker.add_argument("pool_root", type=Path)
     p_marker.add_argument("--pool-db", default="pool.db", help="Pool SQLite DB path relative to POOL_ROOT.")
@@ -554,7 +556,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Command used to launch the pool interactively.",
     )
     p_marker.add_argument("--lite-sidecar", default="datamak_lite.json", help="Lite sidecar path.")
-    p_marker.add_argument("--worker-model", default="sqlite_worker_pool", help="Datamak worker model name.")
+    p_marker.add_argument("--worker-model", default="sqlite_worker_pool", help="DLite worker model name.")
     p_marker.add_argument("--recovery-command", help="Recovery command for interrupted RUNNING rows.")
     p_marker.add_argument("--note", help="Optional note to include in README.md and datamak_pool.json.")
     p_marker.add_argument("--no-readme", action="store_true", help="Only write datamak_pool.json.")
@@ -563,7 +565,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_registry = sub.add_parser(
         "import-project-registry", aliases=["import-campaign-registry"],
-        help="Import a Datamak-style project registry into Datamak Lite.",
+        help="Import a DLite project registry into DLite.",
     )
     p_registry.add_argument("db", type=Path)
     p_registry.add_argument("registry_db", type=Path)
@@ -619,34 +621,34 @@ def build_parser() -> argparse.ArgumentParser:
         "--project-dir", help="Profile directory in the workspace. Defaults to looking in .DLite and .datamak_lite.",
     )
     p_refresh.add_argument("--dry-run", action="store_true", help="Count configured sources without importing.")
-    p_refresh.add_argument("--no-register", action="store_true", help="Do not update ~/.datamak/projects.json after a successful refresh.")
+    p_refresh.add_argument("--no-register", action="store_true", help="Leave the user project index unchanged after refresh.")
     p_refresh.add_argument("--set-default", action="store_true", help="Make this the default project in the user registry.")
     p_refresh.set_defaults(func=cmd_refresh_project)
 
     p_register = sub.add_parser(
         "register-project", aliases=["register-campaign"],
-        help="Register a project profile in the user-level ~/.datamak project index.",
+        help="Register a project profile in the DLite project index.",
     )
     p_register.add_argument("profile", type=Path, help="Project profile JSON or workspace directory.")
     p_register.add_argument(
         "--project-dir", help="Profile directory in the workspace. Defaults to looking in .DLite and .datamak_lite.",
     )
-    p_register.add_argument("--config-dir", type=Path, help="Datamak user config directory. Defaults to $DATAMAK_HOME or ~/.datamak.")
+    p_register.add_argument("--config-dir", type=Path, help=config_help)
     p_register.add_argument("--workspace", type=Path, help="Workspace root to store in the project index.")
     p_register.add_argument("--set-default", action="store_true", help="Make this the default project.")
     p_register.add_argument("--note", help="Optional note to store with the project entry.")
     p_register.add_argument("--json", action="store_true", help="Print the registered entry as JSON.")
     p_register.set_defaults(func=cmd_register_project)
 
-    p_projects = sub.add_parser("list-projects", aliases=["list-campaigns"], help="List projects registered in the user-level Datamak index.")
-    p_projects.add_argument("--config-dir", type=Path, help="Datamak user config directory. Defaults to $DATAMAK_HOME or ~/.datamak.")
+    p_projects = sub.add_parser("list-projects", aliases=["list-campaigns"], help="List projects registered in the user-level DLite index.")
+    p_projects.add_argument("--config-dir", type=Path, help=config_help)
     p_projects.add_argument("--json", action="store_true", help="Print JSON instead of a text table.")
     p_projects.add_argument("--include-private", action="store_true", help="Also list projects marked private.")
     p_projects.set_defaults(func=cmd_list_projects)
 
     p_resolve = sub.add_parser("resolve-project", aliases=["resolve-campaign"], help="Resolve a registered project by uid, name, profile stem, or default.")
     p_resolve.add_argument("project", nargs="?", help="Project uid, exact name, or profile stem. Defaults to the configured default project.")
-    p_resolve.add_argument("--config-dir", type=Path, help="Datamak user config directory. Defaults to $DATAMAK_HOME or ~/.datamak.")
+    p_resolve.add_argument("--config-dir", type=Path, help=config_help)
     p_resolve.add_argument("--field", choices=["all", "uid", "name", "profile", "database", "workspace"], default="profile")
     p_resolve.add_argument("--json", action="store_true", help="Print the full project entry as JSON.")
     p_resolve.set_defaults(func=cmd_resolve_project)
@@ -657,10 +659,10 @@ def build_parser() -> argparse.ArgumentParser:
                             metavar="PROFILE" if profile_only else "db_or_profile",
                             help="Project profile JSON." if profile_only else "Project profile JSON or entire SQLite DB.")
         choice.add_argument("--project-uid", help="Select exactly one registered project by UID.")
-        command.add_argument("--config-dir", type=Path, help="Override the Datamak user registry directory.")
+        command.add_argument("--config-dir", type=Path, help=config_help)
 
     usage = sub.add_parser("agent-usage", help="Report local CLI reads, writes, response sizes and estimated tokens.")
-    usage.add_argument("--config-dir", type=Path, help="Use this Datamak config directory.")
+    usage.add_argument("--config-dir", type=Path, help=config_help)
     toggle = usage.add_mutually_exclusive_group()
     toggle.add_argument("--enable", action="store_true", dest="enable", help="Record sizes and timings locally.")
     toggle.add_argument("--disable", action="store_false", dest="enable", help="Stop recording and keep prior counts.")
@@ -668,7 +670,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     directory = sub.add_parser("find-projects", help="Find up to five non-private project names and UIDs as JSON.")
     directory.add_argument("query", nargs="?", default="", help="Match a substring of the name or UID.")
-    directory.add_argument("--config-dir", type=Path, help="Override the Datamak user registry directory.")
+    directory.add_argument("--config-dir", type=Path, help=config_help)
     directory.set_defaults(func=cmd_agent_read)
 
     summary = sub.add_parser("project-summary", help="Count cataloged simulations and stale activity as JSON.")
@@ -706,7 +708,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_report.add_argument("--output", type=Path, help="Write report to this file instead of stdout.")
     p_report.set_defaults(func=cmd_report)
 
-    p_serve = sub.add_parser("serve", help="Start the read-only Datamak Lite web UI.")
+    p_serve = sub.add_parser("serve", help="Start the read-only DLite web UI.")
     p_serve.add_argument("db", type=Path, help="SQLite DB or project profile JSON.")
     p_serve.add_argument("--host", default=DEFAULT_HOST)
     p_serve.add_argument("--port", type=int, default=DEFAULT_PORT)

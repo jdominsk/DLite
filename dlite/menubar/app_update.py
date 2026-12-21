@@ -120,6 +120,21 @@ def install_user_bundle(candidate, app):
             candidate.rename(app)
 
 
+def build_environment(args, installed, env):
+    # The checked-out launcher may still read only the legacy names.
+    build = env.copy()
+    build["DLITE_UPDATE_CHECKOUT"] = installed[UPDATE_CHECKOUT]
+    build["DLITE_ROOT"] = build["DATAMAK_LITE_ROOT"] = args.lite_root
+    build["DLITE_PYTHON"] = build["DATAMAK_PYTHON"] = args.python
+    home = (
+        env.get("DLITE_HOME") or env.get("DATAMAK_HOME")
+        or installed.get("DLiteHome") or installed.get("DatamakHome")
+    )
+    if home:
+        build["DLITE_HOME"] = build["DATAMAK_HOME"] = home
+    return build
+
+
 def stage_source(args, app, installed, source, newest, env):
     current = installed[REVISION]
     staged = staged_path(app, current)
@@ -132,13 +147,7 @@ def stage_source(args, app, installed, source, newest, env):
             return staged
 
         command(GIT, "-C", str(source), "checkout", "--quiet", "--detach", newest, timeout=120, env=env)
-        env.update(
-            DATAMAK_LITE_ROOT=args.lite_root,
-            DATAMAK_PYTHON=args.python,
-            DLITE_UPDATE_CHECKOUT=installed[UPDATE_CHECKOUT],
-        )
-        if installed.get("DatamakHome"):
-            env["DATAMAK_HOME"] = installed["DatamakHome"]
+        env = build_environment(args, installed, env)
         flags = ["--role", "user", "--build-only"]
         if args.window:
             flags.append("--window")

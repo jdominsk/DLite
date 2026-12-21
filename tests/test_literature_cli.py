@@ -14,7 +14,7 @@ class LiteratureCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config = root / 'config'
-            env = dict(os.environ, DATAMAK_HOME=str(config), PYTHONDONTWRITEBYTECODE='1')
+            env = dict(os.environ, DLITE_HOME=str(config), PYTHONDONTWRITEBYTECODE='1')
 
             def cli(*args):
                 run = subprocess.run(

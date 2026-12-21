@@ -2,8 +2,9 @@
 
 Use the literature catalogue for “have I reviewed this paper?” and review/PDF
 location questions. Run the CLI from the configured checkout. The catalogue
-defaults to `$DATAMAK_HOME/literature.sqlite` or
-`~/.datamak/literature.sqlite`. Project DB placement stays unchanged.
+defaults to `literature.sqlite` in the active DLite home. The CLI honors
+`DLITE_HOME`, uses `~/.dlite` on new installations and finds existing
+legacy registries automatically. Project DB placement stays unchanged.
 
 ```bash
 python3 -m dlite.cli literature-reviews

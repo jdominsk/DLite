@@ -18,7 +18,7 @@ class EntityEvidenceTests(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = temporary.name
-        home = patch.dict(os.environ, HOME=root, CODEX_HOME=root, DATAMAK_HOME=root)
+        home = patch.dict(os.environ, HOME=root, CODEX_HOME=root, DLITE_HOME=root)
         home.start()
         self.addCleanup(home.stop)
         seed_catalog(Path(root), 5)

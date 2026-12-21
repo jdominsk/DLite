@@ -53,22 +53,22 @@ fi
 source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repo=$(cd "$source_dir/../.." && pwd -P)
 build_dir="$repo/tmp/datamak-menubar"
-lite_root=${DATAMAK_LITE_ROOT:-$repo}
+lite_root=${DLITE_ROOT:-${DATAMAK_LITE_ROOT:-$repo}}
 if [[ ! -f "$lite_root/dlite/cli.py" ]]; then
-    printf 'Could not find a Datamak Lite checkout at %s\n' "$lite_root" >&2
-    printf '%s\n' 'Set DATAMAK_LITE_ROOT to the Datamak Lite checkout.' >&2
+    printf 'Could not find a DLite checkout at %s\n' "$lite_root" >&2
+    printf '%s\n' 'Set DLITE_ROOT to the DLite checkout.' >&2
     exit 1
 fi
 lite_root=$(cd "$lite_root" && pwd -P)
 
-python_executable=${DATAMAK_PYTHON:-python3}
+python_executable=${DLITE_PYTHON:-${DATAMAK_PYTHON:-python3}}
 if ! python_path=$("$python_executable" -c '
 import sys
 if sys.version_info < (3, 10):
     raise SystemExit(1)
 print(sys.executable)
 '); then
-    printf '%s\n' 'Choose a Python 3.10+ executable with DATAMAK_PYTHON.' >&2
+    printf '%s\n' 'Choose a Python 3.10+ executable with DLITE_PYTHON.' >&2
     exit 1
 fi
 
@@ -132,15 +132,15 @@ plist="$contents/Info.plist"
 /usr/bin/plutil -insert CFBundleDisplayName -string "$display_name" "$plist"
 /usr/bin/plutil -insert CFBundleIconFile -string Datamak.icns "$plist"
 /usr/bin/plutil -insert CFBundleVersion -string 1 "$plist"
-/usr/bin/plutil -insert CFBundleShortVersionString -string 0.1.0 "$plist"
+/usr/bin/plutil -insert CFBundleShortVersionString -string "$(cat "$repo/VERSION")" "$plist"
 /usr/bin/plutil -insert LSMinimumSystemVersion -string 14.0 "$plist"
 if "$window"; then
     /usr/bin/plutil -insert DatamakDashboardWindow -bool YES "$plist"
 else
     /usr/bin/plutil -insert LSUIElement -bool YES "$plist"
 fi
-/usr/bin/plutil -insert DatamakLiteRoot -string "$lite_root" "$plist"
-/usr/bin/plutil -insert DatamakPython -string "$python_path" "$plist"
+/usr/bin/plutil -insert DLiteRoot -string "$lite_root" "$plist"
+/usr/bin/plutil -insert DLitePython -string "$python_path" "$plist"
 /usr/bin/plutil -insert DatamakDemo -bool "$demo" "$plist"
 /usr/bin/plutil -insert DatamakRole -string "$role" "$plist"
 if [[ "$role" == user ]]; then
@@ -154,10 +154,10 @@ if [[ "$role" == user ]]; then
         /usr/bin/plutil -insert DLiteUpdateCheckout -string "${DLITE_UPDATE_CHECKOUT:-$repo}" "$plist"
     fi
 fi
-if [[ -n "${DATAMAK_HOME:-}" ]]; then
-    config_dir=$DATAMAK_HOME
+config_dir=${DLITE_HOME:-${DATAMAK_HOME:-}}
+if [[ -n "$config_dir" ]]; then
     if [[ "$config_dir" != /* ]]; then config_dir="$PWD/$config_dir"; fi
-    /usr/bin/plutil -insert DatamakHome -string "$config_dir" "$plist"
+    /usr/bin/plutil -insert DLiteHome -string "$config_dir" "$plist"
 fi
 
 /usr/bin/codesign --force --sign - "$staging_app"

@@ -36,7 +36,7 @@ instead of claiming it was recorded.
 - Store paths, relations, notes and compact metrics. Leave large simulation
   outputs in their existing storage. Respect the user's transfer limits.
 - Prefer existing project adapters and metadata over broad directory scans.
-- Datamak records diagnostics and results. Domain analysis code owns formulas,
+- DLite records diagnostics and results. Domain analysis code owns formulas,
   transport calculations, and scientific interpretation.
 - Setup and provenance maintenance do not authorize job submission, resource
   allocation, simulation changes, or changes to global assistant settings.

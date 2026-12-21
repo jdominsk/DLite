@@ -37,13 +37,18 @@ private struct SnapshotReader {
 
     init(bundle: Bundle) {
         let environment = ProcessInfo.processInfo.environment
-        python = bundle.object(forInfoDictionaryKey: "DatamakPython") as? String ?? "/usr/bin/python3"
+        func setting(_ variable: String, _ legacyVariable: String, _ key: String, _ legacyKey: String) -> String? {
+            let candidates = [
+                environment[variable], environment[legacyVariable],
+                bundle.object(forInfoDictionaryKey: key) as? String,
+                bundle.object(forInfoDictionaryKey: legacyKey) as? String
+            ]
+            return candidates.compactMap { $0 }.first { !$0.isEmpty }
+        }
+        python = setting("DLITE_PYTHON", "DATAMAK_PYTHON", "DLitePython", "DatamakPython") ?? "/usr/bin/python3"
         script = bundle.url(forResource: "snapshot", withExtension: "py")
-        liteRoot = environment["DATAMAK_LITE_ROOT"]
-            ?? bundle.object(forInfoDictionaryKey: "DatamakLiteRoot") as? String
-            ?? ""
-        configDirectory = environment["DATAMAK_HOME"]
-            ?? bundle.object(forInfoDictionaryKey: "DatamakHome") as? String
+        liteRoot = setting("DLITE_ROOT", "DATAMAK_LITE_ROOT", "DLiteRoot", "DatamakLiteRoot") ?? ""
+        configDirectory = setting("DLITE_HOME", "DATAMAK_HOME", "DLiteHome", "DatamakHome")
         isDemo = bundle.object(forInfoDictionaryKey: "DatamakDemo") as? Bool ?? false
     }
 
@@ -60,6 +65,8 @@ private struct SnapshotReader {
         process.arguments = arguments
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONPATH"] = liteRoot
+        environment["DLITE_ROOT"] = liteRoot
+        environment["DLITE_HOME"] = configDirectory
         process.environment = environment
 
         let output = Pipe()

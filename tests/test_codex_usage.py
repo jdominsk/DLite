@@ -22,7 +22,7 @@ class LocalCounterTests(unittest.TestCase):
         home = Path(temporary.name)
         self.config = home / "settings"
         self.source = home / "state_5.sqlite"
-        env = patch.dict(os.environ, HOME=str(home), CODEX_HOME=str(home), DATAMAK_HOME=str(self.config))
+        env = patch.dict(os.environ, HOME=str(home), CODEX_HOME=str(home), DLITE_HOME=str(self.config))
         env.start()
         self.addCleanup(env.stop)
         self.time = datetime(2026, 1, 15, 15, 0, tzinfo=timezone.utc)

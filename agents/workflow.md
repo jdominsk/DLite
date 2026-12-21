@@ -248,9 +248,9 @@ python3 dlite/tools/datamak_hpc_acceptance.py run --machine MACHINE --scheduler 
 
 Add `--require-allocation` and explicit smoke commands only when the user has
 already provided an interactive allocation or directly asked for that test.
-The acceptance tool is stdlib-only and writes compact traces under
-`~/.datamak/hpc_acceptance/MACHINE/` plus
-`~/.datamak/machine_profile_MACHINE.json`, so Polaris and Aurora can share a
+The standalone acceptance tool writes `hpc_acceptance/MACHINE/` and
+`machine_profile_MACHINE.json` under the [DLite home](../README.md#dlite-home-and-checkout).
+These machine names let Polaris and Aurora share a
 home filesystem without overwriting each other.
 
 Required pool reliability contract:

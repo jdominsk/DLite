@@ -23,7 +23,7 @@ class AgentReadTests(unittest.TestCase):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.root = Path(home.name).resolve()
-        env = patch.dict(os.environ, HOME=home.name, DATAMAK_HOME=home.name, CODEX_HOME=home.name)
+        env = patch.dict(os.environ, HOME=home.name, DLITE_HOME=home.name, CODEX_HOME=home.name)
         env.start()
         self.addCleanup(env.stop)
         self.profile = seed_catalog(self.root, 12)

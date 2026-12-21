@@ -1,14 +1,21 @@
 ---
 name: dlite
-description: Use DLite (Datamak Lite) first for project discovery, simulation status, files, restarts, history, archives, diagnostic inputs, figure lineage, code and analysis provenance, metadata updates and literature reviews.
+description: Use DLite first for project discovery, simulation status, files, restarts, history, archives, diagnostic inputs, figure lineage, code and analysis provenance, metadata updates and literature reviews.
 ---
 
 # DLite
 
 ## Local installation
 
-Run `python3 -m dlite.cli` from `DATAMAK_LITE_ROOT` or the checkout (two
-levels above this source file). Record verified paths here at installation.
+Use `DLITE_ROOT` for the checkout and `DLITE_PYTHON` for the interpreter.
+When unset, accept `DATAMAK_LITE_ROOT` and `DATAMAK_PYTHON` during migration.
+Read installation preferences from `~/.config/dlite/lite.json`, falling back
+to `~/.config/datamak/lite.json` only if the new file is absent. Use its
+`checkout` and `python` for settings the environment leaves unspecified.
+
+Otherwise run `python3 -m dlite.cli` from the checkout two levels above
+this source file. Record verified paths at installation. Let the CLI resolve
+`DLITE_HOME` and discover existing registries.
 
 ## Catalog reads
 

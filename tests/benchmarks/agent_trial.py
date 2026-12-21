@@ -91,7 +91,7 @@ def main(argv: list[str]) -> None:
         print(RULE)
         print(json.dumps(TOOLS, separators=(",", ":")))
         return
-    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, DATAMAK_HOME=tmp, CODEX_HOME=tmp):
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, DLITE_HOME=tmp, CODEX_HOME=tmp):
         root = Path(tmp).resolve()
         seed_catalog(root, 100)
         prepare_agent_directory(root)

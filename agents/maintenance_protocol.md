@@ -107,8 +107,8 @@ intact. Reconcile its evidence before updating it, or choose a separate
 `--output` path. Verify case membership separately from the pool receipt.
 
 `create-pool-marker` writes or preserves `README.md` and `datamak_pool.json`.
-These files identify the directory as a Datamak-style pool and tell future
-agents to use the `datamak` skill before modifying it.
+These files identify a DLite pool and tell future agents to use the `dlite`
+skill before modifying it.
 
 If the packet should immediately update the local registry, add:
 

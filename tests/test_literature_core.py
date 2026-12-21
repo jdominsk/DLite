@@ -41,7 +41,7 @@ class LiteratureCoreTest(unittest.TestCase):
         self.assertEqual(list_reviews(self.db), [])
         self.assertEqual(find_duplicates(self.db), [])
         self.assertFalse(self.db.parent.exists())
-        with patch.dict(os.environ, {"DATAMAK_HOME": str(self.root / "configured")}):
+        with patch.dict(os.environ, {"DLITE_HOME": str(self.root / "configured")}):
             self.assertEqual(default_literature_path(), self.root / "configured" / "literature.sqlite")
 
     def test_normalization_and_cross_review_identity(self):

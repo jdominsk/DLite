@@ -60,7 +60,14 @@ Swift stores its module cache under `tmp/datamak-menubar/module-cache/`.
 
 Drag the grip at the bottom of the menu bar panel to change its height.
 
-The prototype uses the project registry under `$DATAMAK_HOME` or `~/.datamak`. `DATAMAK_LITE_ROOT` selects the Datamak Lite checkout and `DATAMAK_PYTHON` selects the Python interpreter. The app reads local metadata and flags recorded running or queued activity for review when its last observation is missing or older than 24 hours.
+The app uses the [same home as the CLI](../../README.md#dlite-home-and-checkout).
+Set `DLITE_HOME` for a custom registry, `DLITE_ROOT` for the checkout and
+`DLITE_PYTHON` for the absolute interpreter path. Environment variables
+override bundle settings. New names take precedence over legacy names within
+each source. With no home override, the CLI and app discover the registry
+automatically.
+
+The app reads local metadata and flags recorded running or queued activity for review when its last observation is missing or older than 24 hours.
 
 ## Open at Login
 

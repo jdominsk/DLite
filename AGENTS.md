@@ -4,10 +4,11 @@ This file defines persistent rules and conventions for AI/code agents working in
 
 ## First-Time Setup With An AI Assistant
 
-When a user asks to install or set up DLite (Datamak Lite), start with
-`agents/setup.md`. Adapt and install
-`skills/dlite/SKILL.md` in the assistant's supported skill location,
-using verified local paths and preserving any existing Datamak skill.
+When a user asks to install or set up DLite, start with `agents/setup.md`.
+Reuse the active `dlite` skill and preserve its local guidance and links.
+For a new installation, adapt `skills/dlite/SKILL.md` and its references to
+the assistant’s supported skill location using verified local paths. Keep
+retired skills disabled.
 
 During setup, offer both persistent rules from section 4 of the guide and
 explain where they apply. For a macOS app installation, also offer Open at Login
@@ -49,21 +50,21 @@ authorize launching jobs, copying large data, or changing simulation workflows.
   the relevant migration code in `dlite/core/`, and tests in
   `tests/`.
 
-## Datamak Lite Project Discovery
+## DLite Project Discovery
 
-- Before broad filesystem searches for Lite project profiles or databases,
-  check `$DATAMAK_HOME/projects.json`, or `~/.datamak/projects.json` when
-  `DATAMAK_HOME` is unset. For older installations, the CLI can also read `campaigns.json`.
-- Use the Datamak Lite CLI when available:
+- Use the `dlite` skill to check the DLite project registry before broad
+  filesystem searches for project profiles or databases. The CLI resolves
+  the configured index and can read `campaigns.json` on older installations.
+- The DLite CLI supports project lookup and registration.
   - `python3 -m dlite.cli list-projects`
   - `python3 -m dlite.cli resolve-project PROJECT_UID --field database`
   - `python3 -m dlite.cli register-project path/to/project_profile.json --set-default`
 - Treat this registry as a machine-level locator only.  Keep project DBs and
   profiles in their project workspaces.
 
-## Datamak Lite Agent Integration
+## DLite Agent Integration
 
-- Track Datamak Lite development goals and validation results in [TASKS.md](TASKS.md).
+- Track DLite development goals and validation results in [TASKS.md](TASKS.md).
 - Build local apps in Developer mode by default. Keep GitHub app updates
   within the User role.
 - Keep the installable skill short. Load workflow-specific instructions when
@@ -73,7 +74,7 @@ authorize launching jobs, copying large data, or changing simulation workflows.
   Request model analysis when the user asks for it and record each required
   event or receipt once.
 - Offer the same detail controls across subscription plans. Measure token
-  overhead against the [Datamak Lite agent target](TASKS.md#datamak-lite-agent-integration)
+  overhead against the [DLite agent target](TASKS.md#datamak-lite-agent-integration)
   before shipping an agent integration.
 
 ## Status Semantics (Operational Contract)

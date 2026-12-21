@@ -298,6 +298,8 @@ final class StatusSyncStore: ObservableObject {
         process.arguments = arguments + [action, "--source", source.rawValue]
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONPATH"] = liteRoot
+        environment["DLITE_ROOT"] = liteRoot
+        environment["DLITE_HOME"] = configDirectory
         process.environment = environment
 
         let standardOutput = Pipe()

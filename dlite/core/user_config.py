@@ -10,6 +10,7 @@ from .project_metadata import normalize_project_fields
 
 
 USER_CONFIG_SCHEMA_VERSION = 1
+DLITE_HOME_ENV = "DLITE_HOME"
 DATAMAK_HOME_ENV = "DATAMAK_HOME"
 INDEX_FILENAME = "projects.json"
 WORKSPACE_PROJECT_DIR = ".DLite"
@@ -18,11 +19,19 @@ WORKSPACE_PROJECT_DIRS = (WORKSPACE_PROJECT_DIR, LEGACY_WORKSPACE_PROJECT_DIR)
 
 
 def default_config_dir() -> Path:
-    """Return the machine-level Datamak config directory."""
-    configured = os.environ.get(DATAMAK_HOME_ENV)
+    """Choose one home for all stores without creating or moving any files."""
+    configured = os.environ.get(DLITE_HOME_ENV) or os.environ.get(DATAMAK_HOME_ENV)
     if configured:
         return Path(configured).expanduser()
-    return Path.home() / ".datamak"
+    preferred = Path.home() / ".dlite"
+    legacy = Path.home() / ".datamak"
+    if not legacy.is_dir():
+        return preferred
+    # An empty new directory must not hide an existing project registry.
+    for folder in (preferred, legacy):
+        if (folder / INDEX_FILENAME).is_file() or (folder / "campaigns.json").is_file():
+            return folder
+    return preferred if preferred.is_dir() and any(preferred.iterdir()) else legacy
 
 
 def user_index_path(config_dir: str | Path | None = None) -> Path:
@@ -38,19 +47,19 @@ def load_user_index(config_dir: str | Path | None = None) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text())
     except json.JSONDecodeError as exc:
-        raise ValueError(f"Invalid Datamak user project index: {path}: {exc}") from exc
+        raise ValueError(f"Invalid DLite user project index: {path}: {exc}") from exc
     if not isinstance(data, dict):
-        raise ValueError(f"Datamak user project index root must be an object: {path}")
+        raise ValueError(f"DLite user project index root must be an object: {path}")
     version = data.get("schema_version")
     if version != USER_CONFIG_SCHEMA_VERSION:
         raise ValueError(
-            f"Unsupported Datamak user project index schema_version={version!r}; "
+            f"Unsupported DLite user project index schema_version={version!r}; "
             f"expected {USER_CONFIG_SCHEMA_VERSION}: {path}"
         )
     legacy_projects = data.pop("campaigns", [])
     projects = data.get("projects", legacy_projects)
     if not isinstance(projects, list):
-        raise ValueError(f"Datamak user project index field 'projects' must be a list: {path}")
+        raise ValueError(f"DLite user project index field 'projects' must be a list: {path}")
     if "default_campaign_uid" in data:
         data.setdefault("default_project_uid", data.pop("default_campaign_uid"))
     data["projects"] = [normalize_project_fields(item) if isinstance(item, dict) else item for item in projects]

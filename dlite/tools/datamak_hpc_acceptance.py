@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Datamak HPC acceptance tests and machine-local run contract capture.
+"""DLite HPC acceptance tests and machine-local run contract capture.
 
 This tool is intentionally stdlib-only so it can be copied to an HPC login
 node or run from a DLite checkout before a full workflow is trusted.
-It writes compact metadata under DATAMAK_HOME, or ~/.datamak when DATAMAK_HOME
-is unset. It does not submit scheduler jobs; scheduler and GX smoke tests run
+It uses DLITE_HOME or ~/.dlite and preserves existing legacy homes.
+It does not submit scheduler jobs. Scheduler and GX smoke tests run
 only when the caller provides explicit commands, typically from an existing
 interactive allocation.
 """
@@ -44,7 +44,19 @@ def iso_utc(now: Optional[datetime] = None) -> str:
 
 
 def default_datamak_home() -> Path:
-    return Path(os.environ.get("DATAMAK_HOME", "~/.datamak")).expanduser()
+    """Choose one home for all stores without creating or moving any files."""
+    configured = os.environ.get("DLITE_HOME") or os.environ.get("DATAMAK_HOME")
+    if configured:
+        return Path(configured).expanduser()
+    preferred = Path.home() / ".dlite"
+    legacy = Path.home() / ".datamak"
+    if not legacy.is_dir():
+        return preferred
+    # An empty new directory must not hide an existing project registry.
+    for folder in (preferred, legacy):
+        if (folder / "projects.json").is_file() or (folder / "campaigns.json").is_file():
+            return folder
+    return preferred if preferred.is_dir() and any(preferred.iterdir()) else legacy
 
 
 def safe_machine_name(machine: str) -> str:
@@ -57,7 +69,8 @@ def machine_profile_path(datamak_home: Path, machine: str) -> Path:
 
 
 def project_root() -> Path:
-    return Path(__file__).resolve().parents[2]
+    checkout = os.environ.get("DLITE_ROOT") or os.environ.get("DATAMAK_LITE_ROOT")
+    return Path(checkout).expanduser().resolve() if checkout else Path(__file__).resolve().parents[2]
 
 
 def json_write(path: Path, payload: Dict[str, Any]) -> None:
@@ -835,15 +848,17 @@ def show_latest(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run Datamak HPC acceptance tests and store compact traces under ~/.datamak."
+        description="Run DLite HPC acceptance tests and store compact traces in the selected DLite home."
     )
     sub = parser.add_subparsers(dest="command")
 
     run = sub.add_parser("run", help="Run acceptance tests.")
     run.add_argument("--machine", required=True, help="Machine label, e.g. polaris.")
     run.add_argument("--scheduler", default="pbs", help="Scheduler label: pbs, slurm, or none.")
-    run.add_argument("--datamak-home", help="Override DATAMAK_HOME/~/.datamak.")
-    run.add_argument("--datamak-root", help="DLite checkout root. Defaults to this repo.")
+    run.add_argument("--dlite-home", "--datamak-home", dest="datamak_home",
+                     help="Override DLITE_HOME or the default home (~/.dlite with legacy fallback).")
+    run.add_argument("--dlite-root", "--datamak-root", dest="datamak_root",
+                     help="Override DLITE_ROOT or the checkout containing this tool.")
     run.add_argument("--runtime-script", help="Optional module/runtime script to source for smoke commands.")
     run.add_argument("--gx-bin", help="Optional GX executable path to check.")
     run.add_argument(
@@ -879,7 +894,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     show = sub.add_parser("show", help="Print the latest acceptance report for a machine.")
     show.add_argument("--machine", required=True)
-    show.add_argument("--datamak-home", help="Override DATAMAK_HOME/~/.datamak.")
+    show.add_argument("--dlite-home", "--datamak-home", dest="datamak_home",
+                      help="Override DLITE_HOME or the default home (~/.dlite with legacy fallback).")
     show.set_defaults(func=show_latest)
     return parser
 

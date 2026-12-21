@@ -114,7 +114,7 @@ struct AppUpdate: Sendable {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         var environment = ProcessInfo.processInfo.environment
-        if let configDirectory { environment["DATAMAK_HOME"] = configDirectory }
+        environment["DLITE_HOME"] = configDirectory
         process.environment = environment
         return process
     }

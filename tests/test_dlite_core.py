@@ -278,7 +278,8 @@ class DatamakLiteCoreTest(unittest.TestCase):
             marker_json = json.loads((root / "datamak_pool.json").read_text())
             readme = (root / "README.md").read_text()
             self.assertEqual(marker_json["workflow_engine"], "datamak")
-            self.assertIn("Datamak-Style Simulation Pool", readme)
+            self.assertIn("DLite Simulation Pool", readme)
+            self.assertIn("use the `dlite` skill", readme)
             self.assertIn("python3 pool_status.py", readme)
             self.assertIn("datamak_lite.json", readme)
 

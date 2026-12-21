@@ -21,7 +21,7 @@ class UsageRecordingTests(unittest.TestCase):
         self.config = self.home / "personal"
         self.inbox_root = self.home / "tmp"
         self.inbox_root.mkdir()
-        for change in (patch.dict(os.environ, HOME=home.name, DATAMAK_HOME=str(self.config)),
+        for change in (patch.dict(os.environ, HOME=home.name, DLITE_HOME=str(self.config)),
                        patch.object(usage, "_TEMP_ROOT", self.inbox_root)):
             change.start()
             self.addCleanup(change.stop)

@@ -39,9 +39,9 @@ def build_pool_readme(marker: dict[str, Any]) -> str:
     notes = str(marker.get("notes") or "").strip()
     notes_block = f"\n## Notes\n{notes}\n" if notes else ""
     return (
-        "# Datamak-Style Simulation Pool\n\n"
-        "This directory is a Datamak-style simulation or analysis pool.\n"
-        "Agents should use the `datamak` skill before modifying this pool.\n\n"
+        "# DLite Simulation Pool\n\n"
+        "This directory contains a DLite simulation or analysis pool.\n"
+        "Agents should use the `dlite` skill before modifying this pool.\n\n"
         "## How To Run\n\n"
         "Use the launcher in this directory:\n\n"
         "```bash\n"

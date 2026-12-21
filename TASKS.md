@@ -1,6 +1,6 @@
 # DLite Task Backlog
 
-Last updated: 2026-12-20
+Last updated: 2026-12-21
 
 This file is the prioritized engineering backlog and working upgrade log for the repository.
 
@@ -12,6 +12,15 @@ This file is the prioritized engineering backlog and working upgrade log for the
 - For each upgrade, capture the motivation, likely files, workflow/status contracts touched, and validation plan.
 
 ## Upgrade Intake Log
+
+- [x] **Adopt the DLite home and settings on `main`.**
+  The CLI, menu bar and standalone tools use the DLite settings and
+  support legacy paths. Setup and newly generated pool instructions point
+  to the active `dlite` skill. Pool metadata and existing files are unchanged.
+  The launcher reads the display version from `VERSION`. On 2026-12-21,
+  25 focused tests, Swift type-checking and the shell syntax check passed.
+  Both branches resolved the same registry and returned identical project
+  lists in the CLI and menu-bar reader.
 
 - [x] **Make catalog audits repeatable without adding routine lookup overhead.**
   The optional [DLite audit skill](skills/dlite-audit/SKILL.md) separates
