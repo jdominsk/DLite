@@ -251,6 +251,10 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ### Datamak Lite storage refresh
 
+- [x] **Discover machines from registered catalogs on each refresh.** Storage,
+  project, pool and simulation labels use recorded hosts and SSH paths.
+  An offline snapshot test covers Flux, an unlisted host, Perlmutter and
+  duplicate paths. Live quota and scheduler support remain separate.
 - [x] **Show local database sizes in the dashboard.** The header totals
   registered campaign databases and their SQLite companion files. Campaign
   rows show their backing database size and identify shared databases.

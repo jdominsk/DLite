@@ -15,6 +15,12 @@ from .project_metadata import STATUS_SYNC_OBSERVATION, observation, record, utc_
 RUN_TYPES = {"run", "simulation", "simulation_segment"}
 POOL_TYPES = {"pool", "simulation_pool"}
 MACHINE_NAMES = {"perlmutter": "Perlmutter", "polaris": "Polaris", "aurora": "Aurora", "frontier": "Frontier"}
+# Only collapse explicit aliases. Unrelated sites often share the same first DNS label.
+CATALOG_ALIASES = {
+    "perlmutter.nersc.gov": "perlmutter", "polaris.alcf.anl.gov": "polaris",
+    "aurora.alcf.anl.gov": "aurora", "frontier.olcf.ornl.gov": "frontier", "flux.pppl.gov": "flux",
+}
+LOCAL_PATH_PREFIXES = ("/Users/", "/private/", "/tmp/")
 RUN_STATES = {
     "running": {"running", "running_from_pbs", "r"},
     "pending": {"pending", "queued", "queued_from_pbs", "submitted", "submitted_pending",
@@ -85,17 +91,37 @@ def stale_activity(
 
 
 def machine_id(value: Any) -> str | None:
+    """Keep the existing recognition rules for activity, archive checks and status sync."""
     if not isinstance(value, str):
         return None
     host = value.rsplit("@", 1)[-1].strip().lower().split(".", 1)[0]
     return host if host in MACHINE_NAMES else None
 
 
-def remote_location(path: Any, metadata: dict[str, Any]) -> tuple[str | None, str | None]:
+def catalog_machine_id(value: Any) -> str | None:
+    """Identify a recorded host for display only, without resolving or contacting it."""
+    if not isinstance(value, str):
+        return None
+    host = value.strip().rsplit("@", 1)[-1].lower().removesuffix(".")
+    if host in {"local", "localhost", "localhost.localdomain", "unknown", "none", "null", "0.0.0.0"}:
+        return None
+    if host.startswith("127.") or host.endswith(".localhost"):
+        return None
+    if not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?", label) for label in host.split(".")):
+        return None
+    return CATALOG_ALIASES.get(host, host)
+
+
+def remote_location(
+    path: Any, metadata: dict[str, Any], *, catalog: bool = False,
+) -> tuple[str | None, str | None]:
     """Recognize explicitly recorded remote paths and NERSC's distinctive roots."""
+    # Preserve the old treatment of local paths that carry the workstation's host.
+    local = isinstance(path, str) and path.startswith(LOCAL_PATH_PREFIXES)
+    identify = catalog_machine_id if catalog and not local else machine_id
     host = next(
         (machine for key in ("machine", "remote_host", "host", "source_host")
-         if (machine := machine_id(metadata.get(key)))),
+         if (machine := identify(metadata.get(key)))),
         None,
     )
     if not isinstance(path, str):
@@ -103,22 +129,31 @@ def remote_location(path: Any, metadata: dict[str, Any]) -> tuple[str | None, st
     if path.startswith("ssh://"):
         try:
             url = urlsplit(path)
-            host = machine_id(url.hostname) or host
+            explicit = identify(url.hostname)
+            if catalog and (not explicit or url.port == 0):
+                return None, None
+            host = explicit or host
             path = unquote(url.path)
         except ValueError:
             return host, None
     elif match := re.fullmatch(r"([^/]+):(/.*)", path):
-        host = machine_id(match[1]) or host
+        explicit = identify(match[1])
+        if catalog and (not explicit or match[2].startswith("//")):
+            return None, None
+        host = explicit or host
         path = match[2]
     if path.startswith(("/pscratch/", "/global/")):
         host = host or "perlmutter"
-    if not host or not path.startswith("/") or path.startswith(("/Users/", "/private/", "/tmp/")):
+    if not host or not path.startswith("/") or path.startswith(LOCAL_PATH_PREFIXES):
         return host, None
     return host, posixpath.normpath(path)
 
 
-def entity_location(row: sqlite3.Row, metadata: dict[str, Any]) -> tuple[str | None, str | None]:
-    return remote_location(metadata.get("remote_path") or metadata.get("remote_root") or row["path"], metadata)
+def entity_location(
+    row: sqlite3.Row, metadata: dict[str, Any], *, catalog: bool = False,
+) -> tuple[str | None, str | None]:
+    path = metadata.get("remote_path") or metadata.get("remote_root") or row["path"]
+    return remote_location(path, metadata, catalog=catalog)
 
 
 def _first_job_id(*values: Any) -> str | None:

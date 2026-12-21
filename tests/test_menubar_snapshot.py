@@ -3,6 +3,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from dlite.core.repository import LiteRepository
 from dlite.core.user_config import register_project_profile, save_user_index
@@ -13,6 +14,51 @@ from dlite.menubar.snapshot import (
 
 
 class ProjectCatalogTests(unittest.TestCase):
+    def test_storage_discovers_catalog_hosts_offline(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            database = root / "catalog.sqlite"
+            save_user_index({"schema_version": 1, "projects": [
+                {"uid": "project", "database": str(database)},
+            ]}, root)
+            with LiteRepository(database) as repo:
+                repo.upsert_entity(uid="project", type="project", name="Project")
+                repo.upsert_entity(uid="pool", type="pool", name="Pool")
+                repo.add_relation(source_uid="pool", relation_type="member_of", target_uid="project")
+                for uid, path, metadata in (
+                    ("flux", "ssh://flux/work/a", {}),
+                    ("duplicate", "user@FLUX.pppl.gov:/work/a/", {}),
+                    ("metadata", "/work/b", {"remote_host": "flux"}),
+                    ("other", "ssh://user@login.example.org/work/a", {}),
+                    ("known", "/pscratch/example", {}),
+                    ("local", "/Users/me/work", {"host": "laptop"}),
+                    ("loopback", "ssh://localhost/work/a", {}),
+                    ("url", "https://example.org/work/a", {}),
+                    ("file", "file:///work/a", {}),
+                ):
+                    repo.upsert_entity(uid=uid, type="simulation", name=uid, path=path,
+                                       status="running" if uid == "flux" else "completed", metadata=metadata)
+                    repo.add_relation(source_uid=uid, relation_type="member_of", target_uid="project")
+                repo.add_relation(source_uid="flux", relation_type="member_of", target_uid="pool")
+
+            with patch("subprocess.Popen") as process, patch("socket.socket.connect") as connect:
+                snapshot = local_snapshot(datetime.now(timezone.utc), root)
+                process.assert_not_called()
+                connect.assert_not_called()
+            self.assertEqual(snapshot["alerts"], [])
+            machines = {item["id"]: item for item in snapshot["machines"]}
+            self.assertEqual({host: item["remote_runs"] for host, item in machines.items()},
+                             {"flux": 2, "login.example.org": 1, "perlmutter": 1})
+            self.assertEqual({item["path"] for item in machines["flux"]["storage"]}, {"/work/a", "/work/b"})
+            self.assertIsNone(machines["flux"]["quota_used_bytes"])
+            self.assertEqual(machines["flux"]["name"], "Flux")
+            project, = snapshot["projects"]
+            self.assertEqual(set(project["machines"]), {"Flux", "login.example.org", "Perlmutter"})
+            self.assertEqual(project["pool_groups"][0]["machines"], ["Flux"])
+            run = next(item for item in project["simulations"] if item["uid"] == "flux")
+            self.assertEqual(run["details"]["machine"], "Flux")
+            self.assertFalse(run["can_dismiss"])
+
     def test_catalog_groups_emails_and_uses_record_dates_across_categories(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

@@ -146,10 +146,14 @@ def recorded_simulation_files(repo: ReadOnlyRepository, row_id: int) -> tuple[li
     return files[:SIMULATION_FILE_LIMIT], len(files)
 
 
+def machine_name(machine: str) -> str:
+    return MACHINE_NAMES.get(machine, machine if "." in machine else machine.capitalize())
+
+
 def simulation_details(
     repo: ReadOnlyRepository, row: sqlite3.Row, metadata: dict[str, Any], recovered: dict | None = None,
 ) -> dict[str, Any]:
-    machine, run_path = entity_location(row, metadata)
+    machine, run_path = entity_location(row, metadata, catalog=True)
     if not run_path:
         recorded_path = metadata.get("remote_path") or metadata.get("remote_root") or row["path"]
         if isinstance(recorded_path, str) and recorded_path.strip():
@@ -161,7 +165,7 @@ def simulation_details(
     remote_status = record(metadata.get(STATUS_SYNC_OBSERVATION))
     attempts = attempt_history(repo.conn, row["id"], limit=5) if remote_status else []
     return {
-        "machine": MACHINE_NAMES.get(machine),
+        "machine": machine_name(machine) if machine else None,
         "run_path": run_path,
         **simulation_times(row, metadata, attempts=attempts, recovered=recovered),
         "job_id": recorded_job_id(metadata, row["status"]),
@@ -267,13 +271,13 @@ def project_details(
         simulations.append(simulation_summary(row, kind, metadata[row["id"]], now))
     by_uid = {simulation["uid"]: simulation for simulation in simulations}
     def pool_machines(pool: sqlite3.Row) -> list[str]:
-        machine, _ = entity_location(pool, metadata[pool["id"]])
+        machine, _ = entity_location(pool, metadata[pool["id"]], catalog=True)
         if machine:
-            return [MACHINE_NAMES[machine]]
+            return [machine_name(machine)]
         return sorted({
-            MACHINE_NAMES[host]
+            machine_name(host)
             for member in members_by_pool.get(pool["id"], [])
-            if (host := entity_location(member, metadata[member["id"]])[0])
+            if (host := entity_location(member, metadata[member["id"]], catalog=True)[0])
         })
 
     groups = []
@@ -313,8 +317,8 @@ def project_details(
     counts = Counter(state for state, _ in presentations.values())
     dismissed = sum(disposition is not None for _, disposition in presentations.values())
     machines = sorted({
-        MACHINE_NAMES[machine] for row in rows if row["type"] in RUN_TYPES | POOL_TYPES | {"job"}
-        if (machine := entity_location(row, metadata[row["id"]])[0])
+        machine_name(machine) for row in rows if row["type"] in RUN_TYPES | POOL_TYPES | {"job"}
+        if (machine := entity_location(row, metadata[row["id"]], catalog=True)[0])
     })
     state = project_state(counts)
     stale, active_dates, dates = 0, [], []
@@ -443,7 +447,7 @@ def archived_sources(
             continue
         relation = object_json(link["metadata_json"])
         archive = object_json(link["archive_metadata"])
-        machine, path = entity_location(row, {**archive, **metadata[row["id"]], **relation})
+        machine, path = entity_location(row, {**archive, **metadata[row["id"]], **relation}, catalog=True)
         archive_path = relation.get("hpss_path") or link["archive_path"]
         if not machine or not path or not isinstance(archive_path, str):
             continue
@@ -496,7 +500,7 @@ def measured_directories(
         if row is None or size is None:
             continue
         machine, path = remote_location(
-            context.get("observed_path") or context.get("source_root"), metadata[row["id"]],
+            context.get("observed_path") or context.get("source_root"), metadata[row["id"]], catalog=True,
         )
         if not machine or not path:
             continue
@@ -587,7 +591,7 @@ def machine_summary(
         latest_quota = max((quota for host, quota in quotas if host == machine),
                            key=lambda quota: quota["updated_at"], default={})
         machines[machine] = {
-            "id": machine, "name": MACHINE_NAMES[machine], "remote_runs": counts["remote"],
+            "id": machine, "name": machine_name(machine), "remote_runs": counts["remote"],
             "archived_runs": counts["archive"], "measured_runs": counts["disk"], "storage": items,
             "known_archive_bytes": archive_bytes, "measured_archives": measured_archives,
             **defaults, **latest_quota,
@@ -759,7 +763,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                     if row["type"] not in RUN_TYPES | POOL_TYPES | {"job"}:
                         continue
                     metadata = info[row_id]
-                    machine, remote_path = entity_location(row, metadata)
+                    machine, remote_path = entity_location(row, metadata, catalog=True)
                     if machine:
                         seen_machines.add(machine)
                     if (machine and remote_path and row["type"] in RUN_TYPES
