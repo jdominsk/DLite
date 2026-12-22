@@ -485,6 +485,7 @@ struct ProjectSimulationDetails: Decodable, Equatable {
     let jobId: String?
     let scientificStatus: String?
     let archivePath: String?
+    let archiveStatus: String?
     let archiveState: String?
     let files: [ProjectSimulationFile]?
     let fileCount: Int?
@@ -514,6 +515,7 @@ struct MachineSnapshot: Decodable, Equatable, Identifiable {
     let id: String
     let name: String
     let remoteRuns: Int
+    let archiveRecords: Int
     let archivedRuns: Int
     let knownArchiveBytes: Int64?
     let measuredArchives: Int?
@@ -535,11 +537,12 @@ struct StorageRecord: Decodable, Equatable, Identifiable {
     let observedAt: String?
     let archivePath: String?
     let note: String?
+    let archiveStatus: String?
     let archiveState: String?
     let archiveDetail: String?
     let archivePlanEligible: Bool?
     let archiveSourceKind: String?
-    var isArchivedSimulation: Bool { kind == "archive" && archiveSourceKind == "simulation" }
+    var isSimulationArchive: Bool { kind == "archive" && archiveSourceKind == "simulation" }
 
     var archiveKindLabel: String? {
         switch archiveSourceKind {
@@ -1724,6 +1727,7 @@ struct Dashboard: View {
             if let state = details?.archiveState, let badge = ArchiveBadge(rawValue: state) {
                 detailLine("Archive", badge == .unarchived ? "No archive recorded" : badge.title)
             }
+            if let status = details?.archiveStatus { detailLine("Recorded archive status", status) }
             if let path = details?.archivePath { pathLine("Archive location", path) }
             if let files = details?.files, !files.isEmpty {
                 let count = details?.fileCount ?? files.count
@@ -1818,12 +1822,15 @@ struct Dashboard: View {
     private func archiveDetails(_ machine: MachineSnapshot) -> some View {
         let archives = recordSort.sorted((machine.storage ?? []).filter { $0.kind == "archive" },
                                          name: \.name, date: \.observedAt)
-        let simulations = archives.filter(\.isArchivedSimulation)
-        let other = archives.filter { !$0.isArchivedSimulation }
+        let simulations = archives.filter(\.isSimulationArchive)
+        let other = archives.filter { !$0.isSimulationArchive }
         let quotas = archiveQuotas(machine)
         return VStack(alignment: .leading, spacing: 8) {
+            if !simulations.isEmpty {
+                detailLine("Fully archived runs", machine.archivedRuns.formatted())
+            }
             if let size = machine.knownArchiveBytes, let measured = machine.measuredArchives {
-                Text("\(bytes(size)) measured across \(measured.formatted()) of \(machine.archivedRuns.formatted()) archive records")
+                Text("\(bytes(size)) measured across \(measured.formatted()) of \(machine.archiveRecords.formatted()) archive records")
                     .font(.caption).foregroundStyle(.secondary)
             } else if !archives.isEmpty {
                 Text("Archive volume unrecorded").font(.caption).foregroundStyle(.secondary)
@@ -1845,9 +1852,9 @@ struct Dashboard: View {
                 Text("HPSS quota unavailable").font(.caption).foregroundStyle(.secondary)
             }
             if simulations.isEmpty {
-                Text("No archived simulations recorded.").font(.callout).foregroundStyle(.secondary)
+                Text("No simulation archive records.").font(.callout).foregroundStyle(.secondary)
             } else {
-                sectionTitle("Archived simulations")
+                sectionTitle("Simulation archive records")
                 archiveList(simulations)
             }
             if !other.isEmpty {
@@ -1864,9 +1871,10 @@ struct Dashboard: View {
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 8) {
                         pathLine("Source directory", archive.path)
+                        if let status = archive.archiveStatus { detailLine("Recorded archive status", status) }
                         if let path = archive.archivePath { pathLine("Archive location", path) }
                         if let size = archive.sizeBytes { detailLine("Measured archive size", bytes(size)) }
-                        if let note = archive.note, note != "Archive recorded" {
+                        if let note = archive.archiveDetail ?? archive.note, note != "Archive recorded" {
                             Text(note).font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -1874,7 +1882,8 @@ struct Dashboard: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(archive.name).font(.system(size: 12, weight: .medium)).lineLimit(2)
-                        let details = [archive.archiveKindLabel, displayDate(archive.observedAt)].compactMap { $0 }
+                        let badge = archive.archiveState.flatMap { ArchiveBadge(rawValue: $0) }
+                        let details = [badge?.title, archive.archiveKindLabel, displayDate(archive.observedAt)].compactMap { $0 }
                         if !details.isEmpty {
                             Text(details.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                         }
@@ -2165,7 +2174,7 @@ struct Dashboard: View {
     }
 
     private func archiveSummary(_ machine: MachineSnapshot, expanded: Bool) -> some View {
-        let recorded = "\(machine.archivedRuns.formatted()) recorded"
+        let recorded = "\(machine.archiveRecords.formatted()) recorded"
         let volume = machine.knownArchiveBytes.map { "\(bytes($0, maximumFractionDigits: 0)) measured" }
         let quotas = archiveQuotas(machine)
         let maxUsage = quotas.compactMap(\.usageFraction).max()
@@ -2233,7 +2242,8 @@ struct Dashboard: View {
         VStack(alignment: .leading, spacing: 9) {
             sectionTitle(machine.storageScope.map { "\($0) storage" } ?? "Recorded storage")
             detailLine("Remote runs", machine.remoteRuns.formatted())
-            detailLine("Archive entries", machine.archivedRuns.formatted())
+            detailLine("Archive entries", machine.archiveRecords.formatted())
+            detailLine("Fully archived runs", machine.archivedRuns.formatted())
             detailLine("Recorded disk usage", machine.knownBytes.map { bytes($0) } ?? "Unknown")
             if machine.knownBytes != nil, let date = displayDate(machine.updatedAt) {
                 detailLine("Disk measurement recorded", date)
@@ -2386,6 +2396,9 @@ struct Dashboard: View {
                 Text(record.name).font(.system(size: 12, weight: .medium))
             }
             storagePath(record.path)
+            if record.kind == "archive", let status = record.archiveStatus {
+                detailLine("Recorded archive status", status)
+            }
             if record.kind != "remote", let path = record.archivePath { storagePath(path) }
             if let size = record.sizeBytes {
                 Text([bytes(size), displayDate(record.observedAt)].compactMap { $0 }.joined(separator: " · "))
@@ -2393,7 +2406,7 @@ struct Dashboard: View {
             } else if let date = displayDate(record.observedAt) {
                 Text(date).font(.caption)
             }
-            if let note = record.kind == "remote" ? nil : record.note {
+            if let note = record.kind == "remote" ? nil : (record.archiveDetail ?? record.note) {
                 Text(note).font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -2420,6 +2433,8 @@ struct Dashboard: View {
         let flagged = archiveQueue.contains(machineID: entry.machineID, path: entry.path)
         let badge = flagged && stored != .archived ? ArchiveBadge.queued : stored
         let action = flagged ? "Remove from archive queue" : "Flag for archiving"
+        let status = record.archiveStatus.map { "Recorded archive status · \($0)" }
+        let help = [badge.title, status, record.archiveDetail].compactMap { $0 }.joined(separator: "\n")
         let icon = Image(systemName: badge.symbol)
             .font(.system(size: 13))
             .foregroundStyle(archiveColor(badge))
@@ -2428,7 +2443,7 @@ struct Dashboard: View {
 
         return Group {
             if stored == .archived && !flagged {
-                icon.help(record.archiveDetail ?? badge.title)
+                icon.help(help)
                     .accessibilityLabel(badge.title)
             } else {
                 Button {
@@ -2437,7 +2452,7 @@ struct Dashboard: View {
                     icon
                 }
                 .buttonStyle(.plain)
-                .help([badge.title, record.archiveDetail, action].compactMap { $0 }.joined(separator: "\n"))
+                .help(help + "\n" + action)
                 .accessibilityLabel("\(action) for \(record.name)")
                 .accessibilityValue(badge.title)
             }

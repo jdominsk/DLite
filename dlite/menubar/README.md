@@ -138,10 +138,20 @@ registered projects and app preferences stay in place.
 
 Open **Storage**, choose a machine, and select **Remote runs**. Hover over the icon beside a run to see its archive state and the supporting record.
 
-- **Unarchived** means Datamak has no archive record for this run path.
+- **Unarchived** means DLite has no linked HPSS archive record for this run.
 - **To be archived** means you flagged the run for archive.
 - **Archived** means a verified full archive matches the recorded source snapshot.
-- **Archive needs review** can mean a newer source inventory, incomplete archive coverage, or archive freshness still to verify. The tooltip reports which evidence is available.
+- **Archive needs review** can mean incomplete coverage, a missing destination, an unconfirmed status, or a source inventory that has changed or still needs verification. The tooltip explains the evidence.
+
+The dashboard and CLI preserve the archive status you entered. For example,
+keep `partial` when you archived only some files. DLite shows the location
+when recorded and marks that copy for review. The labels `available`,
+`complete`, `completed` and `verified` allow DLite to check for a verified
+full inventory match. Other labels remain visible for review.
+
+**Archives** counts recorded copies. **Fully archived runs** counts each
+source directory with a matching verified copy once. Partial copies add
+neither a fully archived run nor measured archive bytes.
 
 Click an unarchived or review icon to flag a run, and click its flag to remove it. **Archive queue** in Storage lists your selections across machines. Flags are saved in your Mac's Application Support folder.
 

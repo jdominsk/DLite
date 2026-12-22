@@ -191,11 +191,22 @@ def directory_fingerprint(metadata: dict[str, Any]) -> str | None:
     return None
 
 
+def archive_destination(relation: dict[str, Any], path: Any) -> str | None:
+    destination = relation.get("hpss_path") or path
+    return destination if isinstance(destination, str) and destination.strip() else None
+
+
+def archive_reports_completion(status: str) -> bool:
+    """Any label is valid. Only an affirmative status supports a completion claim."""
+    return status.casefold() in {"available", "complete", "completed", "verified"}
+
+
 def full_directory_revision(archive: dict[str, Any], archive_type: str) -> bool:
     return (
         archive_type == "hpss_archive_revision"
         and archive.get("archive_policy") == "directory_snapshot"
         and archive.get("verification_level") == "FULL_INVENTORY"
+        and not archive.get("exclude_restart_files")
     )
 
 
@@ -206,7 +217,20 @@ def run_archive_evidence(
     archive: dict[str, Any],
     artifact: dict[str, Any],
     archive_type: str,
+    *,
+    archive_status: str,
+    archive_path: str | None,
 ) -> tuple[int, str, str]:
+    if not archive_path:
+        return -1, "review", "An archive is linked but its location is missing."
+    if not archive_reports_completion(archive_status):
+        detail = ("The archive covers only part of the run directory."
+                  if archive_status.casefold() == "partial"
+                  else "The recorded status does not confirm a complete archive.")
+        if archive.get("exclude_restart_files"):
+            detail += " Restart files were excluded."
+        return 0, "review", detail
+
     machine, path = entity_location(row, source)
     recorded_paths = {
         remote_location(value, {"machine": archive.get("source_host") or machine})

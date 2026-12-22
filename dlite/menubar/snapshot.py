@@ -23,7 +23,8 @@ from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, latest, observa
 from dlite.core.repository import LiteRepository, ReadOnlyRepository
 from dlite.core.run_evidence import (
     FOLLOW_UP_AFTER, GX_FINGERPRINT_METHOD, MACHINE_NAMES, POOL_TYPES, QUEUED_STATUSES,
-    RUN_STATES, RUN_TYPES, STATUS_DISPOSITIONS, directory_fingerprint, entity_location,
+    RUN_STATES, RUN_TYPES, STATUS_DISPOSITIONS, archive_destination, archive_reports_completion,
+    directory_fingerprint, entity_location,
     full_directory_revision, has_recorded_activity, machine_id, object_json, recorded_job_id,
     remote_location, run_archive_evidence, run_presentation, run_state, stale_activity,
 )
@@ -373,6 +374,7 @@ def storage_item(
     *, size: int | None = None, observed_at: str | None = None,
     archive_path: str | None = None, note: str | None = None,
     archive_state: str | None = None, archive_detail: str | None = None,
+    archive_status: str | None = None, archive_uid: str | None = None,
     archive_plan_eligible: bool = False, archive_source_kind: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     item = {
@@ -385,12 +387,19 @@ def storage_item(
         "archive_path": archive_path,
         "note": note,
     }
+    if archive_uid is not None:
+        # Multiple revisions of one source can carry different labels and evidence.
+        item["id"] = f"archive:{json.dumps([path, archive_uid])}"
+    if archive_status is not None:
+        item["archive_status"] = archive_status
     if kind == "remote":
         item.update(
             archive_state=archive_state or "unarchived",
             archive_detail=archive_detail or "No archive is recorded for this run.",
             archive_plan_eligible=archive_plan_eligible,
         )
+    elif kind == "archive":
+        item.update(archive_state=archive_state, archive_detail=archive_detail)
     if archive_source_kind is not None:
         item["archive_source_kind"] = archive_source_kind
     return machine, item
@@ -406,10 +415,10 @@ def gx_archive_plan_eligible(
 
 # Keep every candidate until the selected project is known. A shared run
 # can have a different best visible archive in each project.
-ArchiveCandidates = dict[int, list[tuple[tuple[int, str], str, dict[str, str]]]]
+ArchiveCandidates = dict[int, list[tuple[tuple[int, str], str, dict[str, str | None]]]]
 
 
-def best_archive(candidates: ArchiveCandidates, row_id: int, visible: set[str] | None = None) -> dict[str, str]:
+def best_archive(candidates: ArchiveCandidates, row_id: int, visible: set[str] | None = None) -> dict[str, str | None]:
     if row_id not in candidates:
         return {}
     choices = (item for item in candidates[row_id] if visible is None or item[1] in visible)
@@ -432,12 +441,11 @@ def archived_sources(
     links = repo.conn.execute(
         """
         SELECT r.source_entity_id, r.metadata_json, a.uid AS archive_uid, a.path AS archive_path,
-               a.type AS archive_type, a.metadata_json AS archive_metadata
+               a.type AS archive_type, a.status AS archive_status, a.metadata_json AS archive_metadata
         FROM relation r
         JOIN entity a ON a.id=r.target_entity_id
         WHERE r.relation_type='archived_in'
           AND a.type IN ('hpss_archive_collection', 'hpss_archive_revision')
-          AND lower(a.status) IN ('available', 'complete', 'completed', 'verified')
         ORDER BY a.id
         """
     )
@@ -447,38 +455,40 @@ def archived_sources(
             continue
         relation = object_json(link["metadata_json"])
         archive = object_json(link["archive_metadata"])
-        machine, path = entity_location(row, {**archive, **metadata[row["id"]], **relation}, catalog=True)
-        archive_path = relation.get("hpss_path") or link["archive_path"]
-        if not machine or not path or not isinstance(archive_path, str):
-            continue
+        archive_path = archive_destination(relation, link["archive_path"])
+        status = link["archive_status"]
         archived_at = latest([utc_stamp(value) for value in (
             relation.get("archive_recorded_at_utc"), archive.get("archive_recorded_at_utc"),
             archive.get("verification_completed_at_utc"),
         )])
-        note = "Restart files excluded" if archive.get("exclude_restart_files") else "Archive recorded"
+        evidence = {"archive_status": status, "archive_path": archive_path}
         source_kind = row["type"]
         if source_kind in RUN_TYPES:
             source_kind = "simulation"
+            artifact = archive_artifacts.get((row["id"], archive_path), {})
+            rank, state, detail = run_archive_evidence(
+                row, metadata[row["id"]], relation, archive, artifact, link["archive_type"],
+                archive_status=status, archive_path=archive_path,
+            )
+            evidence.update(archive_state=state, archive_detail=detail)
+            candidates[row["id"]].append(((rank, archived_at or ""), link["archive_uid"], evidence))
         elif source_kind in POOL_TYPES:
             source_kind = "pool"
+
+        machine, path = entity_location(row, {**archive, **metadata[row["id"]], **relation}, catalog=True)
+        if not machine or not path:
+            continue
+        note = "Restart files excluded" if archive.get("exclude_restart_files") else "Archive recorded"
         size = None
-        if full_directory_revision(archive, link["archive_type"]) and utc_stamp(archive.get("verification_completed_at_utc")):
+        if (archive_path and archive_reports_completion(status) and full_directory_revision(archive, link["archive_type"])
+                and utc_stamp(archive.get("verification_completed_at_utc"))):
             size = nonnegative_bytes(archive.get("source_total_bytes"))
             if size is not None and size >= 2**63:
                 size = None
         records.append(storage_item(
-            machine, "archive", row["name"], path, archive_path=archive_path,
+            machine, "archive", row["name"], path, archive_uid=link["archive_uid"], **evidence,
             observed_at=archived_at, note=note, archive_source_kind=source_kind, size=size,
         ))
-        if row["type"] in RUN_TYPES:
-            artifact = archive_artifacts.get((row["id"], archive_path), {})
-            rank, state, detail = run_archive_evidence(
-                row, metadata[row["id"]], relation, archive, artifact, link["archive_type"],
-            )
-            priority = (rank, archived_at or "")
-            candidates[row["id"]].append((priority, link["archive_uid"], {
-                "archive_state": state, "archive_detail": detail, "archive_path": archive_path,
-            }))
     return records, candidates
 
 
@@ -592,7 +602,10 @@ def machine_summary(
                            key=lambda quota: quota["updated_at"], default={})
         machines[machine] = {
             "id": machine, "name": machine_name(machine), "remote_runs": counts["remote"],
-            "archived_runs": counts["archive"], "measured_runs": counts["disk"], "storage": items,
+            "archive_records": counts["archive"],
+            "archived_runs": len({item["path"] for item in items if item["kind"] == "archive"
+                                  and item.get("archive_state") == "archived"}),
+            "measured_runs": counts["disk"], "storage": items,
             "known_archive_bytes": archive_bytes, "measured_archives": measured_archives,
             **defaults, **latest_quota,
         }
@@ -753,6 +766,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                             **details,
                             "archive_path": archive.get("archive_path"),
                             "archive_state": archive.get("archive_state"),
+                            "archive_status": archive.get("archive_status"),
                             "related_uids": related_results(row_id, objects, consumers, visible),
                         }
                 gx_input_entities = {
@@ -877,7 +891,7 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
     _, replay_archive = storage_item(
         "perlmutter", "archive", "Baseline replay", "/scratch/demo/gx/replay/baseline",
         observed_at=observed, archive_path="hpss://nersc/demo/gx/baseline", note="Verified directory revision",
-        archive_source_kind="simulation",
+        archive_source_kind="simulation", archive_state="archived",
     )
     _, replay_remote = storage_item(
         "perlmutter", "remote", "Replay scan", "/scratch/demo/gx/replay/scan", observed_at=observed,
@@ -896,7 +910,7 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
     _, older_archive = storage_item(
         "perlmutter", "archive", "Continued replay", "/scratch/demo/gx/replay/continued",
         observed_at=observed, archive_path="hpss://nersc/demo/gx/continued",
-        note="Verified earlier directory revision", archive_source_kind="simulation",
+        note="Verified earlier directory revision", archive_source_kind="simulation", archive_state="review",
     )
     _, continued_remote = storage_item(
         "perlmutter", "remote", "Continued replay", "/scratch/demo/gx/replay/continued", observed_at=updated,
@@ -908,7 +922,7 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
     _, pedestal_remote = storage_item("aurora", "remote", "Pedestal resolution scan", "/scratch/demo/gx/pedestal")
     machines = [
         {
-            "id": "perlmutter", "name": "Perlmutter", "remote_runs": 4, "archived_runs": 2,
+            "id": "perlmutter", "name": "Perlmutter", "remote_runs": 4, "archive_records": 2, "archived_runs": 1,
             "known_bytes": 18 * TIB, "measured_runs": 1, "quota_used_bytes": 18 * TIB,
             "quota_limit_bytes": 20 * TIB, "updated_at": observed, "storage_scope": "SCRATCH",
             "storage": [
@@ -917,12 +931,12 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
             ],
         },
         {
-            "id": "polaris", "name": "Polaris", "remote_runs": 1, "archived_runs": 0,
+            "id": "polaris", "name": "Polaris", "remote_runs": 1, "archive_records": 0, "archived_runs": 0,
             "known_bytes": None, "measured_runs": 0, "quota_used_bytes": None,
             "quota_limit_bytes": None, "updated_at": None, "storage_scope": None, "storage": [xgc_remote],
         },
         {
-            "id": "aurora", "name": "Aurora", "remote_runs": 1, "archived_runs": 0,
+            "id": "aurora", "name": "Aurora", "remote_runs": 1, "archive_records": 0, "archived_runs": 0,
             "known_bytes": None, "measured_runs": 0, "quota_used_bytes": None,
             "quota_limit_bytes": None, "updated_at": None, "storage_scope": None, "storage": [pedestal_remote],
         },

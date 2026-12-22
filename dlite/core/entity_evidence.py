@@ -11,7 +11,7 @@ from .attempt_history import attempt_history, progress_fields
 from .project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, utc_stamp
 from .project_read import CatalogSource
 from .repository import ReadOnlyRepository
-from .run_evidence import object_json, recorded_job_id, run_archive_evidence
+from .run_evidence import archive_destination, object_json, recorded_job_id, run_archive_evidence
 
 
 TOPICS = ("failure", "archive", "restart", "files", "lineage")
@@ -78,8 +78,7 @@ def _archives(
     candidates = []
     for link in links:
         relation = object_json(link["relation_json"])
-        path = relation.get("hpss_path") or link["path"]
-        candidates.append((link, relation, path if isinstance(path, str) else None))
+        candidates.append((link, relation, archive_destination(relation, link["path"])))
     if not candidates:
         return []
     paths = [path for _, _, path in candidates]
@@ -93,15 +92,14 @@ def _archives(
     items = []
     for link, relation, path in candidates:
         archive = object_json(link["metadata_json"])
-        if not path or link["status"].lower() not in ("available", "complete", "completed", "verified"):
-            state, detail = "review", "Archive completion or location is unverified."
-        else:
-            _, state, detail = run_archive_evidence(
-                row, metadata, relation, archive, artifacts.get(path, {}), link["type"],
-            )
+        _, state, detail = run_archive_evidence(
+            row, metadata, relation, archive, artifacts.get(path, {}), link["type"],
+            archive_status=link["status"], archive_path=path,
+        )
         excluded = archive.get("exclude_restart_files")
         items.append({
             "archive_uid": link["uid"], "archive_path": path, "archive_state": state, "archive_detail": detail,
+            "archive_status": link["status"],
             "exclude_restart_files": excluded if isinstance(excluded, bool) else None,
             "recorded_at": latest([utc_stamp(value) for value in (
                 relation.get("archive_recorded_at_utc"), archive.get("archive_recorded_at_utc"),

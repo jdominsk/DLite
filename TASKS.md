@@ -260,6 +260,11 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ### Datamak Lite storage refresh
 
+- [x] **Keep user-defined archive statuses visible.** The CLI and dashboard
+  share the archive evidence check and preserve the original label. Count
+  archive records separately from fully archived runs. Tests cover partial
+  and custom labels, missing locations and multiple copies of one run.
+  All 21 evidence and snapshot tests passed, and Swift type-checking passed.
 - [x] **Discover machines from registered catalogs on each refresh.** Storage,
   project, pool and simulation labels use recorded hosts and SSH paths.
   An offline snapshot test covers Flux, an unlisted host, Perlmutter and
