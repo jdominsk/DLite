@@ -15,23 +15,31 @@ enum StatusSyncSource: String, CaseIterable, Decodable {
     case database
     case folders
     case polaris
+    case selection
 
     var progressLabel: String {
         switch self {
         case .database: "Checking Perlmutter status"
         case .folders: "Verifying run folders"
         case .polaris: "Checking Polaris status"
+        case .selection: "Checking selected simulations"
         }
     }
 
-    var machineID: String { self == .polaris ? "polaris" : "perlmutter" }
-    var machineName: String { self == .polaris ? "Polaris" : "Perlmutter" }
+    var machineName: String {
+        switch self {
+        case .database, .folders: "Perlmutter"
+        case .polaris: "Polaris"
+        case .selection: "Remote machine"
+        }
+    }
 
     var actionTitle: String {
         switch self {
         case .database: "Check Perlmutter status"
         case .folders: "Verify simulation folders"
         case .polaris: "Check Polaris status"
+        case .selection: "Check project simulations"
         }
     }
 
@@ -40,21 +48,56 @@ enum StatusSyncSource: String, CaseIterable, Decodable {
         case .database: "Remote pool databases"
         case .folders: "Simulation folders and Slurm"
         case .polaris: "PBS on Polaris"
+        case .selection: "Remote status"
         }
     }
+}
+
+struct StatusSyncSelection: Encodable {
+    let databasePath: String
+    let machine: String
+    let runUids: [String]
 }
 
 struct StatusSyncTarget: Identifiable {
     struct ID: Hashable {
         let projectUID: String
         let source: StatusSyncSource
+        var databasePath: String?
+        var machine: String?
     }
 
     let projectUID: String
     let projectName: String
     let source: StatusSyncSource
+    var selection: StatusSyncSelection?
 
-    var id: ID { ID(projectUID: projectUID, source: source) }
+    var id: ID {
+        ID(projectUID: projectUID, source: source, databasePath: selection?.databasePath, machine: selection?.machine)
+    }
+
+    var title: String {
+        guard let selection else { return projectName }
+        return "\(projectName) · \(selection.machine) · \(selection.runUids.count.formatted()) selected"
+    }
+
+    static func selected(_ entries: [SimulationEntry]) -> [Self] {
+        struct Group: Hashable {
+            let projectUID: String
+            let database: String
+            let machine: String
+        }
+        let eligible = entries.filter { $0.project.databasePath != nil && $0.run.remoteMachine != nil }
+        let groups = Dictionary(grouping: eligible) { entry in
+            Group(projectUID: entry.project.uid, database: entry.id.database, machine: entry.machineID)
+        }
+        return groups.map { key, members in
+            let project = members[0].project
+            let selection = StatusSyncSelection(databasePath: key.database, machine: key.machine,
+                                                runUids: members.map { $0.id.uid })
+            return Self(projectUID: key.projectUID, projectName: project.name, source: .selection, selection: selection)
+        }.sorted { ($0.projectUID, $0.selection?.machine ?? "") < ($1.projectUID, $1.selection?.machine ?? "") }
+    }
 }
 
 struct StatusSyncBatch {
@@ -111,6 +154,7 @@ struct StatusSyncResult: Decodable {
 @MainActor
 final class StatusSyncStore: ObservableObject {
     @Published private(set) var results: [String: [StatusSyncSource: StatusSyncResult]] = [:]
+    @Published private(set) var runChecks: [String: (key: SimulationKey, result: StatusSyncResult?)] = [:]
     @Published private(set) var operations: [String: StatusSyncSource] = [:]
     @Published private(set) var batch: StatusSyncBatch?
     private var poolReports: [String: [String: PoolActivity]] = [:]
@@ -144,8 +188,13 @@ final class StatusSyncStore: ObservableObject {
     }
 
     func refresh(projectUID: String, source: StatusSyncSource = .database) {
-        guard batch?.isRunning != true, operations[projectUID] == nil else { return }
+        guard source != .selection, batch?.isRunning != true, operations[projectUID] == nil else { return }
         startRefresh(projectUID: projectUID, source: source)
+    }
+
+    func refreshRun(projectUID: String, key: SimulationKey, machine: String) {
+        guard batch?.isRunning != true, operations[projectUID] == nil else { return }
+        startRefresh(projectUID: projectUID, source: .selection, run: (key, machine))
     }
 
     func saveReview(projectUID: String, databasePath: String, runUID: String,
@@ -226,7 +275,8 @@ final class StatusSyncStore: ObservableObject {
     private func refreshNextTarget() {
         guard let batch, batch.isRunning else { return }
         let target = batch.targets[batch.completed]
-        startRefresh(projectUID: target.projectUID, source: target.source, automatic: batch.automatic) { [weak self] result in
+        startRefresh(projectUID: target.projectUID, source: target.source,
+                     automatic: batch.automatic, selection: target.selection) { [weak self] result in
             guard let self else { return }
             self.batch?.results[target.id] = result
             self.refreshNextTarget()
@@ -235,19 +285,37 @@ final class StatusSyncStore: ObservableObject {
 
     private func startRefresh(
         projectUID: String, source: StatusSyncSource, automatic: Bool = false,
+        run: (key: SimulationKey, machine: String)? = nil, selection: StatusSyncSelection? = nil,
         completion: ((StatusSyncResult) -> Void)? = nil
     ) {
         operations[projectUID] = source
-        results[projectUID]?[source] = nil
+        runChecks[projectUID] = run.map { ($0.key, nil) }
+        if source != .selection { results[projectUID]?[source] = nil }
         let script = self.script
         let python = self.python
         let liteRoot = self.liteRoot
         let configDirectory = self.configDirectory
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let outcome = Result {
-                try Self.run(StatusSyncResult.self, action: automatic ? "poll" : "refresh",
-                             source: source, projectUID: projectUID,
-                             script: script, python: python, liteRoot: liteRoot, configDirectory: configDirectory)
+                let request: Data?
+                let action: String
+                if let run {
+                    action = "refresh-run"
+                    request = try JSONEncoder().encode(["run_uid": run.key.uid, "database_path": run.key.database,
+                                                        "machine": run.machine])
+                } else if let selection {
+                    action = "refresh-selection"
+                    let encoder = JSONEncoder()
+                    encoder.keyEncodingStrategy = .convertToSnakeCase
+                    request = try encoder.encode(selection)
+                } else {
+                    guard source != .selection else { throw SyncError.emptySelection }
+                    action = automatic ? "poll" : "refresh"
+                    request = nil
+                }
+                return try Self.run(StatusSyncResult.self, action: action, source: source, projectUID: projectUID,
+                                    script: script, python: python, liteRoot: liteRoot,
+                                    configDirectory: configDirectory, request: request, timeout: selection == nil ? 60 : 120)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -259,18 +327,34 @@ final class StatusSyncStore: ObservableObject {
                 case .failure(let error):
                     result = StatusSyncResult(error: error, source: source)
                 }
-                if source == .database {
-                    self.poolReports[projectUID] = Dictionary(
-                        (result.reportedActive ?? []).map { ($0.uid, $0) }, uniquingKeysWith: { _, last in last })
+                if let run {
+                    self.runChecks[projectUID] = (run.key, result)
+                } else if selection == nil {
+                    self.results[projectUID, default: [:]][source] = result
                 }
-                self.results[projectUID, default: [:]][source] = result
+                // Only a project-wide database check supersedes all prior worker reports.
+                if source == .database { self.poolReports[projectUID] = [:] }
+                for report in result.reportedActive ?? [] {
+                    self.poolReports[projectUID, default: [:]][report.uid] = report
+                }
                 if (result.recorded ?? 0) > 0 { self.onRecorded() }
                 completion?(result)
             }
         }
     }
 
-    func updateConnectionMessage(projectUID: String, source: StatusSyncSource, message: String) {
+    func updateConnectionMessage(projectUID: String, source: StatusSyncSource, run: SimulationKey? = nil,
+                                 selectionID: StatusSyncTarget.ID? = nil, message: String) {
+        if let run {
+            if runChecks[projectUID]?.key == run {
+                runChecks[projectUID]?.result?.message = message
+            }
+            return
+        }
+        if let selectionID {
+            batch?.results[selectionID]?.message = message
+            return
+        }
         if results[projectUID]?[source]?.state == "connect_required" {
             results[projectUID]?[source]?.message = message
         }
@@ -334,12 +418,14 @@ final class StatusSyncStore: ObservableObject {
     }
 
     private enum SyncError: LocalizedError {
+        case emptySelection
         case helperUnavailable
         case interrupted
         case invalidResponse
 
         var errorDescription: String? {
             switch self {
+            case .emptySelection: "Select at least one simulation to check."
             case .helperUnavailable: "This build is missing the run status helper."
             case .interrupted: "The run status request timed out or was interrupted."
             case .invalidResponse: "DLite could not read the run status response."

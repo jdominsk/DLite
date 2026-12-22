@@ -1,4 +1,4 @@
-"""Read exact job records from PBS on the Polaris login host."""
+"""Read exact job records from PBS on a login host."""
 
 from datetime import datetime, timezone
 import json

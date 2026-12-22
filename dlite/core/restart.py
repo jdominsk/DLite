@@ -77,7 +77,7 @@ def prepare_run_update(
     if changed_job or (boundary and not new_job):
         # Job aliases can outrank a newer field in another format. Keep unrelated
         # scheduler settings, including the queue, when retiring the old job.
-        for key in ("job_id", "slurm_job_id", "pbs_job_id", "last_slurm_job_id"):
+        for key in ("job_id", "slurm_job_id", "pbs_job_id", "scheduler_job_id", "last_slurm_job_id"):
             previous.pop(key, None)
         scheduler = record(previous.get("scheduler"))
         for key in ("current_job_id", "job_id", "last_job_id", "checked_at", "job_state"):

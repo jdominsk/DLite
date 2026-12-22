@@ -62,6 +62,7 @@ class RemoteStatusSyncTests(unittest.TestCase):
                 result = collect_status(plan)
             slurm.assert_called_once_with({"102_1", "103"})
             self.assertEqual(result["checked"], 6)
+            self.assertEqual(result["pool_counts"], [5, 1])
             self.assertEqual(result["skipped"], 4)
             self.assertEqual(result["unreadable_pools"], 1)
             self.assertEqual(
@@ -72,6 +73,104 @@ class RemoteStatusSyncTests(unittest.TestCase):
             self.assertEqual(result["observations"][0]["status_at"], "2026-01-02T12:00:00+00:00")
             self.assertEqual(pool.read_bytes(), original)
             self.assertFalse(missing_pool.exists())
+
+    def test_single_run_checks_siblings_only_for_small_quick_pool_reads(self):
+        with TemporaryDirectory() as directory, patch(
+            "dlite.menubar.status_sync_remote.active_job_states", return_value={"17": "RUNNING"}
+        ) as slurm:
+            pool = Path(directory) / "pool.db"
+            with closing(sqlite3.connect(pool)) as conn:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("CREATE TABLE runs (case_id TEXT, run_dir TEXT, status TEXT, job_id TEXT)")
+                conn.executemany("INSERT INTO runs VALUES (?,?,?,?)", [
+                    ("sibling", "b", "RUNNING", "17"),
+                    ("other", "c", "RUNNING", "18"),
+                    ("selected", "a", "SUCCESS", None),
+                ])
+                conn.commit()
+                size = conn.execute("PRAGMA page_count").fetchone()[0] * conn.execute("PRAGMA page_size").fetchone()[0]
+                cases = [{"case_id": "selected"}, {"case_id": "sibling"}]
+                request = {"path": str(pool), "cases": cases, "max_extra_db_bytes": size}
+                with patch("dlite.menubar.status_sync_remote.monotonic", return_value=0):
+                    small = collect_status([request])
+                self.assertEqual([r["case_id"] for r in small["observations"]], ["selected", "sibling"])
+                self.assertEqual((small["checked"], small["skipped"]), (2, 0))
+                slurm.assert_called_once_with({"17"})
+
+                large = collect_status([{**request, "max_extra_db_bytes": size - 1}])
+                self.assertEqual([r["case_id"] for r in large["observations"]], ["selected"])
+                self.assertEqual((large["checked"], large["skipped"]), (1, 0))
+                slurm.assert_called_with(set())
+
+                with patch("dlite.menubar.status_sync_remote.monotonic", side_effect=[10, 11]):
+                    slow = collect_status([request])
+                self.assertEqual([r["case_id"] for r in slow["observations"]], ["selected"])
+                self.assertEqual((slow["checked"], slow["skipped"]), (1, 0))
+
+                mismatch = {"case_id": "selected", "run_dir": str(pool.parent / "wrong")}
+                missing = collect_status([{**request, "cases": [mismatch, cases[1]]}])
+                self.assertEqual(missing["observations"], [])
+                self.assertEqual((missing["checked"], missing["skipped"]), (1, 1))
+
+    def test_pool_budget_never_skips_explicitly_selected_cases(self):
+        with TemporaryDirectory() as directory:
+            pool = Path(directory) / "pool.db"
+            with closing(sqlite3.connect(pool)) as conn, conn:
+                conn.execute("CREATE TABLE cases (case_id TEXT, out_dir TEXT, status TEXT)")
+                conn.executemany("INSERT INTO cases VALUES (?, ?, 'SUCCESS')", [(v, v) for v in ("a", "b", "c")])
+            cases = [{"case_id": v} for v in ("a", "b", "c")]
+            request = {"path": str(pool), "cases": cases, "required_count": 2,
+                       "max_extra_db_bytes": pool.stat().st_size}
+            with patch("dlite.menubar.status_sync_remote.monotonic", return_value=0):
+                small = collect_status([request])
+            self.assertEqual([r["case_id"] for r in small["observations"]], ["a", "b", "c"])
+            large = collect_status([{**request, "max_extra_db_bytes": 1}])
+            with patch("dlite.menubar.status_sync_remote.monotonic", side_effect=[10, 11]):
+                slow = collect_status([request])
+            for result in (large, slow):
+                self.assertEqual([r["case_id"] for r in result["observations"]], ["a", "b"])
+                self.assertEqual((result["checked"], result["skipped"]), (2, 0))
+            missing = collect_status([{**request, "cases": [{"case_id": "missing"}, *cases[1:]]}])
+            self.assertEqual([r["case_id"] for r in missing["observations"]], ["b"])
+            self.assertEqual((missing["checked"], missing["skipped"]), (2, 1))
+            unreadable = collect_status([{**request, "path": str(pool.parent / "missing.db")}])
+            self.assertEqual((unreadable["checked"], unreadable["skipped"], unreadable["unreadable_pools"]),
+                             (2, 2, 1))
+            with patch("dlite.menubar.status_sync_remote.monotonic", return_value=0):
+                combined = collect_status([{**request, "max_extra_db_bytes": 1}, request,
+                                           {**request, "path": str(pool.parent / "missing.db"), "required_count": 1}])
+            self.assertEqual(combined["pool_counts"], [2, 3, 1])
+            self.assertEqual(combined["checked"], sum(combined["pool_counts"]))
+
+    def test_pbs_pool_requires_unique_exact_running_job_and_matching_claim(self):
+        with TemporaryDirectory() as directory:
+            pool = Path(directory) / "pool.db"
+            rows = [
+                ("live", "RUNNING", "11.server", None),
+                ("shared", "RUNNING", None, "11.server"),
+                ("expired", "RUNNING", "12.server", None),
+                ("duplicate", "RUNNING", "13.server", None),
+                ("conflict", "RUNNING", "11.server", "14.server"),
+                ("short", "RUNNING", None, "11"),
+                ("queued", "RUNNING", None, "15.server"),
+                ("done", "SUCCESS", "16.server", None),
+            ]
+            with closing(sqlite3.connect(pool)) as conn, conn:
+                conn.execute("CREATE TABLE runs (case_id TEXT, run_dir TEXT, status TEXT, pbs_job_id TEXT, job_id TEXT)")
+                conn.executemany("INSERT INTO runs VALUES (?,?,?,?,?)", [(r[0], *r) for r in rows])
+            response = b'{"Jobs":{"11.server":{"job_state":"R"},"12.other":{"job_state":"R"},' \
+                       b'"13.server":{"job_state":"R"},"13.server":{"job_state":"R"},"15.server":{"job_state":"Q"}}}'
+            request = {"path": str(pool), "cases": [{"case_id": row[0]} for row in rows]}
+            with patch("dlite.menubar.status_sync_polaris.subprocess.run",
+                       return_value=SimpleNamespace(stdout=response, returncode=1)) as qstat:
+                result = collect_status([request], pbs_reader=collect_pbs_status)
+            qstat.assert_called_once()
+            self.assertEqual(qstat.call_args.args[0][0], "qstat")
+            self.assertEqual(qstat.call_args.args[0][-4:], ["11.server", "12.server", "13.server", "15.server"])
+            self.assertEqual([(r["case_id"], r["job_state"]) for r in result["observations"]],
+                             [("live", "RUNNING"), ("shared", "RUNNING"), ("done", None)])
+            self.assertEqual([r["case_id"] for r in result["reported_active"]],
+                             ["expired", "duplicate", "conflict", "short", "queued"])
 
     def test_folder_check_ignores_a_completion_when_another_log_shows_a_new_attempt(self):
         with TemporaryDirectory() as directory:
@@ -104,6 +203,57 @@ class RemoteStatusSyncTests(unittest.TestCase):
                 queue[directory] = [("42", "PENDING", "2026-01-02T12:00:00", None)]
                 result = collect_folder_status([case])
                 self.assertEqual("PENDING", result["observations"][0]["status"])
+
+    def test_selected_folders_query_only_recorded_jobs_and_keep_exact_work_directories(self):
+        with TemporaryDirectory() as directory:
+            paths = [Path(directory) / name for name in ("a", "b", "c")]
+            for path in paths:
+                path.mkdir()
+            cases = [{"run_dir": str(path), "job_id": job_id}
+                     for path, job_id in zip(paths, ("42", "43_1", "--all"))]
+            output = (f"42|RUNNING|||{paths[0]}\n43_1|RUNNING|||{paths[2]}\n"
+                      f"99|RUNNING|||{paths[1]}\n")
+            with patch("dlite.menubar.status_sync_folders.subprocess.run",
+                       return_value=SimpleNamespace(stdout=output, returncode=0)) as scheduler:
+                result = collect_folder_status(cases, scoped=True)
+            scheduler.assert_called_once()
+            self.assertEqual(scheduler.call_args.args[0][0], "squeue")
+            self.assertIn("--jobs=42,43_1", scheduler.call_args.args[0])
+            self.assertEqual([item["job_id"] for item in result["observations"]], ["42"])
+            self.assertEqual(result["skipped"], 2)
+
+    def test_selected_folder_without_an_id_still_verifies_registered_logs(self):
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / "run.log"
+            log.write_text("AGIK: failed\n", encoding="utf-8")
+            case = {"run_dir": directory, "kind": "AGIK", "logs": [str(log)]}
+            with patch("dlite.menubar.status_sync_folders.subprocess.run") as scheduler:
+                result = collect_folder_status([case], scoped=True)
+            scheduler.assert_not_called()
+            self.assertEqual(result["observations"][0]["status"], "CRASHED")
+
+    def test_selected_folder_accounting_matches_the_recorded_job_and_log_pair(self):
+        with TemporaryDirectory() as directory:
+            stdout, stderr = (Path(directory) / name for name in ("run.out", "run.err"))
+            stamp = datetime(2026, 1, 2, 12, 1, tzinfo=timezone.utc).timestamp()
+            for path in (stdout, stderr):
+                path.write_text("attempt\n", encoding="utf-8")
+                os.utime(path, (stamp, stamp))
+            case = {"run_dir": directory, "logs": [str(stdout), str(stderr)],
+                    "stdout_log": str(stdout), "stderr_log": str(stderr),
+                    "started_at": "2026-01-02T12:00:00+00:00"}
+            output = f"42.7|TIMEOUT|2026-01-02T12:00:01|2026-01-02T12:02:00|{stdout}|{stderr}\n"
+            with patch("dlite.menubar.status_sync_folders.subprocess.run",
+                       return_value=SimpleNamespace(stdout=output, returncode=0)) as scheduler:
+                self.assertEqual(collect_folder_status([case], scoped=True)["skipped"], 1)
+                scheduler.assert_not_called()
+                other = collect_folder_status([{**case, "job_id": "42.8"}], scoped=True)
+                self.assertEqual(other["skipped"], 1)
+                result = collect_folder_status([{**case, "job_id": "42.7"}], scoped=True)
+                self.assertEqual(result["observations"][0]["status"], "INTERRUPTED")
+            self.assertEqual([call.args[0][0] for call in scheduler.call_args_list], ["sacct", "sacct"])
+            self.assertIn("--jobs=42.8", scheduler.call_args_list[0].args[0])
+            self.assertIn("--jobs=42.7", scheduler.call_args_list[1].args[0])
 
     def test_folder_check_recognizes_timestamped_slurm_timeout_before_cleanup(self):
         with TemporaryDirectory() as directory:

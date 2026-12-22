@@ -17,7 +17,7 @@ Click the **D** in the Mac menu bar and confirm your registered project appears
 under **Projects**. To reopen the app later, double-click the bundle in Finder
 or run `open "$HOME/Applications/Datamak Lite User.app"`.
 
-Hover over the DLite icon for a status summary. The icon turns green when a previously recorded simulation finishes successfully. Use **Hide** to dismiss the panel and keep DLite running. Right-click the icon to find **Quit DLite**. The app reloads the local catalog every minute. Click the dashboard’s refresh icon or press **⌘R** to reload it and fetch quotas for supported machines.
+Hover over the DLite icon for a status summary. The icon turns green when a previously recorded simulation finishes successfully. Use **Hide** to dismiss the panel and keep DLite running. Right-click the icon to find **Quit DLite**. The app reloads the local catalog every minute. Outside simulation lists, the dashboard’s refresh icon and **⌘R** reload the catalog and fetch quotas for supported machines.
 
 After rebuilding DLite, use **Restart** beside **Hide** to quit and reopen the same app bundle.
 
@@ -39,12 +39,32 @@ recorded output or run log. A status check or catalog edit alone cannot move
 the run to the top. Missing dates display as **Unknown**. Runs with unknown
 activity sort last and are excluded from date ranges.
 
-While open, the app checks eligible registered simulations once an hour.
-The first scheduled check is one hour after launch. Choose **Simulations**
-→ **Check now** for an immediate check. Use **Connect…** if SSH sign-in
-is needed. The app saves verified observations to the local catalog. Remote
-checks read metadata without launching, restarting or modifying jobs.
-Local refreshes every minute do not trigger remote simulation checks.
+In **Simulations**, set the project, HPC, status, code and date filters, then
+use **Check now**, the header refresh icon or **⌘R**. Each checks the matching
+simulations, including matching members of collapsed pools. The tooltip shows
+the number with a recorded machine. With no matches, refresh is disabled.
+The header also respects status and type filters in a project's simulation list.
+Expand one simulation and use **Refresh status** to check just that run.
+
+DLite groups the selected IDs by registered project, local database and
+execution site. It uses the recorded SSH destination or machine name and
+looks for a registered pool database, exact PBS job ID, or unique run
+directory with Slurm or log evidence. A pool can supply a missing machine
+when it is the run's only registered parent. Missing or ambiguous evidence
+leaves the status unchanged. If SSH sign-in is required, use **Connect…**
+where available or sign in to the displayed host in Terminal and retry.
+
+Within each selected pool database DLite checks the requested cases first.
+If the pool has at most 16 candidate cases in the project and the database
+is at most 8 MiB, DLite can also check eligible cases in that same database.
+It stops starting extra lookups after one second of database reading.
+Standalone folder and PBS checks stay limited to selected runs. These controls
+do not trigger quota checks. Remote checks only read metadata and save
+verified observations locally.
+
+The separate hourly check of eligible Perlmutter and Polaris records starts
+one hour after launch. Local catalog reloads every minute do not trigger
+remote simulation checks.
 
 Click the refresh icon beside a machine in **Storage** to query its quota.
 DLite uses the existing SSH configuration and shares an authenticated connection
@@ -187,8 +207,8 @@ Python 3.9 or newer with SQLite. The hourly check includes prepared, pending
 and running cases, plus interrupted pool cases that may be retried. It skips
 dismissed cases and successful runs.
 
-A fresh worker claim without Slurm confirmation appears under **Warning**
-and **Needs review** as **Worker activity · Slurm unverified**. This flag
+A fresh worker claim without scheduler confirmation appears under **Warning**
+and **Needs review** as **Worker activity · Scheduler unverified**. This flag
 leaves the recorded status unchanged. Expand a simulation and open **Recent
 attempts** to see up to five verified attempts. The last completed step can
 be ahead of the saved checkpoint step. An attempt that starts and ends

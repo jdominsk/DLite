@@ -1,4 +1,4 @@
-"""Read registered worker rows on the Perlmutter login host, without solver dependencies."""
+"""Read registered worker rows on an HPC login host, without solver dependencies."""
 
 from __future__ import annotations
 
@@ -11,10 +11,12 @@ import posixpath
 import re
 import sqlite3
 import subprocess
+from time import monotonic
 
 
 POOL_SCHEMAS = (("runs", "run_dir"), ("cases", "out_dir"))
 JOB_ID = re.compile(r"[0-9]+(?:_[0-9]+)?")
+PBS_POOL_JOB_ID = re.compile(r"[0-9]+\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*")
 ACTIVE_CLAIMS = {"RUNNING", "CLAIMED"}
 FINISHED = {"SUCCESS", "DONE", "COMPLETED", "CRASHED", "ERROR", "FAILED", "INTERRUPTED"}
 DETAIL_FIELDS = {
@@ -28,6 +30,27 @@ def slurm_job_id(value):
         return None
     value = str(value)
     return value if JOB_ID.fullmatch(value) else None
+
+
+def _pbs_job_id(row):
+    ids = {row.get(key) for key in ("pbs_job_id", "job_id") if row.get(key)}
+    if len(ids) != 1:
+        return None
+    job_id = ids.pop()
+    return job_id if isinstance(job_id, str) and PBS_POOL_JOB_ID.fullmatch(job_id) else None
+
+
+def _pbs_job_states(job_ids, pbs_reader):
+    """Confirm current claims only. An allocation ending does not finish each case."""
+    if not job_ids:
+        return {}
+    states = {}
+    for item in pbs_reader(sorted(job_ids))["observations"]:
+        job_id = item["job_id"]
+        if job_id in job_ids:
+            running = item["job_state"] == "R" and item["status"] == "RUNNING"
+            states[job_id] = "RUNNING" if running and job_id not in states else None
+    return states
 
 
 def active_job_states(job_ids):
@@ -161,6 +184,22 @@ def _details(conn, row, status, root, run_dir, input_layout):
 
 
 def read_pool(pool):
+    return _read_pool(pool)[0]
+
+
+def _required_count(pool):
+    count = len(pool["cases"])
+    if "max_extra_db_bytes" not in pool:
+        return count
+    required = pool.get("required_count", 1)
+    return min(count, required if type(required) is int and required > 0 else 1)
+
+
+def _read_pool(pool, *, pbs=False):
+    """Return matching rows and the number of cases actually checked."""
+    cases = pool["cases"]
+    required = _required_count(pool)
+    deadline = monotonic() + 1 if required < len(cases) else None
     db_path = Path(pool["path"])
     _check_marker(pool, db_path)
     uri = db_path.as_uri() + "?mode=ro"
@@ -170,14 +209,29 @@ def read_pool(pool):
         conn.execute("BEGIN")
         schema = pool_schema(conn)
         if schema is None:
-            return []
+            return [], required
+        if required < len(cases):
+            # Use the same SQLite snapshot as the status rows, including WAL pages.
+            limit = pool["max_extra_db_bytes"]
+            pages = conn.execute("PRAGMA page_count").fetchone()[0]
+            page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+            if type(limit) is not int or pages * page_size > limit:
+                cases = cases[:required]
         table, directory, columns = schema
         status_times = set().union(*(columns_for_status(status) for status in ("RUNNING", "SUCCESS", "PENDING")))
         optional = sorted(columns & (status_times | DETAIL_FIELDS))
+        if pbs and "pbs_job_id" in columns:
+            optional.append("pbs_job_id")
         fields = ", ".join(["case_id", directory, "status", *optional])
         observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         rows = []
-        for case in pool["cases"]:
+        checked = 0
+        for case in cases:
+            # Selected cases are first and always checked. Only read optional
+            # siblings if all selections matched and there is still time.
+            if checked >= required and (len(rows) < required or monotonic() >= deadline):
+                break
+            checked += 1
             predicates, values = [], []
             if case_id := case.get("case_id"):
                 predicates.append("case_id = ?")
@@ -221,7 +275,7 @@ def read_pool(pool):
                 continue
             if type(row["case_id"]) not in (int, str) or (status_at and not isinstance(status_at, str)):
                 continue
-            job_id = slurm_job_id(row.get("slurm_job_id") or row.get("job_id"))
+            job_id = _pbs_job_id(row) if pbs else slurm_job_id(row.get("slurm_job_id") or row.get("job_id"))
             rows.append({
                 "pool_path": pool["path"], "case_id": row["case_id"], "run_dir": run_dir,
                 "status": status, "status_at": status_at, "observed_at": observed_at,
@@ -229,19 +283,24 @@ def read_pool(pool):
                 "job_id": job_id,
                 **_details(conn, row, status, root, run_dir, directory == "input_path"),
             })
-        return rows
+        return rows, checked
 
 
-def collect_status(pools):
+def collect_status(pools, pbs_reader=None):
     rows = []
-    checked = sum(len(pool["cases"]) for pool in pools)
+    pool_counts = []
     unreadable_pools = 0
     for pool in pools:
         try:
-            rows.extend(read_pool(pool))
+            observations, count = _read_pool(pool, pbs=pbs_reader is not None)
+            rows.extend(observations)
         except (OSError, ValueError, RecursionError, sqlite3.Error):
+            count = _required_count(pool)
             unreadable_pools += 1
-    job_states = active_job_states({row["job_id"] for row in rows if row["job_id"] and row["status"] in ACTIVE_CLAIMS})
+        pool_counts.append(count)
+    checked = sum(pool_counts)
+    job_ids = {row["job_id"] for row in rows if row["job_id"] and row["status"] in ACTIVE_CLAIMS}
+    job_states = _pbs_job_states(job_ids, pbs_reader) if pbs_reader is not None else active_job_states(job_ids)
     observations, reported_active = [], []
     for row in rows:
         row["job_state"] = job_states.get(row["job_id"])
@@ -251,5 +310,5 @@ def collect_status(pools):
         observations.append(row)
     return {
         "observations": observations, "checked": checked, "skipped": checked - len(observations),
-        "unreadable_pools": unreadable_pools, "reported_active": reported_active,
+        "pool_counts": pool_counts, "unreadable_pools": unreadable_pools, "reported_active": reported_active,
     }

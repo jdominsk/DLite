@@ -418,6 +418,26 @@ class SimulationReviewTests(unittest.TestCase):
         replay, = project["simulation_pools"]
         self.assertEqual(["Polaris"], replay["machines"])
 
+    def test_simulation_machine_falls_back_to_one_project_pool(self):
+        with LiteRepository(self.database) as repo:
+            for uid, metadata in (("first", {"target_machine": "FLUX.pppl.gov", "machine": "device"}),
+                                  ("second", {"ssh_host": "user@login.example.org"})):
+                repo.upsert_entity(uid=uid, type="simulation_pool", name=uid, metadata=metadata)
+                repo.add_relation(source_uid=uid, relation_type="member_of", target_uid="project")
+            for uid in ("failed", "success", "stale"):
+                repo.add_relation(source_uid=uid, relation_type="member_of", target_uid="first")
+            repo.add_relation(source_uid="success", relation_type="member_of", target_uid="second")
+            for key in ("parent_pool_uid", "pool_uid"):
+                repo.upsert_entity(uid=key, type="simulation", name=key, metadata={key: "second"})
+                repo.add_relation(source_uid=key, relation_type="member_of", target_uid="project")
+        project, = local_snapshot(self.now, self.config)["projects"]
+        details = {item["uid"]: item["details"] for item in project["simulations"]}
+        self.assertEqual((details["failed"]["machine_id"], details["failed"]["machine"]), ("flux", "Flux"))
+        self.assertEqual(details["stale"]["machine_id"], "polaris")
+        self.assertIsNone(details["success"]["machine_id"])
+        for key in ("parent_pool_uid", "pool_uid"):
+            self.assertEqual(details[key]["machine_id"], "login.example.org")
+
     def test_pool_dismissal_rejects_a_membership_change_atomically(self):
         self.make_shared_pool()
         project, _ = self.snapshot()

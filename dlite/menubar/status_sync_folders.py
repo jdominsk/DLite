@@ -1,4 +1,4 @@
-"""Collect read-only Perlmutter observations for exact simulation directories."""
+"""Collect read-only Slurm observations for exact simulation directories."""
 
 from __future__ import annotations
 
@@ -53,13 +53,16 @@ def _stamp(value):
     return value.isoformat(timespec="seconds")
 
 
-def _read_queue(directories):
+def _read_queue(directories, job_ids=None):
     """Read jobs once, then only retain exact work directories of interest."""
-    if not directories:
+    if not directories or (job_ids is not None and not job_ids):
         return {}
+    command = ["squeue", "--noheader", "--array", "--states=all", f"--user={os.getuid()}", "--format=%i|%T|%V|%S|%Z"]
+    if job_ids is not None:
+        command.append("--jobs=" + ",".join(sorted(job_ids)))
     try:
         result = subprocess.run(
-            ["squeue", "--noheader", "--array", "--states=all", f"--user={os.getuid()}", "--format=%i|%T|%V|%S|%Z"],
+            command,
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8, check=False,
             env={**os.environ, "LC_ALL": "C", "TZ": "UTC", "SLURM_TIME_FORMAT": "standard"},
         )
@@ -76,7 +79,7 @@ def _read_queue(directories):
         if not JOB_ID.fullmatch(job_id) or not work_dir.startswith("/"):
             continue
         directory = os.path.normpath(work_dir)
-        if directory in directories:
+        if directory in directories and (job_ids is None or job_id in job_ids):
             matches[directory].append((job_id, state, submitted, started))
     return matches
 
@@ -328,14 +331,19 @@ def _log_accounting_candidate(case, directory, run_dir):
     return run_dir, directory, claimed_at, stdout_at, stdout, stderr, stdout_file, stderr_file
 
 
-def _read_log_accounting(start, end, path_pairs, timeout):
+def _read_log_accounting(start, end, path_pairs, timeout, job_ids=None):
     """Query only the invoking user's accounting in the bounded attempt window."""
+    command = ["sacct", "--noheader", "--parsable2", f"--user={os.getuid()}",
+               f"--starttime={start.strftime('%Y-%m-%dT%H:%M:%S')}",
+               f"--endtime={end.strftime('%Y-%m-%dT%H:%M:%S')}",
+               "--format=JobIDRaw,State,Start,End,StdOut%4096,StdErr%4096"]
+    if job_ids is not None:
+        if not job_ids:
+            return {}
+        command.append("--jobs=" + ",".join(sorted(job_ids)))
     try:
         result = subprocess.run(
-            ["sacct", "--noheader", "--parsable2", f"--user={os.getuid()}",
-             f"--starttime={start.strftime('%Y-%m-%dT%H:%M:%S')}",
-             f"--endtime={end.strftime('%Y-%m-%dT%H:%M:%S')}",
-             "--format=JobIDRaw,State,Start,End,StdOut%4096,StdErr%4096"],
+            command,
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, check=False,
             env={**os.environ, "LC_ALL": "C", "TZ": "UTC", "SLURM_TIME_FORMAT": "standard"},
         )
@@ -355,11 +363,13 @@ def _read_log_accounting(start, end, path_pairs, timeout):
     return matches
 
 
-def _accounted_log_stops(candidates):
+def _accounted_log_stops(candidates, scoped_jobs=None):
     # Cases launched together share one query. Keep a fixed budget for older,
     # separate attempts so they do not stall checks for the entire project.
     windows = defaultdict(list)
     for item in candidates:
+        if scoped_jobs is not None and item[0] not in scoped_jobs:
+            continue
         claim = item[2]
         window = claim.replace(minute=claim.minute // 15 * 15, second=0, microsecond=0)
         windows[window].append(item)
@@ -372,12 +382,15 @@ def _accounted_log_stops(candidates):
         group = windows[window]
         start = min(item[2] for item in group) - ACCOUNTING_MARGIN
         end = max(item[3] for item in group) + ACCOUNTING_MARGIN
-        accounting = _read_log_accounting(start, end, {(item[4], item[5]) for item in group}, timeout)
+        job_ids = {scoped_jobs[item[0]] for item in group} if scoped_jobs is not None else None
+        accounting = _read_log_accounting(start, end, {(item[4], item[5]) for item in group}, timeout, job_ids)
         for run_dir, directory, claim, stdout_at, stdout, stderr, stdout_file, stderr_file in group:
             records = [item for item in accounting.get((stdout, stderr), []) if not item[2] or item[2] >= claim]
             if len(records) != 1:
                 continue
             step, state, started_at, ended_at = records[0]
+            if scoped_jobs is not None and scoped_jobs[run_dir] not in {step, step.partition(".")[0]}:
+                continue
             if (state not in INTERRUPTED_STEP_STATES or not started_at or not ended_at
                     or not claim <= started_at <= claim + ACCOUNTING_MARGIN
                     or not started_at <= stdout_at <= ended_at + LOG_MTIME_MARGIN
@@ -399,7 +412,7 @@ def _accounted_log_stops(candidates):
     return [item for item in observations if ids[item["job_id"]] == 1]
 
 
-def collect_folder_status(cases):
+def collect_folder_status(cases, scoped=False):
     """Return compact observations and counts, with no remote writes."""
     eligible = []
     for case in cases:
@@ -420,8 +433,19 @@ def collect_folder_status(cases):
     for case, run_dir, directory in eligible:
         aliases[directory].add(run_dir)
         identities[directory, case.get("case_id")] += 1
-    queue = _read_queue({run_dir for case, run_dir, directory in eligible if case.get("case_id") is None
-                         and len(aliases[directory]) == 1 and identities[directory, None] == 1})
+    directories = {run_dir for case, run_dir, directory in eligible if case.get("case_id") is None
+                   and len(aliases[directory]) == 1 and identities[directory, None] == 1}
+    scoped_jobs = None
+    job_ids = None
+    if scoped:
+        # An empty selection of scheduler IDs still permits exact registered logs.
+        scoped_jobs = {}
+        for case, run_dir, _ in eligible:
+            job_id = str(case.get("job_id"))
+            if run_dir in directories and (JOB_ID.fullmatch(job_id) or STEP_ID.fullmatch(job_id)):
+                scoped_jobs[run_dir] = job_id
+        job_ids = {job_id for job_id in scoped_jobs.values() if JOB_ID.fullmatch(job_id)}
+    queue = _read_queue(directories, job_ids)
     observations, steps_to_check = [], []
     log_steps_to_check = []
     for case, run_dir, directory in eligible:
@@ -459,5 +483,5 @@ def collect_folder_status(cases):
                 observation["case_id"] = case_id
             observations.append(observation)
     observations.extend(_accounted_shared_stops(steps_to_check))
-    observations.extend(_accounted_log_stops(log_steps_to_check))
+    observations.extend(_accounted_log_stops(log_steps_to_check, scoped_jobs))
     return {"observations": observations, "checked": len(cases), "skipped": len(cases) - len(observations)}

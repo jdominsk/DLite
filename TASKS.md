@@ -274,9 +274,9 @@ This file is the prioritized engineering backlog and working upgrade log for the
   rows show their backing database size and identify shared databases.
   The Developer app builds, and a snapshot fixture covers shared files,
   an active SQLite write-ahead log, and a missing database.
-- [x] **Fetch remote quotas from the dashboard Refresh button.** A manual
-  refresh reloads the catalog and checks each supported machine shown in
-  Storage. The Developer app builds with the updated action.
+- [x] **Fetch remote quotas from the dashboard Refresh button.** Outside
+  simulation lists a manual refresh reloads the catalog and checks each
+  supported machine shown in Storage. The Developer app builds with the updated action.
 - [x] **Refresh storage quotas from each machine card.** Reuse authenticated
   SSH when available, offer a Terminal connection when sign-in is needed, and
   retain the last successful quota reading with its scope and timestamp.
@@ -287,6 +287,16 @@ This file is the prioritized engineering backlog and working upgrade log for the
   Show both controls on collapsed cards and let them expand independently.
 
 ### Datamak Lite campaign status sync
+
+- [x] **Refresh the simulations matching the dashboard filters.** Use the
+  same run IDs for the list and the remote request. Group them by project,
+  local database and execution site. Use registered SSH destinations and
+  pool, Slurm, PBS or log evidence. Keep hourly polling separate.
+- [x] **Refresh one simulation from its details.** Check selected cases
+  first. Only add eligible neighbors in the same small, quick pool read.
+  The Swift type check and 68 targeted offline tests passed, including
+  filtered requests, dynamic hosts, ambiguous identities, size and time
+  limits, and separate feedback for the selected simulation.
 
 - [x] **Reload the dashboard as batch status checks save results.** A local
   fixture verified that individual checks and each batch check that records an

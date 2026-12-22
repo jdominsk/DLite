@@ -13,18 +13,22 @@ import sys
 
 from dlite.adapters.codex_usage import codex_usage
 from dlite.core.agent_usage import set_usage_enabled, usage_report
-from dlite.core.run_evidence import object_json, run_presentation
 
 if __package__:
+    from .snapshot import machine_name
     from .remote_quota import CONNECT_OPTIONS, HOSTS, SSH_OPTIONS, connection_error, connection_options, connection_status
     from .run_review import save_pool_review, save_run_review
     from .status_sync_apply import apply_status_sync, preview_status_sync
-    from .status_sync_plan import STATUS_SOURCES, resolve_plan
+    from .status_sync_plan import STATUS_SOURCES, poll_eligible, resolve_plan
 else:
+    from snapshot import machine_name
     from remote_quota import CONNECT_OPTIONS, HOSTS, SSH_OPTIONS, connection_error, connection_options, connection_status
     from run_review import save_pool_review, save_run_review
     from status_sync_apply import apply_status_sync, preview_status_sync
-    from status_sync_plan import STATUS_SOURCES, resolve_plan
+    from status_sync_plan import STATUS_SOURCES, poll_eligible, resolve_plan
+
+
+SMALL_POOL_BYTES = 8 * 1024 * 1024
 
 
 def unavailable(message, **details):
@@ -34,12 +38,7 @@ def unavailable(message, **details):
 def automatic_plan(plan):
     """Filter after resolving identities so a hidden duplicate stays ambiguous."""
     def eligible(case):
-        state, decision = run_presentation(case.status, object_json(case.metadata_json))
-        status = case.status.strip().casefold()
-        return not decision and (
-            state in {"running", "pending"} or status == "prepared"
-            or (plan.source == "database" and status == "interrupted")
-        )
+        return poll_eligible(case, plan.source)
 
     pools = []
     for pool in plan.pools:
@@ -53,20 +52,20 @@ def automatic_plan(plan):
 
 def read_remote(plan):
     """Fetch read-only, scoped observations before applying transition rules."""
-    polaris = plan.source == "polaris"
+    pbs_jobs = plan.source in {"polaris", "pbs"}
     folders = plan.source == "folders"
-    machine = "polaris" if polaris else "perlmutter"
-    label = "Polaris" if polaris else "Perlmutter"
-    host = HOSTS[machine]
+    machine = plan.machine
+    label = machine_name(machine)
+    host = plan.host or HOSTS.get(machine, machine)
     # Only the standard library is needed. Prefer the user's login Python,
     # with the existing GX installation as a fallback for older login nodes.
-    command = "exec /usr/bin/python3 -B -" if polaris else (
+    command = "exec /usr/bin/python3 -B -" if pbs_jobs else (
         'for py in python3 python3.13 python3.12 python3.11 python3.10 python3.9 '
         '"$HOME/.conda/envs/gxenv/bin/python"; do '
         '"$py" -IB -c "import sqlite3,sys; sys.exit(sys.version_info < (3, 9))" 2>/dev/null '
         '&& exec "$py" -IB -; done; exit 127'
     )
-    if polaris:
+    if pbs_jobs:
         reader_name, collector = "status_sync_polaris.py", "collect_status"
         targets = [case.job_id for case in plan.pbs_jobs]
     elif folders:
@@ -81,13 +80,22 @@ def read_remote(plan):
         reader_name, collector = "status_sync_remote.py", "collect_status"
         targets = [
             {"path": pool.path, "marker_uid": pool.marker_uid, "project_uid": plan.project_uid,
+             **({"max_extra_db_bytes": SMALL_POOL_BYTES, "required_count": pool.required_count}
+                if plan.run_uids is not None else {}),
              "cases": [{"case_id": case.case_id, "run_dir": case.run_dir, "input_path": case.input_path}
                        for case in pool.cases]}
             for pool in plan.pools
         ]
     reader = Path(__file__).with_name(reader_name).read_text(encoding="utf-8")
+    options = ""
+    if folders and plan.run_uids is not None:
+        options = ", scoped=True"
+    if plan.pools and plan.pbs:
+        reader += "\ncollect_pool_status = collect_status\n"
+        reader += Path(__file__).with_name("status_sync_polaris.py").read_text(encoding="utf-8")
+        collector, options = "collect_pool_status", ", pbs_reader=collect_status"
     payload = repr(json.dumps(targets, ensure_ascii=True))
-    program = f"{reader}\n\nimport json\nprint(json.dumps({collector}(json.loads({payload}))))\n"
+    program = f"{reader}\n\nimport json\nprint(json.dumps({collector}(json.loads({payload}){options})))\n"
     ssh_options = [option for option in SSH_OPTIONS if option != "-n"]
     # Reuse the quota connection and stream the helper to the login node.
     try:
@@ -101,8 +109,8 @@ def read_remote(plan):
     if result.returncode == 255:
         state, message = connection_error(machine, result.stderr)
         if state == "connect_required":
-            connection_message = f"Connect to {label} in Terminal and retry."
-            if not polaris:
+            connection_message = f"Connect to {host} in Terminal and retry."
+            if machine == "perlmutter":
                 connection_message += " Renew your NERSC SSH certificate with sshproxy if needed."
             return {
                 "state": state, "message": connection_message,
@@ -110,11 +118,11 @@ def read_remote(plan):
             }
         return unavailable(message)
     if result.returncode in {126, 127}:
-        if polaris:
-            return unavailable("Polaris status sync needs /usr/bin/python3 on the login node.")
-        return unavailable("Perlmutter status checks need Python 3.9 or newer with SQLite on the login node.")
+        if pbs_jobs:
+            return unavailable(f"{label} status sync needs /usr/bin/python3 on the login node.")
+        return unavailable(f"{label} status checks need Python 3.9 or newer with SQLite on the login node.")
     if result.returncode != 0:
-        target = "registered PBS jobs" if polaris else "simulation folders" if folders else "registered pools"
+        target = "registered PBS jobs" if pbs_jobs else "simulation folders" if folders else "registered pools"
         return unavailable(f"The {label} login node could not check the {target}.")
     try:
         response = json.loads(result.stdout)
@@ -123,19 +131,25 @@ def read_remote(plan):
         skipped = response["skipped"]
         reported = response.get("reported_active", []) if plan.source == "database" else []
         unreadable = response["unreadable_pools"] if plan.source == "database" else 0
+        pool_counts = response.get("pool_counts", [checked] if len(plan.pools) == 1 else [])
         if (
             not isinstance(observations, list) or any(not isinstance(row, dict) for row in observations)
             or any(type(count) is not int or count < 0 for count in (checked, skipped, unreadable))
             or not isinstance(reported, list) or len(reported) > skipped
             or any(not isinstance(row, dict) for row in reported)
             or checked != len(observations) + skipped
-            or ((folders or polaris) and checked != len(targets))
+            or ((folders or pbs_jobs) and checked != len(targets))
+            or (plan.run_uids is not None and plan.pools and (
+                not isinstance(pool_counts, list) or len(pool_counts) != len(plan.pools)
+                or any(type(n) is not int or not pool.required_count <= n <= len(pool.cases)
+                       for pool, n in zip(plan.pools, pool_counts))
+                or sum(pool_counts) != checked))
         ):
             raise ValueError("Invalid remote response")
     except (KeyError, TypeError, ValueError):
         return unavailable(f"{label} returned an unreadable run status response.")
     return {"observations": observations, "checked": checked, "skipped": skipped,
-            "reported_active": reported, "unreadable_pools": unreadable}
+            "reported_active": reported, "unreadable_pools": unreadable, "pool_counts": pool_counts}
 
 
 def check(plan):
@@ -144,11 +158,15 @@ def check(plan):
         return response
     observations, reported = response["observations"], response["reported_active"]
     checked, skipped, unreadable = response["checked"], response["skipped"], response["unreadable_pools"]
+    if plan.run_uids is not None and plan.pools:
+        # Each selected database has its own time and size budget.
+        plan = replace(plan, pools=tuple(replace(pool, cases=pool.cases[:n])
+                                        for pool, n in zip(plan.pools, response["pool_counts"])))
     preview = preview_status_sync(plan, observations, checked=checked, skipped=skipped, reported_active=reported)
     if unreadable:
         preview["unreadable_pools"] = unreadable
         preview["message"] += f" Could not read {unreadable} recorded pool database(s)."
-    if plan.source == "polaris" and skipped:
+    if plan.source in {"polaris", "pbs"} and skipped:
         preview["pbs_unresolved"] = skipped
         preview["message"] += " PBS could not verify some recorded job IDs."
     return preview
@@ -167,10 +185,72 @@ def refresh(plan, *, config_dir=None):
         message += f" Could not read {unreadable} recorded pool database(s)."
     if result.get("pbs_unresolved"):
         message += " PBS could not verify some recorded job IDs."
+    if plan.run_uid is not None:
+        selected = saved.get("selected_status")
+        if selected is not None:
+            message = f"Verified status · {selected}"
+        elif any(item["uid"] == plan.run_uid for item in result["reported_active"]):
+            message = "The worker reported activity for this run without scheduler confirmation."
+            saved["state"] = "unverified"
+        else:
+            message = "No fresh status could be saved for this simulation."
+            saved["state"] = "unavailable"
+        others = saved["recorded"] - int(selected is not None)
+        if others:
+            noun = "simulation" if others == 1 else "simulations"
+            message += f" · Refreshed {others} other {noun} in the same pool."
     return {
         **result, **saved, "message": message, "skipped": skipped,
         **({"unverified": skipped} if plan.source != "database" else {}),
     }
+
+
+def refresh_selection(args, payload):
+    """Resolve a frozen dashboard selection once per project, database and machine."""
+    single = args.action == "refresh-run"
+    if not isinstance(payload, dict):
+        raise ValueError("Select simulations from the current project catalog.")
+    uids = [payload.get("run_uid")] if single else payload.get("run_uids")
+    machine = payload.get("machine")
+    database = payload.get("database_path")
+    if (not isinstance(uids, list) or not uids
+            or not all(isinstance(uid, str) and uid.strip() for uid in uids)
+            or not isinstance(database, str) or not database.strip()
+            or ((not single or machine is not None) and (not isinstance(machine, str) or not machine))):
+        raise ValueError("Select simulations from the current project catalog.")
+    plan = resolve_plan(args.project_uid, args.config_dir, run_uid=uids[0] if len(uids) == 1 else None,
+                        run_uids=frozenset(uids), machine=machine)
+    if Path(database).expanduser().resolve() != plan.database:
+        raise ValueError("The project database changed. Reload the catalog before checking simulations.")
+    parts = plan.parts()
+    if not parts:
+        return unavailable(f"No unique pool case, job ID or recorded log could be checked on {machine_name(plan.machine)}.",
+                           source="selection", checked=0, skipped=plan.skipped)
+    results = []
+    for part in parts:
+        result = refresh(part, config_dir=args.config_dir)
+        results.append(result)
+        if result["state"] == "connect_required" or "checked" not in result:
+            # Retrying another reader on this same host would repeat a failed login.
+            break
+    source = "selection"
+    if len(parts) == 1 and not plan.host:
+        if ((plan.machine == "perlmutter" and parts[0].source in {"database", "folders"})
+                or (plan.machine == "polaris" and parts[0].source == "polaris")):
+            source = parts[0].source
+    if len(results) == 1:
+        result = results[0]
+    else:
+        result = {key: sum(item.get(key, 0) for item in results)
+                  for key in ("recorded", "applied", "checked", "skipped", "unreadable_pools")}
+        for key in ("changes", "reported_active"):
+            result[key] = [row for item in results for row in item.get(key, [])]
+        result["state"] = "applied" if result["recorded"] else results[-1]["state"]
+        result["message"] = " ".join(dict.fromkeys(item["message"] for item in results))
+    if plan.skipped:
+        result["skipped"] = result.get("skipped", 0) + plan.skipped
+        result["message"] += f" Skipped {plan.skipped} without a unique remote source."
+    return {**result, "source": source}
 
 
 def run(args):
@@ -210,6 +290,10 @@ def run(args):
                 raise ValueError("Select a simulation or a pool to review.")
             save_run_review(args.project_uid, run_uid, **options, config_dir=args.config_dir)
             return {"state": "applied", "message": "Simulation review saved."}
+        if args.action in {"refresh-run", "refresh-selection"}:
+            return refresh_selection(args, json.load(sys.stdin))
+        if source == "selection":
+            raise ValueError("A simulation selection is required.")
         if args.action == "connection":
             return connection_status("polaris" if source == "polaris" else "perlmutter")
         if args.action in {"check", "refresh", "poll"}:
@@ -260,8 +344,8 @@ def main():
     parser.add_argument("--project-uid", "--campaign-uid")
     parser.add_argument("--config-dir", type=Path)
     global_actions = ("connection", "agent-usage", "set-agent-usage", "set-codex-usage")
-    parser.add_argument("action", choices=(*global_actions, "check", "refresh", "poll", "apply", "review"))
-    parser.add_argument("--source", choices=STATUS_SOURCES, default="database")
+    parser.add_argument("action", choices=(*global_actions, "check", "refresh", "refresh-run", "refresh-selection", "poll", "apply", "review"))
+    parser.add_argument("--source", choices=(*STATUS_SOURCES, "selection"), default="database")
     args = parser.parse_args()
     if args.action not in global_actions and not args.project_uid:
         parser.error("--project-uid is required for status checks and updates")

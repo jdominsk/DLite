@@ -56,7 +56,7 @@ def _project_runs(repo: LiteRepository, project_uid: str, source: str) -> dict[s
     ).fetchone()
     if project is None:
         return {}
-    types = PBS_ENTITY_TYPES if source == "polaris" else RUN_TYPES
+    types = PBS_ENTITY_TYPES if source in {"polaris", "pbs"} else RUN_TYPES
     return {
         row["uid"]: row for row in repo.list_entities(project_uid=project_uid)
         if row["type"] in types
@@ -80,7 +80,7 @@ def _remote_run_dir(value: Any, pool_path: str) -> str | None:
 def _scoped_matches(
     plan: StatusSyncPlan, observations: list[dict[str, Any] | None],
 ) -> dict[str, tuple[CaseSync, dict[str, Any]]]:
-    if plan.source == "polaris":
+    if plan.source in {"polaris", "pbs"}:
         by_job_id = {case.job_id: case for case in plan.pbs_jobs}
         pbs_matches = defaultdict(list)
         for remote in observations:
@@ -91,7 +91,7 @@ def _scoped_matches(
             if (case is None or not isinstance(state, str) or not isinstance(status, str)
                     or status not in PBS_STATES.get(state, ())):
                 continue
-            evidence = {**remote, "source": "polaris", "run_dir": case.run_dir, "evidence": f"PBS job {job_id}"}
+            evidence = {**remote, "source": plan.source, "run_dir": case.run_dir, "evidence": f"PBS job {job_id}"}
             pbs_matches[case.uid].append((case, evidence))
         return {uid: items[0] for uid, items in pbs_matches.items() if len(items) == 1}
 
@@ -230,7 +230,7 @@ def _effective_observation(
         catalog_at = utc_stamp(row["updated_at"], sqlite=True)
         local_at = latest([last_confirmed, catalog_at])
         transition_at = status_at
-        if remote.get("source") == "polaris":
+        if remote.get("source") in {"polaris", "pbs"}:
             if status in {"PENDING", "RUNNING"}:
                 # Live state of the exact PBS ID is current even after requeue.
                 transition_at = observed_at
@@ -274,7 +274,7 @@ def _effective_observation(
     if remote.get("status_time_source") == "updated_at":
         evidence["status_time_source"] = "updated_at"
     if status in {"SUCCESS", "INTERRUPTED", "CRASHED"}:
-        if remote.get("source") == "polaris" or remote.get("evidence_kind") == "slurm_log_paths":
+        if remote.get("source") in {"polaris", "pbs"} or remote.get("evidence_kind") == "slurm_log_paths":
             finished_at = finished_at or status_at
         evidence["finished_at"] = finished_at
         if type(remote.get("exit_code")) is int:
@@ -284,7 +284,7 @@ def _effective_observation(
             evidence["stop_reason"] = reason.strip()
         elif job_state in STOPPED_STEP_STATES:
             evidence["stop_reason"] = job_state
-    elif status == "RUNNING" and (remote.get("source") == "polaris"
+    elif status == "RUNNING" and (remote.get("source") in {"polaris", "pbs"}
                                   or remote.get("evidence") == "Slurm working directory"):
         evidence["started_at"] = started_at or status_at
     # A worker status timestamp can date a checkpoint, but the time of this
@@ -400,11 +400,17 @@ def apply_status_sync(
     now = datetime.now(timezone.utc)
     changes = []
     recorded = 0
+    selected_status = None
     # Open an existing file only. Hold the write lock while checking project
     # membership and comparing each row with its original preview.
     with _WritableRepository(plan.database) as repo, repo.conn as conn:
         conn.execute("BEGIN IMMEDIATE")
-        current_plan = resolve_plan(plan.project_uid, config_dir, repository=repo, source=plan.source)
+        current = resolve_plan(plan.project_uid, config_dir, repository=repo, source=plan.source,
+                               run_uid=plan.run_uid, run_uids=plan.run_uids,
+                               machine=plan.machine if plan.run_uids is not None else None)
+        current_plan = next((part for part in current.parts() if part.source == plan.source), None)
+        if current_plan is None or (current_plan.host, current_plan.pbs) != (plan.host, plan.pbs):
+            raise ValueError("The simulation's remote status source changed. Refresh again.")
         matches = _scoped_matches(current_plan, observations)
         rows = _project_runs(repo, plan.project_uid, plan.source)
         for item in records:
@@ -445,6 +451,8 @@ def apply_status_sync(
                 last = prior.get("job_id") or prior.get("last_job_id")
                 if last:
                     evidence["last_job_id"] = last
+            if plan.run_uids is not None:
+                evidence["machine"] = plan.machine
             update = {STATUS_SYNC_OBSERVATION: {**evidence, "local_status": status}}
             if row["type"] in RUN_TYPES:
                 update.update({key: evidence[key] for key in ("attempt_id", "started_at", *PROGRESS_FIELDS)
@@ -461,6 +469,8 @@ def apply_status_sync(
             )
             if status != row["status"]:
                 changes.append(_change(row, status, evidence))
+            if uid == plan.run_uid:
+                selected_status = status
             recorded += 1
 
     return {
@@ -469,6 +479,7 @@ def apply_status_sync(
         "message": "Verified statuses saved to DLite." if recorded else "The local records changed during the check. Check again.",
         "applied": len(changes),
         "recorded": recorded,
+        **({"selected_status": selected_status} if plan.run_uid is not None else {}),
         "skipped": len(records) - recorded,
         "changes": changes,
     }

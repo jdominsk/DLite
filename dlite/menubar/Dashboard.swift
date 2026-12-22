@@ -201,7 +201,8 @@ struct SimulationEntry: Identifiable {
     let sortDate: Date?
 
     var code: String { run.kind ?? "Unspecified" }
-    var machine: String { run.details?.machine ?? "Unspecified" }
+    var machineID: String { run.remoteMachine ?? "" }
+    var machine: String { run.details?.machine ?? run.remoteMachine ?? "Unspecified" }
 
     init(id: SimulationKey, project: ProjectSnapshot, run: ProjectSimulation) {
         self.id = id
@@ -228,7 +229,7 @@ struct SimulationFeedFilters {
     }
 
     func includes(_ entry: SimulationEntry, calendar: Calendar = .current) -> Bool {
-        guard codes?.contains(entry.code) ?? true, machines?.contains(entry.machine) ?? true else { return false }
+        guard codes?.contains(entry.code) ?? true, machines?.contains(entry.machineID) ?? true else { return false }
         guard useDateRange else { return true }
         let start = calendar.startOfDay(for: dateFrom)
         let lastDay = calendar.startOfDay(for: dateThrough)
@@ -368,6 +369,7 @@ struct ProjectSnapshot: Decodable, Equatable, Identifiable {
         case .database: supportsStatusSync
         case .folders: supportsFolderStatusVerification
         case .polaris: supportsPolarisStatusSync
+        case .selection: false // A selection always needs explicit run IDs.
         }
     }
 
@@ -416,6 +418,10 @@ struct ProjectSimulation: Decodable, Equatable, Identifiable {
 
     var id: String { uid }
     var isFinished: Bool { state == "completed" && disposition == nil }
+    var remoteMachine: String? {
+        guard let host = details?.machineId ?? details?.machine, !host.isEmpty else { return nil }
+        return host.lowercased()
+    }
     var awaitsRemoteCheck: Bool {
         state == "running" || state == "pending" || status.lowercased() == "prepared"
     }
@@ -476,6 +482,7 @@ struct RecordedAttempt: Decodable, Equatable {
 struct ProjectSimulationDetails: Decodable, Equatable {
     let attempts: [RecordedAttempt]?
     let machine: String?
+    let machineId: String?
     let runPath: String?
     let updatedAt: String?
     let activityAt: String?
@@ -611,6 +618,17 @@ struct Dashboard: View {
     private enum Tab: String, CaseIterable {
         case projects = "Projects", simulations = "Simulations", storage = "Storage"
     }
+    private struct SimulationSelection {
+        let feed: [SimulationEntry]
+        let matching: [SimulationEntry]
+        let targets: [StatusSyncTarget]
+    }
+    private struct ProjectSimulationSelection {
+        let types: [String]
+        let selectedKind: String?
+        let matching: [ProjectSimulation]
+        let targets: [StatusSyncTarget]
+    }
     private enum Detail: Hashable {
         case project(String), projectObjects(String, String), machine(String), archiveQueue, remoteSync
     }
@@ -690,8 +708,10 @@ struct Dashboard: View {
     }
 
     var body: some View {
+        let selection = tab == .simulations ? snapshot.map(filteredSimulations) : nil
+        let projectSelection = visibleProjectSimulations
         VStack(spacing: 0) {
-            header
+            header(targets: projectSelection?.targets ?? selection?.targets ?? [])
             if let error = statusSync.reviewError {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.caption)
@@ -722,7 +742,7 @@ struct Dashboard: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
                 }
-                if tab == .simulations, let batch = statusSync.batch {
+                if let batch = statusSync.batch, tab == .simulations || isProjectBatch(batch) {
                     remoteSyncSummary(batch)
                 }
                 if let detail {
@@ -740,7 +760,7 @@ struct Dashboard: View {
                             .buttonStyle(.plain)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(accent)
-                            detailContent(detail, in: snapshot)
+                            detailContent(detail, in: snapshot, projectSelection: projectSelection)
                         }
                         .padding(.horizontal, 20)
                         .padding(.vertical, 12)
@@ -751,7 +771,8 @@ struct Dashboard: View {
                         VStack(alignment: .leading, spacing: 15) {
                             switch tab {
                             case .projects: projectsView(snapshot)
-                            case .simulations: simulationsView(snapshot)
+                            case .simulations:
+                                if let selection { simulationsView(snapshot, selection: selection) }
                             case .storage: storageView(snapshot)
                             }
                         }
@@ -811,8 +832,20 @@ struct Dashboard: View {
         }
     }
 
-    private var header: some View {
-        let refreshLabel = isDemo ? "Refresh local records" : "Refresh local records and remote quotas"
+    private var simulationProjectUID: String? {
+        if case .projectObjects(let uid, "Simulations") = detail { return uid }
+        return nil
+    }
+
+    private func isProjectBatch(_ batch: StatusSyncBatch) -> Bool {
+        guard let uid = simulationProjectUID else { return false }
+        return batch.targets.allSatisfy { $0.projectUID == uid && $0.selection != nil }
+    }
+
+    private func header(targets: [StatusSyncTarget]) -> some View {
+        let checkSimulations = (tab == .simulations || simulationProjectUID != nil) && !isDemo
+        let refreshLabel = checkSimulations ? selectionHelp(targets) :
+            (isDemo ? "Refresh local records" : "Refresh local records and remote quotas")
         return HStack(spacing: 11) {
             ZStack {
                 RoundedRectangle(cornerRadius: 11)
@@ -844,19 +877,26 @@ struct Dashboard: View {
                 .font(.system(size: 11))
             }
             Spacer()
-            if isRefreshing {
+            if isRefreshing || (checkSimulations && statusSync.batch?.isRunning == true) {
                 ProgressView()
                     .controlSize(.small)
                     .frame(width: 30, height: 30)
                     .accessibilityLabel("Refreshing")
             } else {
-                Button(action: onRefresh) {
+                Button {
+                    if checkSimulations {
+                        statusSync.refreshAll(targets)
+                    } else {
+                        onRefresh()
+                    }
+                } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 15, weight: .medium))
                         .frame(width: 30, height: 30)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .disabled(checkSimulations && selectionDisabled(targets))
                 .help(refreshLabel)
                 .accessibilityLabel(refreshLabel)
                 .keyboardShortcut("r", modifiers: .command)
@@ -875,17 +915,26 @@ struct Dashboard: View {
         return "\(label) · \(partial ? "at least " : "")\(bytes(size))"
     }
 
-    private var remoteSyncButton: some View {
-        let targets = snapshot?.statusSyncTargets() ?? []
+    private func selectionDisabled(_ targets: [StatusSyncTarget]) -> Bool {
+        targets.isEmpty || statusSync.batch?.isRunning == true || !statusSync.operations.isEmpty || statusSync.isSavingReview
+    }
+
+    private func selectionHelp(_ targets: [StatusSyncTarget]) -> String {
+        let count = targets.reduce(0) { $0 + ($1.selection?.runUids.count ?? 0) }
+        if count == 0 { return "No matching simulations have a recorded remote machine." }
+        let matches = count == 1 ? "1 matching simulation" : "\(count.formatted()) matching simulations"
+        return "Check \(matches). Eligible runs in the same small pool database may also refresh."
+    }
+
+    private func remoteSyncButton(_ targets: [StatusSyncTarget]) -> some View {
         return Button {
             statusSync.refreshAll(targets)
         } label: {
             Label("Check now", systemImage: "arrow.clockwise")
         }
         .buttonStyle(.bordered)
-        .disabled(targets.isEmpty || statusSync.batch?.isRunning == true || !statusSync.operations.isEmpty)
-        .help(targets.isEmpty ? "No registered projects support remote status checks" :
-                "Check supported remote simulations now. The app also checks active runs every hour.")
+        .disabled(selectionDisabled(targets))
+        .help(selectionHelp(targets))
     }
 
     private func remoteSyncSummary(_ batch: StatusSyncBatch) -> some View {
@@ -1082,17 +1131,23 @@ struct Dashboard: View {
         }
     }
 
-    private func simulationsView(_ snapshot: Snapshot) -> some View {
+    private func filteredSimulations(_ snapshot: Snapshot) -> SimulationSelection {
         let feed = snapshot.simulationFeed
-        let projects = snapshot.projects.filter { !($0.simulations ?? []).isEmpty }
-        let projectChoices = projects.map { ChecklistChoice(id: $0.uid, name: $0.name) }.sorted(by: ChecklistChoice.byName)
-        let machines = Set(feed.map(\.machine)).map { ChecklistChoice(id: $0, name: $0) }.sorted(by: ChecklistChoice.byName)
         let scopedFeed = feedFilters.projects.map { snapshot.simulationFeed(in: $0) } ?? feed
         let matching = scopedFeed.filter {
             let flagged = feedFilter == .attention && workerReport($0.run, in: $0.project) != nil
             return (feedFilter.includes($0.run) || flagged) && feedFilters.includes($0)
         }
-        let grouped = snapshot.groupedSimulationFeed(matching, in: feedFilters.projects)
+        return SimulationSelection(feed: feed, matching: matching, targets: StatusSyncTarget.selected(matching))
+    }
+
+    private func simulationsView(_ snapshot: Snapshot, selection: SimulationSelection) -> some View {
+        let feed = selection.feed
+        let projects = snapshot.projects.filter { !($0.simulations ?? []).isEmpty }
+        let projectChoices = projects.map { ChecklistChoice(id: $0.uid, name: $0.name) }.sorted(by: ChecklistChoice.byName)
+        let hosts = Dictionary(feed.map { ($0.machineID, $0.machine) }, uniquingKeysWith: { first, _ in first })
+        let machines = hosts.map { ChecklistChoice(id: $0.key, name: $0.value) }.sorted(by: ChecklistChoice.byName)
+        let grouped = snapshot.groupedSimulationFeed(selection.matching, in: feedFilters.projects)
         let rows = recordSort.sorted(grouped, name: \.name, date: \.sortDate)
         let projectLabel = feedFilters.projects.map { "Projects (\($0.count.formatted()))" } ?? "Projects"
         let hpcLabel = feedFilters.machines.map { "HPC (\($0.count.formatted()))" } ?? "HPC"
@@ -1128,7 +1183,7 @@ struct Dashboard: View {
                     advancedFilters(feed)
                 }
                 Spacer(minLength: 0)
-                if !isDemo { remoteSyncButton.labelStyle(.iconOnly) }
+                if !isDemo { remoteSyncButton(selection.targets).labelStyle(.iconOnly) }
             }
             .controlSize(.small)
             if !newCompletions.isEmpty {
@@ -1257,7 +1312,14 @@ struct Dashboard: View {
         .frame(width: 320, height: 280)
     }
 
-    private func projectSimulations(_ simulations: [ProjectSimulation], project: ProjectSnapshot) -> some View {
+    private var visibleProjectSimulations: ProjectSimulationSelection? {
+        guard let uid = simulationProjectUID,
+              let project = snapshot?.projects.first(where: { $0.uid == uid }) else { return nil }
+        return filteredProjectSimulations(project)
+    }
+
+    private func filteredProjectSimulations(_ project: ProjectSnapshot) -> ProjectSimulationSelection {
+        let simulations = project.simulations ?? []
         let poolRecords = project.simulationPools ?? []
         let types = Set((simulations + poolRecords).map { $0.kind ?? "Unspecified" }).sorted()
         let selectedKind = simulationKind.flatMap { types.contains($0) ? $0 : nil }
@@ -1265,6 +1327,17 @@ struct Dashboard: View {
             (selectedKind == nil || ($0.kind ?? "Unspecified") == selectedKind) &&
                 (simulationFilter.includes($0) || (simulationFilter == .review && workerReport($0, in: project) != nil))
         }
+        let entries = matching.map { SimulationEntry(id: project.simulationKey($0.uid), project: project, run: $0) }
+        return ProjectSimulationSelection(types: types, selectedKind: selectedKind, matching: matching,
+                                          targets: StatusSyncTarget.selected(entries))
+    }
+
+    private func projectSimulations(_ selection: ProjectSimulationSelection, project: ProjectSnapshot) -> some View {
+        let simulations = project.simulations ?? []
+        let poolRecords = project.simulationPools ?? []
+        let types = selection.types
+        let selectedKind = selection.selectedKind
+        let matching = selection.matching
         let byUID = Dictionary(uniqueKeysWithValues: simulations.map { ($0.uid, $0) })
         let matchingUIDs = Set(matching.map(\.uid))
         let pools = project.poolGroups ?? []
@@ -1412,7 +1485,7 @@ struct Dashboard: View {
                 Text(location.isEmpty ? summary : "\(location) · \(summary)")
                     .font(.caption).foregroundStyle(newlyFinished ? .green : (needsReview ? amber : .secondary))
                 if reported {
-                    Text("Worker activity · Slurm unverified").font(.caption2).foregroundStyle(amber)
+                    Text("Worker activity · Scheduler unverified").font(.caption2).foregroundStyle(amber)
                 }
             }
             .multilineTextAlignment(.leading)
@@ -1502,6 +1575,9 @@ struct Dashboard: View {
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             .background(isNew ? Color.green.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
             if expanded {
+                if !isDemo, project.databasePath != nil {
+                    simulationStatusCheck(simulation, project: project, key: key)
+                }
                 if simulation.details?.relatedUids?.isEmpty == false {
                     relatedCatalog(simulation, in: project)
                     DisclosureGroup("Run details") { simulationDetails(simulation) }
@@ -1516,6 +1592,40 @@ struct Dashboard: View {
                 }
             }
         }
+    }
+
+    private func simulationStatusCheck(_ simulation: ProjectSimulation, project: ProjectSnapshot,
+                                       key: SimulationKey) -> some View {
+        let machine = simulation.remoteMachine
+        let check = statusSync.runChecks[project.uid]
+        let selected = check?.key == key
+        let busy = statusCheckRunning(project) || statusSync.isSavingReview
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    if let machine { statusSync.refreshRun(projectUID: project.uid, key: key, machine: machine) }
+                } label: {
+                    Label("Refresh status", systemImage: "arrow.clockwise")
+                }
+                .controlSize(.small)
+                .disabled(busy || machine == nil)
+                .help("Check this simulation. Eligible runs in the same small pool database may also refresh.")
+                .accessibilityLabel("Refresh status for \(simulation.name)")
+                if machine == nil {
+                    Text("No remote machine recorded.").foregroundStyle(.secondary)
+                } else if selected && check?.result == nil {
+                    ProgressView().controlSize(.small)
+                    Text("Checking \(simulation.details?.machine ?? machine ?? "remote status")…")
+                }
+            }
+            if selected, let result = check?.result {
+                statusSyncResult(result, projectUID: project.uid, source: result.source ?? .selection,
+                                 canConnect: !busy, run: key)
+            }
+        }
+        .font(.caption)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
     }
 
     private func simulationRow(_ simulation: ProjectSimulation, expanded: Bool,
@@ -1674,7 +1784,7 @@ struct Dashboard: View {
     }
 
     private func workerActivity(_ activity: PoolActivity) -> some View {
-        let values = ["Worker reports \(activity.status.lowercased())", "Slurm unverified",
+        let values = ["Worker reports \(activity.status.lowercased())", "Scheduler unverified",
                       activity.attemptId.map { "Attempt \($0)" },
                       activity.completedStep.map { "Step \($0.formatted())" },
                       displayDate(activity.observedAt, includeTime: true)]
@@ -1903,7 +2013,7 @@ struct Dashboard: View {
     }
 
     @ViewBuilder
-    private func detailContent(_ detail: Detail, in snapshot: Snapshot) -> some View {
+    private func detailContent(_ detail: Detail, in snapshot: Snapshot, projectSelection: ProjectSimulationSelection?) -> some View {
         switch detail {
         case .project(let uid):
             if let project = snapshot.projects.first(where: { $0.uid == uid }) {
@@ -1921,8 +2031,8 @@ struct Dashboard: View {
                     }
                     Text(project.name).font(.caption).foregroundStyle(.secondary)
                 }
-                if category == "Simulations" {
-                    projectSimulations(project.simulations ?? [], project: project)
+                if let projectSelection {
+                    projectSimulations(projectSelection, project: project)
                 } else {
                     catalogList((project.catalog ?? []).filter { $0.category == category })
                 }
@@ -1955,15 +2065,15 @@ struct Dashboard: View {
                 ForEach(recordSort.sorted(batch.targets, name: \.projectName, date: { _ in nil as String? })) { target in
                     if let result = batch.results[target.id] {
                         VStack(alignment: .leading, spacing: 8) {
-                            sectionTitle(target.projectName)
-                            statusSyncResult(result, projectUID: target.projectUID, source: target.source,
-                                             canConnect: !batch.isRunning)
+                            sectionTitle(target.title)
+                            statusSyncResult(result, projectUID: target.projectUID, source: result.source ?? target.source,
+                                             canConnect: !batch.isRunning, selectionID: target.selection == nil ? nil : target.id)
                         }
                         .padding(12)
                         .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
-                    } else if statusSync.operations[target.projectUID] == target.source {
+                    } else if batch.isRunning && batch.targets[batch.completed].id == target.id {
                         VStack(alignment: .leading, spacing: 8) {
-                            sectionTitle(target.projectName)
+                            sectionTitle(target.title)
                             HStack(spacing: 7) {
                                 ProgressView().controlSize(.small).accessibilityHidden(true)
                                 Text(target.source.progressLabel).font(.caption)
@@ -1981,12 +2091,22 @@ struct Dashboard: View {
 
     @ViewBuilder
     private func projectCheckMenu(_ project: ProjectSnapshot) -> some View {
-        let sources = StatusSyncSource.allCases.filter { project.supportsSyncSource($0) }
+        let selection = filteredProjectSimulations(project)
+        let filtered = simulationFilter != .all || selection.selectedKind != nil
+        let sources = StatusSyncSource.allCases.filter { !filtered && project.supportsSyncSource($0) }
+        let targets = selection.targets
         if statusSync.operations[project.uid] != nil {
             ProgressView().controlSize(.small).padding(.trailing, 11)
                 .accessibilityLabel("Checking project status")
-        } else if !sources.isEmpty {
+        } else if filtered || !sources.isEmpty || !targets.isEmpty {
             Menu {
+                if filtered || !targets.isEmpty {
+                    Button(filtered ? "Check matching simulations" : StatusSyncSource.selection.actionTitle) {
+                        statusSync.refreshAll(targets)
+                        detail = .remoteSync
+                    }
+                    .disabled(selectionDisabled(targets))
+                }
                 ForEach(sources, id: \.self) { source in
                     Button(source.actionTitle) {
                         statusSync.refresh(projectUID: project.uid, source: source)
@@ -2000,21 +2120,23 @@ struct Dashboard: View {
             .fixedSize()
             .controlSize(.small)
             .padding(.trailing, 10)
-            .disabled(statusCheckRunning(project))
-            .help("Check project status")
+            .disabled(statusCheckRunning(project) || (filtered && targets.isEmpty))
+            .help(filtered ? selectionHelp(targets) : "Check project status")
             .accessibilityLabel("Check status for \(project.name)")
         }
     }
 
     private func statusSyncResult(_ result: StatusSyncResult, projectUID: String, source: StatusSyncSource,
-                                  canConnect: Bool) -> some View {
+                                  canConnect: Bool, run: SimulationKey? = nil,
+                                  selectionID: StatusSyncTarget.ID? = nil) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(source.resultTitle).fontWeight(.medium)
                 Spacer(minLength: 0)
-                if result.state == "connect_required" {
+                if result.state == "connect_required", source != .selection {
                     Button("Connect…") {
-                        connectForStatusSync(projectUID: projectUID, source: source, result: result)
+                        connectForStatusSync(projectUID: projectUID, source: source, result: result, run: run,
+                                             selectionID: selectionID)
                     }
                     .disabled(!canConnect)
                     .help("Open Terminal to connect to \(source.machineName)")
@@ -2031,7 +2153,7 @@ struct Dashboard: View {
                     .textSelection(.enabled)
             }
             if let claims = result.reportedActive, !claims.isEmpty {
-                DisclosureGroup("\(claims.count) worker reports awaiting Slurm confirmation") {
+                DisclosureGroup("\(claims.count) worker reports awaiting scheduler confirmation") {
                     ForEach(claims) { claim in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(claim.name)
@@ -2076,14 +2198,16 @@ struct Dashboard: View {
         return counts.isEmpty ? nil : counts.joined(separator: " · ")
     }
 
-    private func connectForStatusSync(projectUID: String, source: StatusSyncSource, result: StatusSyncResult) {
-        guard let login = remoteQuotas.openLogin(machineID: source.machineID, sshHost: result.sshHost,
-                                                connectArgs: result.connectArgs) else { return }
+    private func connectForStatusSync(projectUID: String, source: StatusSyncSource, result: StatusSyncResult,
+                                      run: SimulationKey?, selectionID: StatusSyncTarget.ID?) {
+        guard source != .selection,
+              let login = remoteQuotas.openLogin(machineID: source.machineName.lowercased(),
+                                                 sshHost: result.sshHost, connectArgs: result.connectArgs) else { return }
         let message = login.opened
             ? "Finish signing in, then retry the check."
             : "Open Terminal and run \(login.command), then retry the check."
         statusSync.updateConnectionMessage(
-            projectUID: projectUID, source: source,
+            projectUID: projectUID, source: source, run: run, selectionID: selectionID,
             message: source == .polaris ? message : "\(message) Renew your NERSC SSH certificate with sshproxy if needed."
         )
     }

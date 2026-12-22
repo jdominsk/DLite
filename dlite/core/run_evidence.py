@@ -99,7 +99,7 @@ def machine_id(value: Any) -> str | None:
 
 
 def catalog_machine_id(value: Any) -> str | None:
-    """Identify a recorded host for display only, without resolving or contacting it."""
+    """Normalize a recorded machine identifier without resolving or contacting it."""
     if not isinstance(value, str):
         return None
     host = value.strip().rsplit("@", 1)[-1].lower().removesuffix(".")
@@ -119,8 +119,12 @@ def remote_location(
     # Preserve the old treatment of local paths that carry the workstation's host.
     local = isinstance(path, str) and path.startswith(LOCAL_PATH_PREFIXES)
     identify = catalog_machine_id if catalog and not local else machine_id
+    keys = ("machine", "remote_host", "host", "source_host")
+    if catalog:
+        # The physics device can be stored in machine alongside the execution site.
+        keys = ("target_machine", *keys, "ssh_host")
     host = next(
-        (machine for key in ("machine", "remote_host", "host", "source_host")
+        (machine for key in keys
          if (machine := identify(metadata.get(key)))),
         None,
     )
@@ -172,7 +176,7 @@ def current_job_id(metadata: dict[str, Any], status: str) -> str | None:
     return _first_job_id(
         remote.get("job_id") if remote.get("local_status") == status else None,
         scheduler.get("current_job_id"), metadata.get("slurm_job_id"), metadata.get("pbs_job_id"),
-        metadata.get("job_id"), scheduler.get("job_id"),
+        metadata.get("job_id"), scheduler.get("job_id"), metadata.get("scheduler_job_id"),
     )
 
 
