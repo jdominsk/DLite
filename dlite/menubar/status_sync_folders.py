@@ -412,8 +412,8 @@ def _accounted_log_stops(candidates, scoped_jobs=None):
     return [item for item in observations if ids[item["job_id"]] == 1]
 
 
-def collect_folder_status(cases, scoped=False):
-    """Return compact observations and counts, with no remote writes."""
+def collect_folder_status(cases, scoped=False, *, recover=False):
+    """Normal refresh matches registered Slurm IDs without opening any folders."""
     eligible = []
     for case in cases:
         run_dir = case.get("run_dir")
@@ -421,6 +421,10 @@ def collect_folder_status(cases, scoped=False):
             continue
         case_id = case.get("case_id")
         if case_id is not None and (not isinstance(case_id, str) or not CASE_ID.fullmatch(case_id)):
+            continue
+        if not recover:
+            if case_id is None:
+                eligible.append((case, run_dir, os.path.normpath(run_dir)))
             continue
         try:
             resolved = Path(run_dir).resolve(strict=True)
@@ -437,7 +441,7 @@ def collect_folder_status(cases, scoped=False):
                    and len(aliases[directory]) == 1 and identities[directory, None] == 1}
     scoped_jobs = None
     job_ids = None
-    if scoped:
+    if scoped or not recover:
         # An empty selection of scheduler IDs still permits exact registered logs.
         scoped_jobs = {}
         for case, run_dir, _ in eligible:
@@ -469,13 +473,15 @@ def collect_folder_status(cases, scoped=False):
                 "status": state, "status_at": _stamp(event_time) if event_time else None,
                 "job_id": job_id, "job_state": state, "evidence": "Slurm working directory",
             }
-        else:
+        elif recover:
             reading = _log_observation(case, directory, run_dir)
             claimed_at = _timestamp(case.get("started_at"))
             if reading and claimed_at and _timestamp(reading["status_at"]) < claimed_at:
                 reading = None
             if not reading and (log_candidate := _log_accounting_candidate(case, directory, run_dir)):
                 log_steps_to_check.append(log_candidate)
+        else:
+            continue
         if reading:
             observed_at = _stamp(datetime.now(timezone.utc))
             observation = {"run_dir": run_dir, "observed_at": observed_at, **reading}

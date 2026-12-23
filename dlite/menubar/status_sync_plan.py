@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from dlite.core.repository import LiteRepository
-from dlite.core.project_metadata import normalize_project_fields
+from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, normalize_project_fields
 from dlite.core.run_evidence import catalog_machine_id, current_job_id, run_presentation
 
 if __package__:
@@ -32,7 +32,6 @@ DATABASE_SUFFIXES = {'.db', '.sqlite', '.sqlite3'}
 PBS_ENTITY_TYPES = RUN_TYPES | {'job'}
 STATUS_SOURCES = ('database', 'folders', 'polaris')
 MANIFEST_BYTE_LIMIT = 1024 * 1024
-SMALL_POOL_CASES = 16
 
 
 @dataclass(frozen=True)
@@ -50,6 +49,7 @@ class CaseSync:
     stdout_log: str | None = None
     stderr_log: str | None = None
     input_path: str | None = None
+    standalone: bool = False
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,7 @@ class PoolSync:
     # Only infer a conventional DB location if a matching marker confirms it.
     marker_uid: str | None = None
     required_count: int = 0
+    pool_uid: str | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,8 @@ class StatusSyncPlan:
     machine: str = 'perlmutter'
     host: str | None = None
     pbs: bool = False
+    reserved_jobs: frozenset[str] = frozenset()
+    recover: bool = False
 
     def parts(self) -> tuple[StatusSyncPlan, ...]:
         """Keep each source's evidence and verification rules separate."""
@@ -152,6 +155,13 @@ def resolve_plan(
     return plan
 
 
+def polaris_project_plan(project_uid: str, config_dir: Path | None = None) -> StatusSyncPlan:
+    """Use the simulation selection planner for project refreshes and hourly polls."""
+    _, database = registered_project(project_uid, config_dir)
+    with ReadOnlyRepository(database) as repo:
+        return _read_plan(project_uid, database, repo, 'selection', None, 'polaris')
+
+
 def _login_host(row: sqlite3.Row, info: dict[str, Any], machine: str) -> str | None:
     """Only pass a recorded SSH destination as an argument, never a command."""
     host = info.get('ssh_host') or info.get('remote_host')
@@ -178,6 +188,20 @@ def _uses_pbs(info: dict[str, Any]) -> bool:
     job_id = current_job_id(info, '') or ''
     return (str(name).lower() in {'pbs', 'openpbs', 'pbspro'} or bool(info.get('pbs_job_id'))
             or bool(PBS_JOB_ID.fullmatch(job_id) and not job_id.split('.', 1)[1].isdigit()))
+
+
+def _marker_candidate(root: str, case_id: str | None, directory: str | None, deck: Any,
+                      *, selection: bool, pbs: bool) -> bool:
+    """Use the standard case layout or an exact PBS input beneath the registered root."""
+    if not case_id or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', case_id):
+        return False
+    if directory == posixpath.join(root, 'cases', case_id):
+        if deck == f'cases/{case_id}/input.toml' or (selection and not deck):
+            return True
+    if (not pbs or not directory or not directory.startswith(root + '/') or not isinstance(deck, str)
+            or not deck or '\x00' in deck or ':' in deck or '..' in PurePosixPath(deck).parts):
+        return False
+    return posixpath.dirname(posixpath.normpath(posixpath.join(root, deck))) == directory
 
 
 def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: str,
@@ -208,10 +232,7 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
     target = 'perlmutter'
     host = None
     pbs = False
-    if run_uids is not None:
-        selected = {i for i, row in rows.items() if row['type'] in RUN_TYPES and row['uid'] in run_uids}
-        if len(selected) != len(run_uids):
-            raise ValueError('A simulation is missing from the selected project. Reload the catalog.')
+    if source == 'selection':
         # Only inherit an execution site from one uniquely linked pool.
         for i, parents in member_of.items():
             if len(parents) != 1 or entity_location(rows[i], metadata[i], catalog=True)[0]:
@@ -221,6 +242,20 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
                 site, _ = entity_location(rows[parent], metadata[parent], catalog=True)
                 if site:
                     metadata[i] = {**metadata[i], 'machine': site}
+        # A project check also includes standalone PBS job records. Apply
+        # resolves this same frozen set under the catalog write lock.
+        types = PBS_ENTITY_TYPES if machine == 'polaris' else RUN_TYPES
+        if run_uids is None:
+            run_uids = frozenset(
+                row['uid'] for i, row in rows.items()
+                if row['type'] in types and entity_location(row, metadata[i], catalog=True)[0] == machine
+                and (_needs_check(row, None) or (member_of[i] and row['status'].strip().lower() == 'interrupted'))
+            )
+            if not run_uids:
+                return StatusSyncPlan(project_uid, database, (), 0, 'selection', machine='polaris', pbs=True)
+        selected = {i for i, row in rows.items() if row['type'] in types and row['uid'] in run_uids}
+        if len(selected) != len(run_uids):
+            raise ValueError('A simulation is missing from the selected project. Reload the catalog.')
         sites = {entity_location(rows[i], metadata[i], catalog=True)[0] for i in selected}
         if len(sites) != 1 or None in sites or (machine is not None and machine not in sites):
             raise ValueError('The selected execution site is missing or changed. Reload the catalog.')
@@ -265,10 +300,8 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
         path = pool_paths.get(pool_id)
         marker_uid = None
         if (pool_id in undeclared and pool_machine == target and pool_path and pool_path != '/'
-                and case_id and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', case_id)
-                and run_dir == posixpath.join(pool_path, 'cases', case_id)
-                and (info.get('input_path') == f'cases/{case_id}/input.toml'
-                     or (run_uids is not None and not info.get('input_path')))):
+                and _marker_candidate(pool_path, case_id, run_dir, info.get('input_path'),
+                                      selection=run_uids is not None, pbs=pbs)):
             # Older Datamak packets declare the DB only in datamak_pool.json.
             path = posixpath.join(pool_path, 'pool.db')
             marker_uid = rows[pool_id]['uid']
@@ -289,13 +322,14 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
             skipped += 1
             continue
         if run_uids is not None and row['uid'] not in run_uids:
+            # Keep conflicting destinations in the identity checks below.
             try:
                 endpoints = {_login_host(rows[i], metadata[i], target) for i in (entity_id, pool_id)}
             except ValueError:
                 endpoints = set()
             if endpoints and endpoints <= {None, host}:
                 same_destination.add(row['uid'])
-        markers[path].add(marker_uid)
+        markers[path].add((marker_uid, rows[pool_id]['uid']))
         candidates[path].append(CaseSync(row['uid'], case_id, run_dir, row['status'], row['updated_at'],
                                          row['metadata_json'], input_path=input_path))
 
@@ -311,6 +345,7 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
         if len(markers[path]) != 1:
             skipped += len(cases)
             continue
+        marker_uid, pool_uid = next(iter(markers[path]))
         case_ids = Counter(case.case_id for case in cases if case.case_id is not None)
         run_dirs = Counter(case.run_dir for case in cases if case.run_dir is not None)
         unique_cases = tuple(sorted(
@@ -319,34 +354,36 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
         ))
         skipped += len(cases) - len(unique_cases)
         if run_uids is not None:
-            # Check uniqueness across the full pool before narrowing to visible rows.
+            # A selection chooses databases. Keep selected cases first for
+            # accounting, then include all other uniquely linked members.
             required = tuple(case for case in unique_cases if case.uid in run_uids)
             if not required:
                 continue
-            neighbors = ()
-            if len(cases) <= SMALL_POOL_CASES:
-                neighbors = tuple(case for case in unique_cases
-                                  if case.uid in same_destination and poll_eligible(case, 'database'))
-            pools.append(PoolSync(path, required + neighbors, next(iter(markers[path])), len(required)))
+            members = tuple(case for case in unique_cases if case.uid in same_destination)
+            pools.append(PoolSync(path, required + members, marker_uid, len(required), pool_uid))
         elif unique_cases:
-            pools.append(PoolSync(path, unique_cases, next(iter(markers[path]))))
+            pools.append(PoolSync(path, unique_cases, marker_uid, pool_uid=pool_uid))
     if run_uids is None:
         return StatusSyncPlan(project_uid, database, tuple(pools), skipped)
 
     remaining = frozenset(rows[i]['uid'] for i in selected if rows[i]['uid'] not in pooled
                           and rows[i]['status'].strip().casefold() not in NO_REMOTE_DIRECTORY)
     jobs, folders = (), ()
+    reserved = frozenset()
     if remaining and pbs:
-        jobs = _pbs_plan(project_uid, database, rows, metadata, target, remaining).pbs_jobs
+        direct = _pbs_plan(project_uid, database, rows, metadata, target, remaining)
+        jobs, reserved = direct.pbs_jobs, direct.reserved_jobs
         remaining = remaining.difference(case.uid for case in jobs)
     if remaining:
         directory_plan = _folder_plan(project_uid, database, repo, rows, metadata, pool_ids, pool_paths,
                                       member_of, target, remaining)
+        # A registered standalone directory may have a new submission but no log yet.
         folders = tuple(case for case in directory_plan.folders if case.logs or (
-            not pbs and case.job_id and re.fullmatch(r'[0-9]+(?:_[0-9]+)?', case.job_id)))
+            not pbs and case.job_id and re.fullmatch(r'[0-9]+(?:_[0-9]+)?', case.job_id))
+            or (case.standalone and target in {'aurora', 'polaris', 'perlmutter'}))
     matched = sum(pool.required_count for pool in pools) + len(jobs) + len(folders)
     return StatusSyncPlan(project_uid, database, tuple(pools), len(run_uids) - matched, 'selection',
-                          folders, jobs, run_uids=run_uids, machine=target, host=host, pbs=pbs)
+                          folders, jobs, run_uids=run_uids, machine=target, host=host, pbs=pbs, reserved_jobs=reserved)
 
 
 def _needs_check(row: sqlite3.Row, run_uids: frozenset[str] | None) -> bool:
@@ -354,6 +391,32 @@ def _needs_check(row: sqlite3.Row, run_uids: frozenset[str] | None) -> bool:
         return row['uid'] in run_uids
     status = row['status']
     return status.strip().casefold() == 'prepared' or run_state(status) in {'running', 'pending'}
+
+
+def _recorded_pbs_ids(info: dict[str, Any]) -> set[str]:
+    scheduler = info.get('scheduler')
+    if not isinstance(scheduler, dict):
+        scheduler = {}
+    return {
+        value for value in (scheduler.get('current_job_id'), info.get('pbs_job_id'),
+                            scheduler.get('job_id'), info.get('job_id'), info.get('scheduler_job_id'))
+        if isinstance(value, str) and PBS_JOB_ID.fullmatch(value)
+    }
+
+
+def _current_pbs_ids(info: dict[str, Any], status: str, directory: str | None) -> set[str]:
+    # A unique standalone working-directory observation becomes an
+    # exact-ID follow-up. Never promote a shared pool ID to this route.
+    current = _recorded_pbs_ids(info)
+    previous = info.get(STATUS_SYNC_OBSERVATION)
+    if (isinstance(previous, dict) and previous.get('local_status') == status
+            and previous.get('run_dir') == directory and not previous.get('pool_path')
+            and (previous.get('source') == 'polaris' or
+                 (previous.get('source') == 'folders' and (
+                     previous.get('evidence_kind') in {'pbs_workdir', 'pbs_output_paths'} or
+                     (previous.get('submission_uid') and previous.get('machine') == 'polaris'))))):
+        current.update(_recorded_pbs_ids(previous))
+    return current
 
 
 def _pbs_plan(project_uid: str, database: Path, rows: dict[int, sqlite3.Row],
@@ -368,14 +431,7 @@ def _pbs_plan(project_uid: str, database: Path, rows: dict[int, sqlite3.Row],
         machine, directory = entity_location(row, info, catalog=True)
         if machine != target:
             continue
-        scheduler = info.get('scheduler')
-        if not isinstance(scheduler, dict):
-            scheduler = {}
-        current_ids = {
-            value for value in (scheduler.get('current_job_id'), info.get('pbs_job_id'),
-                                scheduler.get('job_id'), info.get('job_id'), info.get('scheduler_job_id'))
-            if isinstance(value, str) and PBS_JOB_ID.fullmatch(value)
-        }
+        current_ids = _current_pbs_ids(info, row['status'], directory)
         job_id = next(iter(current_ids)) if len(current_ids) == 1 else None
         identities.update(current_ids)
         if _needs_check(row, run_uids):
@@ -383,7 +439,7 @@ def _pbs_plan(project_uid: str, database: Path, rows: dict[int, sqlite3.Row],
                                        row['metadata_json'], job_id=job_id))
     jobs = tuple(sorted((case for case in candidates if identities[case.job_id] == 1), key=lambda case: case.uid))
     return StatusSyncPlan(project_uid, database, (), len(candidates) - len(jobs), 'polaris',
-                          pbs_jobs=jobs, machine=target, pbs=True)
+                          pbs_jobs=jobs, machine=target, pbs=True, reserved_jobs=frozenset(identities))
 
 
 def _folder_plan(project_uid: str, database: Path, repo: LiteRepository,
@@ -451,6 +507,10 @@ def _folder_plan(project_uid: str, database: Path, repo: LiteRepository,
             row['uid'], case_id, directory, row['status'], row['updated_at'], row['metadata_json'],
             logs=logs, job_id=job_id, kind=recorded_simulation_kind(info),
             started_at=utc_stamp(info.get('started_at')), stdout_log=stdout_log, stderr_log=stderr_log,
+            # An exact PBS ID would have taken the job route. A remaining
+            # ID is ambiguous and must not authorize directory discovery.
+            standalone=not memberships and not is_deck and (
+                target == 'perlmutter' or not _current_pbs_ids(info, row['status'], directory)),
         ))
     return StatusSyncPlan(project_uid, database, (), len(selected) - len(cases), 'folders',
                           tuple(sorted(cases, key=lambda case: case.uid)), machine=target)
@@ -558,6 +618,7 @@ def _pool_paths(
 ) -> tuple[dict[int, str], set[int]]:
     """Distinguish missing declarations from ambiguous or invalid ones."""
     observed = defaultdict(set)
+    roots = {}
     for pool_id in pool_ids:
         info = metadata[pool_id]
         machine, path = entity_location(rows[pool_id], info, catalog=True)
@@ -567,6 +628,7 @@ def _pool_paths(
         if PurePosixPath(path).suffix in DATABASE_SUFFIXES:
             observed[pool_id].add(path)
             root = posixpath.dirname(path)
+        roots[pool_id] = root
         status_source = info.get('status_source')
         source_db = None
         if isinstance(status_source, str):
@@ -612,5 +674,7 @@ def _pool_paths(
         else:
             # A local artifact cannot authorize an implicit remote database.
             observed.setdefault(pool_id, set())
+    root_counts = Counter(roots.values())
+    undeclared = {i for i, root in roots.items() if i not in observed and root_counts[root] == 1}
     return ({pool_id: next(iter(paths)) for pool_id, paths in observed.items()
-             if len(paths) == 1 and None not in paths}, pool_ids.difference(observed))
+             if len(paths) == 1 and None not in paths}, undeclared)

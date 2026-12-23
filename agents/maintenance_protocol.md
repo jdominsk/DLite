@@ -158,6 +158,21 @@ python3 -m dlite.cli sync-packet PROJECT.sqlite \
 remote entities and artifacts. Do not copy large simulation or analysis
 outputs merely to update the registry.
 
+## Register Each Prepared Job
+
+After importing the pool or standalone run, verify direct project membership,
+machine and remote root. On supported sites, complete
+[job registration](../skills/dlite/references/pools.md#register-a-prepared-job)
+before handoff or submission. The site's `~/.dlite/bin/dlite_submit.py`
+must support `prepare_target`.
+
+Run `python3 -m dlite.cli prepare-job --project-uid PROJECT_UID --pool-uid POOL_UID`
+from the project catalog machine. For a standalone run use `--run-uid RUN_UID`
+instead of `--pool-uid POOL_UID`. The optional `--dry-run` preview skips
+writes and SSH. Confirm `"state": "registered"` from the full command.
+It saves the project event first and the site registration second. Retry
+the same command if site registration fails. Preparation never launches a job.
+
 ## Manual Responsibilities
 
 Manual edits are allowed and expected during the early design stage.

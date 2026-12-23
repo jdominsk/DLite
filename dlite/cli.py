@@ -55,6 +55,22 @@ def cmd_seed_demo(args: argparse.Namespace) -> None:
     print(f"Seeded example graph. Report target: {figure_uid}")
 
 
+@_catalog_errors
+def cmd_prepare_job(args: argparse.Namespace) -> None:
+    from dlite.adapters.job_preparation import register_site
+    from dlite.core.job_preparation import prepare_job
+
+    entry = resolve_registered_project(args.project_uid, config_dir=args.config_dir)
+    if (not args.project_uid or entry["uid"] != args.project_uid
+            or not entry.get("database") or not Path(entry["database"]).expanduser().is_absolute()):
+        raise ValueError("Use the exact registered project UID and a registered database.")
+    database = Path(entry["database"]).expanduser().resolve()
+    job = prepare_job(database, args.project_uid, args.pool_uid or args.run_uid,
+                      "pool" if args.pool_uid else "simulation", register_site, dry_run=args.dry_run)
+    print(json.dumps({**asdict(job), "database": str(database),
+                      "state": "preview" if args.dry_run else "registered"}))
+
+
 def _packet_repository(database: Path) -> LiteRepository:
     # Empty files can be preallocated by the caller. Let import_packet migrate
     # existing catalogs only inside its transaction.
@@ -492,6 +508,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_seed = sub.add_parser("seed-demo", help="Insert a generic demo dependency graph.")
     p_seed.add_argument("db", type=Path)
     p_seed.set_defaults(func=cmd_seed_demo)
+
+    prepare = sub.add_parser("prepare-job", help="Register a pool or standalone job locally and at its site without submitting.")
+    prepare.add_argument("--project-uid", required=True)
+    target = prepare.add_mutually_exclusive_group(required=True)
+    target.add_argument("--pool-uid")
+    target.add_argument("--run-uid")
+    prepare.add_argument("--config-dir", type=Path, help=config_help)
+    prepare.add_argument("--dry-run", action="store_true", help="Preview the registered target without writes or SSH.")
+    prepare.set_defaults(func=cmd_prepare_job)
 
     p_import = sub.add_parser("import-packet", help="Import a datamak_lite.json sidecar packet.")
     p_import.add_argument("db", type=Path)

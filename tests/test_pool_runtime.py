@@ -1,5 +1,7 @@
+import os
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from dlite.core.pool_runtime import (
     claim_next_run,
@@ -67,6 +69,50 @@ class PoolRuntimeTests(unittest.TestCase):
             "SELECT status FROM runs WHERE id=1"
         ).fetchone()[0]
         self.assertEqual(status, "RUNNING")
+
+    def test_claim_replaces_old_job_ids_and_preserves_event(self):
+        for column in ("pbs_job_id", "slurm_job_id", "job_id"):
+            self.conn.execute(f"ALTER TABLE runs ADD COLUMN {column} TEXT DEFAULT 'stale'")
+        pbs = "901.pbs-01.cluster.example"
+        slurm = "123_4"
+        unknown = (None, None, None)
+        for index, (env, expected) in enumerate([
+            ({"PBS_JOBID": pbs}, (pbs, None, pbs)),
+            ({"SLURM_JOB_ID": slurm}, (None, slurm, slurm)),
+            ({"PBS_JOBID": pbs, "SLURM_JOB_ID": slurm}, unknown),
+            ({"PBS_JOBID": "invalid"}, unknown),
+            ({"SLURM_JOB_ID": "123.batch"}, unknown),
+            ({}, unknown),
+        ]):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                self.conn.execute("INSERT INTO runs(case_id,status) VALUES (?, 'INTERRUPTED')",
+                                  (str(index),))
+                self.conn.commit()
+                row = claim_next_run(self.conn, worker_id=7)
+                values = self.conn.execute(
+                    "SELECT pbs_job_id,slurm_job_id,job_id FROM runs WHERE id=?", (row["id"],)
+                ).fetchone()
+                self.assertEqual(tuple(values), expected)
+                event = self.conn.execute(
+                    "SELECT event,status,worker_id,message FROM events WHERE run_id=?", (row["id"],)
+                ).fetchone()
+                self.assertEqual(tuple(event), ("CLAIM", "RUNNING", 7, "Atomic worker claim"))
+
+    def test_generic_job_column_is_part_of_the_claim_transaction(self):
+        self.conn.executescript("""
+            ALTER TABLE runs ADD COLUMN job_id TEXT;
+            INSERT INTO runs(case_id,status,job_id) VALUES ('retry','INTERRUPTED','old');
+            CREATE TRIGGER verify_claim BEFORE INSERT ON events BEGIN
+                SELECT CASE WHEN (SELECT job_id FROM runs WHERE id=NEW.run_id) IS '321.pbs'
+                    THEN RAISE(ABORT,'job already updated') END;
+            END;
+        """)
+        with patch.dict(os.environ, {"PBS_JOBID": "321.pbs"}, clear=True):
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "job already updated"):
+                claim_next_run(self.conn, worker_id=1)
+        self.conn.rollback()
+        row = self.conn.execute("SELECT status,job_id FROM runs").fetchone()
+        self.assertEqual(tuple(row), ("INTERRUPTED", "old"))
 
     def test_finish_uses_exit_code_not_traceback_text(self):
         self.conn.execute(

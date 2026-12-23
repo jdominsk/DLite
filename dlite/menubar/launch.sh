@@ -115,12 +115,14 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 # already points to a separate checkout with an older registry interface.
 /usr/bin/tar -C "$repo" --exclude='__pycache__' -cf - \
     dlite/__init__.py dlite/core dlite/adapters/__init__.py dlite/adapters/codex_usage.py dlite/schema/dlite_schema.sql \
+    dlite/tools/dlite_submit.py \
     | /usr/bin/tar -C "$contents/Resources" -xf -
 if ! "$demo"; then
     /bin/cp "$source_dir/remote_quota.py" "$source_dir/status_sync.py" "$source_dir/run_review.py" \
         "$source_dir/status_sync_plan.py" "$source_dir/status_sync_apply.py" \
         "$source_dir/status_sync_remote.py" "$source_dir/status_sync_folders.py" \
-        "$source_dir/status_sync_polaris.py" "$contents/Resources/"
+        "$source_dir/status_sync_polaris.py" "$source_dir/status_sync_submissions.py" \
+        "$source_dir/status_sync_store.py" "$source_dir/status_sync_prepared.py" "$contents/Resources/"
 fi
 
 plist="$contents/Info.plist"

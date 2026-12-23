@@ -1,6 +1,6 @@
 # DLite Task Backlog
 
-Last updated: 2026-12-21
+Last updated: 2026-12-23
 
 This file is the prioritized engineering backlog and working upgrade log for the repository.
 
@@ -21,6 +21,70 @@ This file is the prioritized engineering backlog and working upgrade log for the
   25 focused tests, Swift type-checking and the shell syntax check passed.
   Both branches resolved the same registry and returned identical project
   lists in the CLI and menu-bar reader.
+
+- [x] **Register jobs before submission and refresh related databases.**
+  On 2026-12-23, `prepare-job` added a project event and a matching site
+  registration for pools and standalone jobs. DLite submission wrappers
+  require the site record. Manual Refresh reads each selected pool database
+  for all linked cases and checks prepared targets across the project and
+  site. Hourly checks include preparations on Polaris, Aurora and Perlmutter.
+  Routine checks leave simulation logs and output folders alone. Use
+  **Recover from files** on an individual simulation for legacy evidence.
+  Swift type-checking and 136 targeted tests passed on `main`. The 130
+  tests on `flowcept` also passed, covering registration retries, submission,
+  filtered and hourly reads, cached observations and explicit recovery.
+  A local dry run resolved the WEST 65683 H-mode pool. The earlier WEST
+  preview below used legacy file recovery. No live registration or sync ran.
+
+- [x] **Recover missing Polaris jobs during manual and hourly checks.**
+  On 2026-12-23 the [two-step refresh](docs/ARCHITECTURE.md#two-step-polaris-refresh)
+  added pool discovery and PBS reconciliation on the login host, followed
+  by a scoped import into the Mac project database. The two steps can run
+  independently. Worker databases, launchers and local status names stay
+  unchanged. The signed Developer dashboard's read-only WEST 65683 preview
+  recovered two missing submissions and matched 28 cases, including 13
+  running, 13 interrupted with distinct checkpoint paths and two pending.
+  All 85 targeted tests passed. Disposable databases covered both write
+  phases, including a retry without worker or scheduler access. Live
+  databases were left unchanged.
+
+- [x] **Record pending PBS and Slurm submissions before a worker starts.**
+  The [submission tool](dlite/tools/dlite_submit.py) records accepted IDs
+  in a site database. [dqsub](dlite/tools/dqsub) provides a PBS command
+  that preserves scheduler arguments and the caller's working directory.
+  The menu bar checks receipts and the scheduler together and preserves
+  worker confirmation for running cases. See the
+  [data model](docs/ARCHITECTURE.md#hpc-submission-records). Tests cover
+  mocked submissions, missing and mismatched receipts, dependency chains,
+  worker claims, and the dashboard's read, preview and save sequence.
+
+The following three entries document the `flowcept` branch at the time
+the HPC changes were brought over to `main`.
+
+- [x] **Switch the local Developer app and Flowcept interpreter to DLite (Phase 4).**
+  The dashboard prefers `~/.local/share/dlite/flowcept-venv` and can
+  still find an existing legacy environment. The launcher takes the
+  display version from `VERSION`. On 2026-12-21, all five hook-panel tests
+  passed. The rebuilt Developer app passed signature verification and
+  returned the same project IDs after the switch. The seven standard
+  commands matched the gateway preview. Codex controls trust and only
+  an actual recorded event can confirm capture.
+
+- [x] **Use DLite settings while retaining existing registries (Phase 3).**
+  The CLI, menu-bar source and standalone tools recognize the new settings.
+  The skill checks `~/.config/dlite/lite.json` first. Existing installations
+  retain a single active home during migration. Discovery moves no data
+  and leaves project formats, status semantics and live hooks unchanged.
+  On 2026-12-21, 25 focused path, updater, hook, catalogue and acceptance
+  tests passed. Swift type-checking and launcher syntax checks passed.
+  An existing literature test emitted a SQLite connection warning.
+
+- [x] **Read worker pools that store simulation directories in `runs.case_dir`.**
+  The Perlmutter reader skips waiting claims. For a running case without a
+  job ID, it checks the latest claim for the same run, worker and timestamp,
+  then asks Slurm to confirm the job. Existing layouts keep their status
+  rules. Seven remote reader tests passed, and a live check matched eight
+  cases across two pools without changing either pool database.
 
 - [x] **Make catalog audits repeatable without adding routine lookup overhead.**
   The optional [DLite audit skill](skills/dlite-audit/SKILL.md) separates

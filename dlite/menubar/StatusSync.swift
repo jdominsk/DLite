@@ -15,13 +15,15 @@ enum StatusSyncSource: String, CaseIterable, Decodable {
     case database
     case folders
     case polaris
+    case aurora
     case selection
 
     var progressLabel: String {
         switch self {
         case .database: "Checking Perlmutter status"
-        case .folders: "Verifying run folders"
+        case .folders: "Checking registered Slurm jobs"
         case .polaris: "Checking Polaris status"
+        case .aurora: "Checking Aurora status"
         case .selection: "Checking selected simulations"
         }
     }
@@ -30,6 +32,7 @@ enum StatusSyncSource: String, CaseIterable, Decodable {
         switch self {
         case .database, .folders: "Perlmutter"
         case .polaris: "Polaris"
+        case .aurora: "Aurora"
         case .selection: "Remote machine"
         }
     }
@@ -37,8 +40,9 @@ enum StatusSyncSource: String, CaseIterable, Decodable {
     var actionTitle: String {
         switch self {
         case .database: "Check Perlmutter status"
-        case .folders: "Verify simulation folders"
+        case .folders: "Check Slurm jobs"
         case .polaris: "Check Polaris status"
+        case .aurora: "Check Aurora status"
         case .selection: "Check project simulations"
         }
     }
@@ -46,8 +50,9 @@ enum StatusSyncSource: String, CaseIterable, Decodable {
     var resultTitle: String {
         switch self {
         case .database: "Remote pool databases"
-        case .folders: "Simulation folders and Slurm"
+        case .folders: "Registered Slurm jobs"
         case .polaris: "PBS on Polaris"
+        case .aurora: "Prepared jobs on Aurora"
         case .selection: "Remote status"
         }
     }
@@ -57,6 +62,7 @@ struct StatusSyncSelection: Encodable {
     let databasePath: String
     let machine: String
     let runUids: [String]
+    var preparedOnly: Bool?
 }
 
 struct StatusSyncTarget: Identifiable {
@@ -78,10 +84,12 @@ struct StatusSyncTarget: Identifiable {
 
     var title: String {
         guard let selection else { return projectName }
+        if selection.preparedOnly == true { return "\(projectName) · \(selection.machine) · Prepared jobs" }
         return "\(projectName) · \(selection.machine) · \(selection.runUids.count.formatted()) selected"
     }
 
-    static func selected(_ entries: [SimulationEntry]) -> [Self] {
+    static func selected(_ entries: [SimulationEntry], preparedProjects: [ProjectSnapshot] = [],
+                         machines: Set<String>? = nil) -> [Self] {
         struct Group: Hashable {
             let projectUID: String
             let database: String
@@ -91,12 +99,26 @@ struct StatusSyncTarget: Identifiable {
         let groups = Dictionary(grouping: eligible) { entry in
             Group(projectUID: entry.project.uid, database: entry.id.database, machine: entry.machineID)
         }
-        return groups.map { key, members in
+        var targets = groups.map { key, members in
             let project = members[0].project
             let selection = StatusSyncSelection(databasePath: key.database, machine: key.machine,
                                                 runUids: members.map { $0.id.uid })
             return Self(projectUID: key.projectUID, projectName: project.name, source: .selection, selection: selection)
-        }.sorted { ($0.projectUID, $0.selection?.machine ?? "") < ($1.projectUID, $1.selection?.machine ?? "") }
+        }
+        // Each regular request already syncs all registrations for that project and site.
+        // Preserve this scope even when status, code or date filters hide every run.
+        for project in preparedProjects {
+            guard let database = project.databaseKey ?? project.databasePath else { continue }
+            for machine in project.preparedSites ?? [] where machines?.contains(machine) ?? true {
+                let group = Group(projectUID: project.uid, database: database, machine: machine)
+                guard groups[group] == nil else { continue }
+                let selection = StatusSyncSelection(databasePath: database, machine: machine,
+                                                    runUids: [], preparedOnly: true)
+                targets.append(Self(projectUID: project.uid, projectName: project.name,
+                                    source: .selection, selection: selection))
+            }
+        }
+        return targets.sorted { ($0.projectUID, $0.selection?.machine ?? "") < ($1.projectUID, $1.selection?.machine ?? "") }
     }
 }
 
@@ -131,6 +153,10 @@ struct StatusSyncResult: Decodable {
     let changes: [StatusSyncChange]?
     let applied: Int?
     let recorded: Int?
+    let reconciled: Int?
+    let discovered: Int?
+    let preparedChecked: Int?
+    let preparedMissing: Int?
     let unreadablePools: Int?
     let reportedActive: [PoolActivity]?
 
@@ -146,6 +172,10 @@ struct StatusSyncResult: Decodable {
         changes = nil
         applied = nil
         recorded = nil
+        reconciled = nil
+        discovered = nil
+        preparedChecked = nil
+        preparedMissing = nil
         unreadablePools = nil
         reportedActive = nil
     }
@@ -192,9 +222,9 @@ final class StatusSyncStore: ObservableObject {
         startRefresh(projectUID: projectUID, source: source)
     }
 
-    func refreshRun(projectUID: String, key: SimulationKey, machine: String) {
+    func refreshRun(projectUID: String, key: SimulationKey, machine: String, recoverFolders: Bool = false) {
         guard batch?.isRunning != true, operations[projectUID] == nil else { return }
-        startRefresh(projectUID: projectUID, source: .selection, run: (key, machine))
+        startRefresh(projectUID: projectUID, source: .selection, run: (key, machine), recoverFolders: recoverFolders)
     }
 
     func saveReview(projectUID: String, databasePath: String, runUID: String,
@@ -286,6 +316,7 @@ final class StatusSyncStore: ObservableObject {
     private func startRefresh(
         projectUID: String, source: StatusSyncSource, automatic: Bool = false,
         run: (key: SimulationKey, machine: String)? = nil, selection: StatusSyncSelection? = nil,
+        recoverFolders: Bool = false,
         completion: ((StatusSyncResult) -> Void)? = nil
     ) {
         operations[projectUID] = source
@@ -315,7 +346,8 @@ final class StatusSyncStore: ObservableObject {
                 }
                 return try Self.run(StatusSyncResult.self, action: action, source: source, projectUID: projectUID,
                                     script: script, python: python, liteRoot: liteRoot,
-                                    configDirectory: configDirectory, request: request, timeout: selection == nil ? 60 : 120)
+                                    configDirectory: configDirectory, request: request, timeout: selection == nil ? 60 : 120,
+                                    recoverFolders: recoverFolders)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -367,7 +399,7 @@ final class StatusSyncStore: ObservableObject {
     private nonisolated static func run<Response: Decodable>(
         _ response: Response.Type, action: String, source: StatusSyncSource, projectUID: String? = nil,
         script: URL?, python: String, liteRoot: String, configDirectory: String? = nil,
-        request: Data? = nil, timeout: TimeInterval = 60
+        request: Data? = nil, timeout: TimeInterval = 60, recoverFolders: Bool = false
     ) throws -> Response {
         guard let script else { throw SyncError.helperUnavailable }
         let process = Process()
@@ -379,6 +411,7 @@ final class StatusSyncStore: ObservableObject {
         if let configDirectory, !configDirectory.isEmpty {
             arguments += ["--config-dir", configDirectory]
         }
+        if recoverFolders { arguments.append("--recover-folders") }
         process.arguments = arguments + [action, "--source", source.rawValue]
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONPATH"] = liteRoot

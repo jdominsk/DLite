@@ -74,7 +74,7 @@ class RemoteStatusSyncTests(unittest.TestCase):
             self.assertEqual(pool.read_bytes(), original)
             self.assertFalse(missing_pool.exists())
 
-    def test_single_run_checks_siblings_only_for_small_quick_pool_reads(self):
+    def test_pool_query_checks_all_requested_rows_in_the_same_snapshot(self):
         with TemporaryDirectory() as directory, patch(
             "dlite.menubar.status_sync_remote.active_job_states", return_value={"17": "RUNNING"}
         ) as slurm:
@@ -88,59 +88,33 @@ class RemoteStatusSyncTests(unittest.TestCase):
                     ("selected", "a", "SUCCESS", None),
                 ])
                 conn.commit()
-                size = conn.execute("PRAGMA page_count").fetchone()[0] * conn.execute("PRAGMA page_size").fetchone()[0]
                 cases = [{"case_id": "selected"}, {"case_id": "sibling"}]
-                request = {"path": str(pool), "cases": cases, "max_extra_db_bytes": size}
-                with patch("dlite.menubar.status_sync_remote.monotonic", return_value=0):
-                    small = collect_status([request])
-                self.assertEqual([r["case_id"] for r in small["observations"]], ["selected", "sibling"])
-                self.assertEqual((small["checked"], small["skipped"]), (2, 0))
+                request = {"path": str(pool), "cases": cases, "required_count": 1}
+                result = collect_status([request])
+                self.assertEqual([r["case_id"] for r in result["observations"]], ["selected", "sibling"])
+                self.assertEqual((result["checked"], result["skipped"]), (2, 0))
                 slurm.assert_called_once_with({"17"})
-
-                large = collect_status([{**request, "max_extra_db_bytes": size - 1}])
-                self.assertEqual([r["case_id"] for r in large["observations"]], ["selected"])
-                self.assertEqual((large["checked"], large["skipped"]), (1, 0))
-                slurm.assert_called_with(set())
-
-                with patch("dlite.menubar.status_sync_remote.monotonic", side_effect=[10, 11]):
-                    slow = collect_status([request])
-                self.assertEqual([r["case_id"] for r in slow["observations"]], ["selected"])
-                self.assertEqual((slow["checked"], slow["skipped"]), (1, 0))
 
                 mismatch = {"case_id": "selected", "run_dir": str(pool.parent / "wrong")}
                 missing = collect_status([{**request, "cases": [mismatch, cases[1]]}])
-                self.assertEqual(missing["observations"], [])
-                self.assertEqual((missing["checked"], missing["skipped"]), (1, 1))
+                self.assertEqual([r["case_id"] for r in missing["observations"]], ["sibling"])
+                self.assertEqual((missing["checked"], missing["skipped"]), (2, 1))
 
-    def test_pool_budget_never_skips_explicitly_selected_cases(self):
+    def test_missing_or_unreadable_pool_rows_count_towards_the_whole_request(self):
         with TemporaryDirectory() as directory:
             pool = Path(directory) / "pool.db"
             with closing(sqlite3.connect(pool)) as conn, conn:
                 conn.execute("CREATE TABLE cases (case_id TEXT, out_dir TEXT, status TEXT)")
                 conn.executemany("INSERT INTO cases VALUES (?, ?, 'SUCCESS')", [(v, v) for v in ("a", "b", "c")])
             cases = [{"case_id": v} for v in ("a", "b", "c")]
-            request = {"path": str(pool), "cases": cases, "required_count": 2,
-                       "max_extra_db_bytes": pool.stat().st_size}
-            with patch("dlite.menubar.status_sync_remote.monotonic", return_value=0):
-                small = collect_status([request])
-            self.assertEqual([r["case_id"] for r in small["observations"]], ["a", "b", "c"])
-            large = collect_status([{**request, "max_extra_db_bytes": 1}])
-            with patch("dlite.menubar.status_sync_remote.monotonic", side_effect=[10, 11]):
-                slow = collect_status([request])
-            for result in (large, slow):
-                self.assertEqual([r["case_id"] for r in result["observations"]], ["a", "b"])
-                self.assertEqual((result["checked"], result["skipped"]), (2, 0))
+            request = {"path": str(pool), "cases": cases, "required_count": 2}
             missing = collect_status([{**request, "cases": [{"case_id": "missing"}, *cases[1:]]}])
-            self.assertEqual([r["case_id"] for r in missing["observations"]], ["b"])
-            self.assertEqual((missing["checked"], missing["skipped"]), (2, 1))
-            unreadable = collect_status([{**request, "path": str(pool.parent / "missing.db")}])
-            self.assertEqual((unreadable["checked"], unreadable["skipped"], unreadable["unreadable_pools"]),
-                             (2, 2, 1))
-            with patch("dlite.menubar.status_sync_remote.monotonic", return_value=0):
-                combined = collect_status([{**request, "max_extra_db_bytes": 1}, request,
-                                           {**request, "path": str(pool.parent / "missing.db"), "required_count": 1}])
-            self.assertEqual(combined["pool_counts"], [2, 3, 1])
-            self.assertEqual(combined["checked"], sum(combined["pool_counts"]))
+            self.assertEqual([r["case_id"] for r in missing["observations"]], ["b", "c"])
+            self.assertEqual((missing["checked"], missing["skipped"]), (3, 1))
+            combined = collect_status([request, {**request, "path": str(pool.parent / "missing.db")}])
+            self.assertEqual(combined["pool_counts"], [3, 3])
+            self.assertEqual((combined["checked"], combined["skipped"], combined["unreadable_pools"]),
+                             (6, 3, 1))
 
     def test_pbs_pool_requires_unique_exact_running_job_and_matching_claim(self):
         with TemporaryDirectory() as directory:
@@ -185,14 +159,14 @@ class RemoteStatusSyncTests(unittest.TestCase):
             )
             case = {"run_dir": directory, "kind": "AGIK", "logs": [str(completed)]}
             with patch("dlite.menubar.status_sync_folders._read_queue", return_value={}):
-                result = collect_folder_status([case])
+                result = collect_folder_status([case], recover=True)
                 self.assertEqual("SUCCESS", result["observations"][0]["status"])
                 restarted = root / "restart.log"
                 restarted.write_text("Starting from checkpoint", encoding="utf-8")
                 newer = completed.stat().st_mtime_ns + 1_000_000_000
                 os.utime(restarted, ns=(newer, newer))
                 case["logs"].append(str(restarted))
-                self.assertEqual(1, collect_folder_status([case])["skipped"])
+                self.assertEqual(1, collect_folder_status([case], recover=True)["skipped"])
 
     def test_folder_check_requires_the_exact_slurm_job_identity(self):
         with TemporaryDirectory() as directory:
@@ -222,13 +196,16 @@ class RemoteStatusSyncTests(unittest.TestCase):
             self.assertEqual([item["job_id"] for item in result["observations"]], ["42"])
             self.assertEqual(result["skipped"], 2)
 
-    def test_selected_folder_without_an_id_still_verifies_registered_logs(self):
+    def test_registered_logs_require_explicit_recovery_even_without_a_job_id(self):
         with TemporaryDirectory() as directory:
             log = Path(directory) / "run.log"
             log.write_text("AGIK: failed\n", encoding="utf-8")
             case = {"run_dir": directory, "kind": "AGIK", "logs": [str(log)]}
             with patch("dlite.menubar.status_sync_folders.subprocess.run") as scheduler:
-                result = collect_folder_status([case], scoped=True)
+                with patch("pathlib.Path.resolve", side_effect=AssertionError("opened a simulation folder")), \
+                        patch("os.open", side_effect=AssertionError("opened a log")):
+                    self.assertEqual(collect_folder_status([case], scoped=True)["skipped"], 1)
+                result = collect_folder_status([case], scoped=True, recover=True)
             scheduler.assert_not_called()
             self.assertEqual(result["observations"][0]["status"], "CRASHED")
 
@@ -245,11 +222,11 @@ class RemoteStatusSyncTests(unittest.TestCase):
             output = f"42.7|TIMEOUT|2026-01-02T12:00:01|2026-01-02T12:02:00|{stdout}|{stderr}\n"
             with patch("dlite.menubar.status_sync_folders.subprocess.run",
                        return_value=SimpleNamespace(stdout=output, returncode=0)) as scheduler:
-                self.assertEqual(collect_folder_status([case], scoped=True)["skipped"], 1)
+                self.assertEqual(collect_folder_status([case], scoped=True, recover=True)["skipped"], 1)
                 scheduler.assert_not_called()
-                other = collect_folder_status([{**case, "job_id": "42.8"}], scoped=True)
+                other = collect_folder_status([{**case, "job_id": "42.8"}], scoped=True, recover=True)
                 self.assertEqual(other["skipped"], 1)
-                result = collect_folder_status([{**case, "job_id": "42.7"}], scoped=True)
+                result = collect_folder_status([{**case, "job_id": "42.7"}], scoped=True, recover=True)
                 self.assertEqual(result["observations"][0]["status"], "INTERRUPTED")
             self.assertEqual([call.args[0][0] for call in scheduler.call_args_list], ["sacct", "sacct"])
             self.assertIn("--jobs=42.8", scheduler.call_args_list[0].args[0])
@@ -265,11 +242,11 @@ class RemoteStatusSyncTests(unittest.TestCase):
             case = {"run_dir": directory, "kind": "AGIK", "logs": [str(log)]}
             with patch("dlite.menubar.status_sync_folders._read_queue", return_value={}):
                 log.write_text(marker + cleanup + "srun: Terminating StepId=12345.10\n", encoding="utf-8")
-                self.assertEqual("INTERRUPTED", collect_folder_status([case])["observations"][0]["status"])
+                self.assertEqual("INTERRUPTED", collect_folder_status([case], recover=True)["observations"][0]["status"])
                 log.write_text(marker + cleanup + "srun: Terminating StepId=12345.11\n", encoding="utf-8")
-                self.assertEqual(1, collect_folder_status([case])["skipped"])
+                self.assertEqual(1, collect_folder_status([case], recover=True)["skipped"])
                 log.write_text(marker + cleanup + "Starting from checkpoint\n", encoding="utf-8")
-                self.assertEqual(1, collect_folder_status([case])["skipped"])
+                self.assertEqual(1, collect_folder_status([case], recover=True)["skipped"])
 
     def test_shared_pool_uses_cancelled_step_from_the_latest_worker_attempt(self):
         with TemporaryDirectory() as directory:
@@ -292,7 +269,7 @@ class RemoteStatusSyncTests(unittest.TestCase):
             }
             with patch("dlite.menubar.status_sync_folders._read_step_accounting",
                        return_value=accounting) as sacct:
-                result = collect_folder_status(cases)
+                result = collect_folder_status(cases, recover=True)
             sacct.assert_called_once_with({"111.2", "123.2"})
             self.assertEqual(1, result["skipped"])
             self.assertEqual([("case_a", "INTERRUPTED", "123.2")],
@@ -300,4 +277,4 @@ class RemoteStatusSyncTests(unittest.TestCase):
 
             accounting["111.2"] = [("RUNNING", datetime(2026, 1, 2, 12, 2, tzinfo=timezone.utc), None)]
             with patch("dlite.menubar.status_sync_folders._read_step_accounting", return_value=accounting):
-                self.assertEqual(2, collect_folder_status(cases)["skipped"])
+                self.assertEqual(2, collect_folder_status(cases, recover=True)["skipped"])

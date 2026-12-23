@@ -38,6 +38,8 @@ cannot confirm availability. Distinguish scientific status, catalog, current
 worker attempt and scheduler. Verify progress beyond restart from saved steps
 or time. Check only necessary files and respect transfer limits.
 
+For PBS or Slurm launcher preparation, read [job submission](references/pools.md).
+
 For authorized updates or figures read [maintenance](references/maintenance.md).
 Preserve IDs and relations. Setup and maintenance never authorize job changes
 or launches. For papers or PDFs read [literature](references/literature.md).

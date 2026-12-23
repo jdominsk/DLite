@@ -145,16 +145,23 @@ struct Snapshot: Decodable, Equatable {
     }
 
     func statusSyncTargets(activeOnly: Bool = false) -> [StatusSyncTarget] {
-        // Read worker attempts before a folder-only completion can retire the case.
-        let sources: [StatusSyncSource] = [.database, .folders, .polaris]
+        // Read worker attempts before checking standalone jobs.
+        let sources: [StatusSyncSource] = [.database, .folders, .polaris, .aurora]
         return sources.flatMap { source in
             projects.compactMap { project in
                 guard project.supportsSyncSource(source) else { return nil }
-                if activeOnly, !(project.simulations ?? []).contains(where: { run in
-                    run.disposition == nil &&
-                        (run.awaitsRemoteCheck || (source == .database && run.status.lowercased() == "interrupted"))
-                        && (run.details?.machine ?? source.machineName) == source.machineName
-                }) { return nil }
+                if activeOnly && !project.hasPreparedJobs(for: source) {
+                    let site = source.machineName.lowercased()
+                    let checksPools = source == .database || source == .polaris
+                    let hasRuns = (project.simulations ?? []).contains { run in
+                        run.disposition == nil && (run.remoteMachine ?? site) == site &&
+                            (run.awaitsRemoteCheck || (checksPools && run.status.lowercased() == "interrupted"))
+                    }
+                    // Job entities are separate from simulations. The local planner
+                    // checks their site and eligibility before contacting PBS.
+                    let hasJobs = source == .polaris && project.catalog?.contains { $0.kind == "job" } == true
+                    guard hasRuns || hasJobs else { return nil }
+                }
                 return StatusSyncTarget(projectUID: project.uid, projectName: project.name, source: source)
             }
         }
@@ -332,6 +339,7 @@ struct ProjectSnapshot: Decodable, Equatable, Identifiable {
     let simulationPools: [ProjectSimulation]?
     let poolGroups: [ProjectPool]?
     let hasPerlmutterPools: Bool?
+    let preparedSites: [String]?
     let catalog: [ProjectCatalogObject]?
 
     var id: String { uid }
@@ -364,12 +372,18 @@ struct ProjectSnapshot: Decodable, Equatable, Identifiable {
         machines.contains { $0.caseInsensitiveCompare("Polaris") == .orderedSame }
     }
 
+    func hasPreparedJobs(for source: StatusSyncSource) -> Bool {
+        // The database check covers Perlmutter preparations, including standalone runs.
+        source != .folders && source != .selection && preparedSites?.contains(source.machineName.lowercased()) == true
+    }
+
     func supportsSyncSource(_ source: StatusSyncSource) -> Bool {
+        if hasPreparedJobs(for: source) { return true }
         switch source {
-        case .database: supportsStatusSync
-        case .folders: supportsFolderStatusVerification
-        case .polaris: supportsPolarisStatusSync
-        case .selection: false // A selection always needs explicit run IDs.
+        case .database: return supportsStatusSync
+        case .folders: return supportsFolderStatusVerification
+        case .polaris: return supportsPolarisStatusSync
+        case .aurora, .selection: return false
         }
     }
 
@@ -490,6 +504,7 @@ struct ProjectSimulationDetails: Decodable, Equatable {
     let activityEstimated: Bool?
     let observedAt: String?
     let jobId: String?
+    let dependentJobIds: [String]?
     let scientificStatus: String?
     let archivePath: String?
     let archiveStatus: String?
@@ -921,9 +936,10 @@ struct Dashboard: View {
 
     private func selectionHelp(_ targets: [StatusSyncTarget]) -> String {
         let count = targets.reduce(0) { $0 + ($1.selection?.runUids.count ?? 0) }
-        if count == 0 { return "No matching simulations have a recorded remote machine." }
+        if targets.isEmpty { return "No matching simulations or prepared jobs have a recorded remote machine." }
+        if count == 0 { return "Sync prepared jobs for the selected projects and sites." }
         let matches = count == 1 ? "1 matching simulation" : "\(count.formatted()) matching simulations"
-        return "Check \(matches). Eligible runs in the same small pool database may also refresh."
+        return "Sync the site and pool databases for \(matches). Refresh skips folder searches."
     }
 
     private func remoteSyncButton(_ targets: [StatusSyncTarget]) -> some View {
@@ -1138,14 +1154,19 @@ struct Dashboard: View {
             let flagged = feedFilter == .attention && workerReport($0.run, in: $0.project) != nil
             return (feedFilter.includes($0.run) || flagged) && feedFilters.includes($0)
         }
-        return SimulationSelection(feed: feed, matching: matching, targets: StatusSyncTarget.selected(matching))
+        let projects = snapshot.projects.filter { feedFilters.projects?.contains($0.uid) ?? true }
+        let targets = StatusSyncTarget.selected(matching, preparedProjects: projects, machines: feedFilters.machines)
+        return SimulationSelection(feed: feed, matching: matching, targets: targets)
     }
 
     private func simulationsView(_ snapshot: Snapshot, selection: SimulationSelection) -> some View {
         let feed = selection.feed
-        let projects = snapshot.projects.filter { !($0.simulations ?? []).isEmpty }
+        let projects = snapshot.projects.filter { !($0.simulations ?? []).isEmpty || !($0.preparedSites ?? []).isEmpty }
         let projectChoices = projects.map { ChecklistChoice(id: $0.uid, name: $0.name) }.sorted(by: ChecklistChoice.byName)
-        let hosts = Dictionary(feed.map { ($0.machineID, $0.machine) }, uniquingKeysWith: { first, _ in first })
+        var hosts = Dictionary(feed.map { ($0.machineID, $0.machine) }, uniquingKeysWith: { first, _ in first })
+        for project in projects {
+            for site in project.preparedSites ?? [] { hosts[site] = site.capitalized }
+        }
         let machines = hosts.map { ChecklistChoice(id: $0.key, name: $0.value) }.sorted(by: ChecklistChoice.byName)
         let grouped = snapshot.groupedSimulationFeed(selection.matching, in: feedFilters.projects)
         let rows = recordSort.sorted(grouped, name: \.name, date: \.sortDate)
@@ -1329,7 +1350,7 @@ struct Dashboard: View {
         }
         let entries = matching.map { SimulationEntry(id: project.simulationKey($0.uid), project: project, run: $0) }
         return ProjectSimulationSelection(types: types, selectedKind: selectedKind, matching: matching,
-                                          targets: StatusSyncTarget.selected(entries))
+                                          targets: StatusSyncTarget.selected(entries, preparedProjects: [project]))
     }
 
     private func projectSimulations(_ selection: ProjectSimulationSelection, project: ProjectSnapshot) -> some View {
@@ -1609,8 +1630,16 @@ struct Dashboard: View {
                 }
                 .controlSize(.small)
                 .disabled(busy || machine == nil)
-                .help("Check this simulation. Eligible runs in the same small pool database may also refresh.")
+                .help("Sync the site database and this simulation’s pool database without searching folders.")
                 .accessibilityLabel("Refresh status for \(simulation.name)")
+                if let machine {
+                    Button("Recover from files") {
+                        statusSync.refreshRun(projectUID: project.uid, key: key, machine: machine, recoverFolders: true)
+                    }
+                    .controlSize(.small)
+                    .disabled(busy)
+                    .help("Allow a search of this simulation’s output folder or registered logs for missing evidence.")
+                }
                 if machine == nil {
                     Text("No remote machine recorded.").foregroundStyle(.secondary)
                 } else if selected && check?.result == nil {
@@ -1823,6 +1852,9 @@ struct Dashboard: View {
             if let note = simulation.reviewNote, !note.isEmpty { detailLine("Review note", note) }
             if let machine = details?.machine { detailLine("Machine", machine) }
             if let job = details?.jobId { detailLine("Recorded job ID", job) }
+            if let jobs = details?.dependentJobIds, !jobs.isEmpty {
+                detailLine("Recorded dependent jobs", jobs.joined(separator: ", "))
+            }
             if let attempts = details?.attempts, !attempts.isEmpty {
                 DisclosureGroup("Recent attempts (\(attempts.count))") {
                     ForEach(attempts.indices, id: \.self) { index in
@@ -2101,7 +2133,9 @@ struct Dashboard: View {
         } else if filtered || !sources.isEmpty || !targets.isEmpty {
             Menu {
                 if filtered || !targets.isEmpty {
-                    Button(filtered ? "Check matching simulations" : StatusSyncSource.selection.actionTitle) {
+                    let preparedOnly = !targets.isEmpty && targets.allSatisfy { $0.selection?.preparedOnly == true }
+                    let title = filtered ? "Check matching simulations" : StatusSyncSource.selection.actionTitle
+                    Button(preparedOnly ? "Sync prepared jobs" : title) {
                         statusSync.refreshAll(targets)
                         detail = .remoteSync
                     }
@@ -2185,10 +2219,21 @@ struct Dashboard: View {
 
     private func statusSyncCounts(_ result: StatusSyncResult) -> String? {
         var counts: [String] = []
-        if let applied = result.applied, let recorded = result.recorded, recorded > 0 {
+        if let reconciled = result.reconciled {
+            if let jobs = result.discovered, jobs > 0 {
+                counts.append(jobs == 1 ? "1 new PBS job" : "\(jobs) new PBS jobs")
+            }
+            counts += ["\(reconciled) reconciled on Polaris", "\(result.recorded ?? 0) saved locally"]
+        } else if let applied = result.applied, let recorded = result.recorded, recorded > 0 {
             counts += ["\(applied) changed", "\(recorded) observations saved"]
         } else if let checked = result.checked, checked > 0 {
             counts.append("\(checked) checked")
+        }
+        if let checked = result.preparedChecked {
+            counts.append(checked == 1 ? "1 prepared job checked" : "\(checked) prepared jobs checked")
+        }
+        if let missing = result.preparedMissing {
+            counts.append(missing == 1 ? "1 missing registration" : "\(missing) missing registrations")
         }
         if let unverified = result.unverified, unverified > 0 {
             counts.append("\(unverified) unverified")
@@ -2208,7 +2253,7 @@ struct Dashboard: View {
             : "Open Terminal and run \(login.command), then retry the check."
         statusSync.updateConnectionMessage(
             projectUID: projectUID, source: source, run: run, selectionID: selectionID,
-            message: source == .polaris ? message : "\(message) Renew your NERSC SSH certificate with sshproxy if needed."
+            message: source.machineName == "Perlmutter" ? "\(message) Renew your NERSC SSH certificate with sshproxy if needed." : message
         )
     }
 

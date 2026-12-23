@@ -19,6 +19,7 @@ from dlite.core.agent_usage import usage_enabled
 from dlite.core.attempt_history import attempt_history
 from dlite.core.simulation_times import simulation_times
 from dlite.core.timing_evidence import recovered_times
+from dlite.core.job_preparation import registered_preparations
 from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, record, utc_stamp
 from dlite.core.repository import LiteRepository, ReadOnlyRepository
 from dlite.core.run_evidence import (
@@ -171,6 +172,8 @@ def simulation_details(
         "run_path": run_path,
         **simulation_times(row, metadata, attempts=attempts, recovered=recovered),
         "job_id": recorded_job_id(metadata, row["status"]),
+        "dependent_job_ids": remote_status.get("dependent_job_ids")
+        if remote_status.get("local_status") == row["status"] else None,
         "attempts": attempts,
         "scientific_status": scientific_status,
         "files": files,
@@ -363,6 +366,7 @@ def project_details(
         "simulations": sorted(simulations, key=simulation_order),
         "pool_groups": sorted(groups, key=lambda group: (group["name"].casefold(), group["uid"])),
         "has_perlmutter_pools": any("Perlmutter" in pool_machines(pool) for pool in pools),
+        "prepared_sites": sorted({job.machine for job in registered_preparations(repo, entry["uid"])}),
         "simulation_pools": sorted(simulation_pools, key=simulation_order),
         "catalog_uids": [row["uid"] for row in rows if row["type"] not in catalog_types],
         "machines": machines,

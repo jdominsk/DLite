@@ -135,6 +135,97 @@ updates preserve matching restart artifacts, metrics and links while allowing
 distinct historical records. These rules do not reconstruct previously mixed
 records or establish the order of two undated reports.
 
+## Optional local provenance
+
+This section describes the `flowcept` branch. Its paths are relative to
+the documentation directory in that checkout.
+
+Flowcept recording (`flowcept.md`) uses the project profile for consent and
+existing `execution_provenance` artifacts for local workflow references.
+The menu-bar helpers use the policy reader (`../dlite/core/flowcept_policy.py`)
+without importing Flowcept. The gateway (`../dlite/tools/flowcept_gateway.py`)
+uses the optional adapter (`../dlite/adapters/flowcept.py`) in a separate process.
+The adapter rechecks the workspace and policy for each event and writes
+only to an existing project or member simulation. Capture never changes
+run status, scientific status, membership or the registry default.
+
+## HPC submission records
+
+[Job preparation](../dlite/core/job_preparation.py) records one
+`job_prepared` event for a registered pool or standalone target in the
+project database, then registers the same identity in the site's
+`prepared_jobs` table. A site registration is keyed by machine, scheduler,
+project, target kind and target UID. It stores the root and preparation
+time. A retry reuses the committed event. DLite submission wrappers check
+the registration and working directory before calling PBS or Slurm.
+
+Every manual selection and hourly poll checks preparations for the relevant
+project and site. The event's `last_check` receives the verified receipt and
+available allocation state. A missing site registration is reported. Pool
+members retain their individual worker statuses.
+
+The standalone [submission script](../dlite/tools/dlite_submit.py) calls
+the scheduler once and writes a row after acceptance. Each site has its own
+`$DLITE_HOME/operations.sqlite`, defaulting to `~/.dlite/operations.sqlite`.
+The `submissions` table identifies a job by machine, scheduler and job ID.
+It records project, target type and UID, root, UTC submission time and the
+dependency, node count and walltime when available. It stores no raw command
+line. Recording an existing ID again is idempotent for the same target.
+If bookkeeping fails after acceptance, stdout still carries the job ID and
+stderr gives a record-only recovery command. The script never retries a submission.
+
+The Mac remains the project catalog. On a status check, the [login reader](../dlite/menubar/status_sync_submissions.py)
+looks up recent receipts only for registered targets on the selected machine
+and matches project, UID, type and directory. PBS checks batch exact IDs
+for each source. A unique live job takes priority over a dependent
+successor. The dashboard dates pending cases by submission and displays
+recorded dependent IDs separately. A receipt alone cannot establish live
+scheduler state, and a running allocation alone cannot establish a worker claim.
+
+The pool's own database still owns claims, finishes, and restart paths.
+New worker tables should include a nullable `job_id TEXT` field. The shared
+claim helper fills it in the claim transaction. Existing tables are read
+without migration. A claim with no matching scheduler job stays unconfirmed.
+The central schema and operational status vocabulary are unchanged.
+
+### Two-step Polaris refresh
+
+Manual selection identifies the site database and each linked worker
+database. All unambiguous project cases in those worker databases are in
+scope. The site database can also supply fresh observations for other
+eligible runs without contacting their workers. Reading a site's stored
+allocation status never triggers a folder search. Explicit
+`--recover-folders` on a selection permits inspection of registered logs
+or legacy PBS segment directories only for the selected cases. Routine
+checks retain the last verified status when evidence is insufficient.
+
+Manual and hourly checks use the same project, site and pool identities.
+The hourly check includes interrupted pool cases and filters out reviewed
+and completed cases after checking for ambiguous identities.
+
+1. **Reconcile on Polaris.** The login reader checks receipts, workers and
+   exact PBS IDs. For missing links it uses the login user's active and
+   retained jobs. It requires an exact canonical working directory or
+   matching default PBS output and error paths on the submission host.
+   A partial response, competing live jobs or more than 256 selected IDs
+   prevents directory inference. An exact worker ID can distinguish recorded
+   finishes. The [site store](../dlite/menubar/status_sync_store.py) commits
+   recovered submissions, PBS states in `job_observations` and case evidence
+   in `run_observations` together in the site's `operations.sqlite`. A
+   conflicting receipt blocks reassignment. Missing confirmation invalidates
+   that case for import and leaves its last observation time intact.
+2. **Sync to the Mac.** The reader opens the committed records read-only,
+   matching machine, project, run UID and the registered source identity.
+   The Mac checks freshness, membership, local row version and attempt
+   evidence before applying each observation. A verified inferred pool
+   database is linked once as a `pool_database` artifact. A separate
+   `sync` reads the same records without contacting PBS or the workers.
+
+The [menu-bar helper](../dlite/menubar/README.md) supports both phases
+independently. Its `preview` uses scoped copies in an in-memory site
+database and stops before the local write. The older `check` and `apply`
+pair retains its source-specific preview format.
+
 ## Remote observations and attempts
 
 The [simulation clock reader](../dlite/core/simulation_times.py) separates
@@ -157,9 +248,13 @@ its registered project and machine. The hourly plan filters after resolving
 identities so even a hidden duplicate keeps a match ambiguous. Perlmutter
 worker databases can identify a case by `runs.run_dir`, `cases.out_dir` or
 `runs.input_path` together with its case ID. Inferring a missing `pool.db`
-location requires a matching project, pool, root and database in the remote
-`datamak_pool.json`. Folder checks use registered paths and scheduler or log
-evidence. Polaris checks use exact recorded PBS IDs.
+location requires a matching project, pool, root and database. A legacy PBS
+`datamak_pool.json` missing the pool UID also needs the matching manifest or
+import packet and exact case inputs. For legacy workers without a job column,
+the reader can verify a PBS ID in the current segment's log header against
+the case claim, worker and timestamps. Only a checkpoint from that segment
+with its index file can supply the interrupted case's restart path. Folder
+checks use registered paths and scheduler or log evidence.
 
 The app checks worker rows before folders. A worker claim that lacks Slurm
 confirmation can produce a temporary warning. Only verified evidence passes

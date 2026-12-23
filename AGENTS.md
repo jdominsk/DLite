@@ -62,6 +62,14 @@ authorize launching jobs, copying large data, or changing simulation workflows.
 - Treat this registry as a machine-level locator only.  Keep project DBs and
   profiles in their project workspaces.
 
+## Job Preparation
+
+For every job prepared for Polaris, Aurora or Perlmutter, first register
+the pool or standalone run in its project catalog. Before handoff or
+submission, run [`prepare-job`](skills/dlite/references/pools.md#register-a-prepared-job)
+and confirm `"state": "registered"`. This records preparation in the project
+and the site's `operations.sqlite`. Only the operator submits jobs.
+
 ## DLite Agent Integration
 
 - Track DLite development goals and validation results in [TASKS.md](TASKS.md).

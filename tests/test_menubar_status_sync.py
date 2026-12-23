@@ -106,24 +106,28 @@ class MenuBarStatusSyncTest(unittest.TestCase):
                                        path=f"/pscratch/{pool}/{uid}", metadata={"case_id": uid})
                     for parent in (self.project, pool):
                         repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=parent)
-        # Only the last pool had time for an extra lookup. Ignore unrequested evidence.
         result, calls = self.refresh_selection(["case_a", "included1"], "perlmutter", {
             "observations": [self.remote("case_a", status="PENDING"),
+                             self.remote("case_a2"),
                              self.remote("included1", pool_path="/pscratch/included/pool.db", status="PENDING"),
                              self.remote("included2", pool_path="/pscratch/included/pool.db", status="PENDING")],
-            "checked": 3, "skipped": 0, "pool_counts": [1, 2], "unreadable_pools": 0,
+            "checked": 4, "skipped": 0, "pool_counts": [2, 2], "unreadable_pools": 0,
         })
         program = calls[0].kwargs["input"]
         self.assertIn("perlmutter.nersc.gov", calls[0].args[0])
         self.assertIn("/pscratch/included/pool.db", program)
         self.assertNotIn("excluded", program)
         self.assertNotIn("case_b", program)
-        self.assertEqual((result["recorded"], result["skipped"]), (2, 1))
+        self.assertIn("case_a2", program)
+        self.assertIn("included2", program)
+        self.assertEqual((result["recorded"], result["skipped"]), (4, 0))
         with LiteRepository(self.db) as repo:
-            for uid in ("case_a2", "included2", "excluded1", "excluded2"):
+            for uid in ("case_a2", "included2"):
+                self.assertIn(STATUS_SYNC_OBSERVATION, json.loads(repo.get_entity(uid)["metadata_json"]))
+            for uid in ("case_b", "excluded1", "excluded2"):
                 self.assertNotIn(STATUS_SYNC_OBSERVATION, json.loads(repo.get_entity(uid)["metadata_json"]))
 
-    def test_filtered_refresh_keeps_all_selected_cases_in_large_pool(self):
+    def test_filtered_refresh_checks_the_entire_large_pool_with_selected_cases_first(self):
         with LiteRepository(self.db) as repo:
             for i in range(15):
                 uid = f"unselected-{i}"
@@ -131,13 +135,38 @@ class MenuBarStatusSyncTest(unittest.TestCase):
                                    path=f"/pscratch/{uid}", metadata={"case_id": uid})
                 for parent in ("pool", self.project):
                     repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=parent)
-        result, calls = self.refresh_selection(["case_a2", "case_a"], "perlmutter", {
-            "checked": 2, "skipped": 0, "observations": [self.remote(), self.remote("case_a2")],
-            "unreadable_pools": 0, "pool_counts": [2],
+        selected = ["case_a2", "case_a"]
+        plan = resolve_plan(self.project, self.config, machine="perlmutter", run_uids=frozenset(selected))
+        pool, = plan.pools
+        self.assertEqual((len(pool.cases), pool.required_count, plan.skipped), (17, 2, 0))
+        self.assertEqual({case.uid for case in pool.cases[:2]}, set(selected))
+        result, calls = self.refresh_selection(selected, "perlmutter", {
+            "checked": 17, "skipped": 15, "observations": [self.remote(), self.remote("case_a2")],
+            "unreadable_pools": 0, "pool_counts": [17],
         })
-        self.assertEqual(result["recorded"], 2)
-        self.assertIn('"required_count": 2', calls[0].kwargs["input"])
-        self.assertNotIn("unselected-", calls[0].kwargs["input"])
+        self.assertEqual((result["recorded"], result["skipped"]), (2, 15))
+        self.assertIn("unselected-14", calls[0].kwargs["input"])
+
+    def test_pbs_pool_selection_includes_other_members_and_requires_unique_identities(self):
+        for machine in ("polaris", "aurora"):
+            with self.subTest(machine=machine):
+                with LiteRepository(self.db) as repo, repo.conn as db:
+                    db.execute("UPDATE entity SET path=?, metadata_json=? WHERE uid='pool'",
+                               ("/work/pool.db", json.dumps({"machine": machine})))
+                    for uid in ("case_a", "case_a2"):
+                        db.execute("UPDATE entity SET path=?, metadata_json=? WHERE uid=?",
+                                   (f"/work/{uid}", json.dumps({"case_id": uid}), uid))
+                options = {"machine": machine, "run_uids": frozenset({"case_a"})}
+                plan = resolve_plan(self.project, self.config, **options)
+                pool, = plan.pools
+                self.assertEqual([case.uid for case in pool.cases], ["case_a", "case_a2"])
+                self.assertEqual((pool.required_count, plan.skipped), (1, 0))
+                with LiteRepository(self.db) as repo, repo.conn as db:
+                    db.execute("UPDATE entity SET metadata_json=? WHERE uid='case_a2'",
+                               (json.dumps({"case_id": "case_a"}),))
+                ambiguous = resolve_plan(self.project, self.config, **options)
+                self.assertFalse(ambiguous.parts())
+                self.assertEqual(ambiguous.skipped, 1)
 
     def test_empty_stale_mixed_or_invalid_selection_never_opens_ssh(self):
         with LiteRepository(self.db) as repo:
@@ -212,7 +241,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
         with LiteRepository(self.db) as repo:
             self.assertNotIn(STATUS_SYNC_OBSERVATION, json.loads(repo.get_entity("flux")["metadata_json"]))
 
-    def test_refresh_run_prioritizes_selected_case_and_only_checks_its_small_database(self):
+    def test_refresh_run_checks_pool_and_reports_selected_case_status(self):
         with LiteRepository(self.db) as repo:
             repo.upsert_entity(uid="other", type="pool", name="Other", path="/pscratch/other.db")
             repo.upsert_entity(uid="outside", type="simulation", name="Outside", status="running",
@@ -228,23 +257,26 @@ class MenuBarStatusSyncTest(unittest.TestCase):
         self.assertNotIn("/pscratch/other.db", program)
         self.assertNotIn("case_b", program)
         self.assertEqual((result["selected_status"], result["recorded"], result["applied"]), ("PENDING", 2, 1))
-        self.assertIn("1 other simulation", result["message"])
         with LiteRepository(self.db) as repo:
             self.assertEqual(repo.get_entity("case_a")["status"], "SUCCESS")
+            self.assertIn(STATUS_SYNC_OBSERVATION, json.loads(repo.get_entity("case_a")["metadata_json"]))
             self.assertEqual(repo.get_entity("outside")["status"], "running")
             self.assertEqual(repo.get_entity("case_b")["status"], "PENDING")
             self.assertIn(STATUS_SYNC_OBSERVATION, json.loads(repo.get_entity("case_a2")["metadata_json"]))
         pool, = resolve_plan(self.project, self.config, run_uid="case_a2").pools
-        self.assertEqual([case.uid for case in pool.cases], ["case_a2"])
+        self.assertEqual([case.uid for case in pool.cases], ["case_a2", "case_a"])
+        self.assertEqual(pool.required_count, 1)
 
-    def test_refresh_run_does_not_claim_selected_status_when_only_a_neighbor_is_verified(self):
+    def test_refresh_run_rejects_another_project_case_in_remote_response(self):
         result, _ = self.refresh_run("case_a2", {
-            "observations": [self.remote()], "checked": 2, "skipped": 1, "unreadable_pools": 0,
+            "observations": [self.remote("case_b")], "checked": 2, "skipped": 1, "unreadable_pools": 0,
         })
-        self.assertEqual((result["state"], result["recorded"]), ("unavailable", 1))
-        self.assertIn("No fresh status", result["message"])
+        self.assertEqual(result["skipped"], 2)
+        self.assertNotIn("selected_status", result)
         with LiteRepository(self.db) as repo:
-            self.assertEqual(repo.get_entity("case_a2")["status"], "PENDING")
+            for uid in ("case_a", "case_a2", "case_b"):
+                self.assertEqual(repo.get_entity(uid)["status"], "PENDING")
+                self.assertNotIn(STATUS_SYNC_OBSERVATION, json.loads(repo.get_entity(uid)["metadata_json"]))
 
     def test_refresh_run_rejects_wrong_project_database_host_and_ambiguous_identity_before_ssh(self):
         self.refresh_run("case_b")
@@ -259,20 +291,23 @@ class MenuBarStatusSyncTest(unittest.TestCase):
                                path="ssh://flux/pscratch/example", metadata={"case_id": "case_a"})
         self.refresh_run("case_a")
 
-    def test_refresh_run_limits_large_pool_to_one_case(self):
+    def test_refresh_run_excludes_ambiguous_members_and_other_sites_or_hosts(self):
         with LiteRepository(self.db) as repo:
-            for i in range(15):
-                uid = f"extra-{i}"
+            for uid, fields in (
+                ("other-site", {"machine": "aurora"}),
+                ("other-host", {"machine": "perlmutter", "remote_host": "other@perlmutter.nersc.gov"}),
+                ("invalid-host", {"remote_host": "-oUnsafe"}),
+                ("duplicate-1", {"case_id": "conflict"}),
+                ("duplicate-2", {"case_id": "conflict"}),
+            ):
                 repo.upsert_entity(uid=uid, type="simulation", name=uid, status="running",
-                                   path=f"/pscratch/{uid}", metadata={"case_id": uid})
+                                   path=f"/pscratch/{uid}", metadata={"case_id": uid, **fields})
                 for parent in ("pool", self.project):
                     repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=parent)
-        result, ssh = self.refresh_run("case_a", {
-            "observations": [self.remote()], "checked": 1, "skipped": 0, "unreadable_pools": 0,
-        })
-        self.assertEqual((result["checked"], result["recorded"]), (1, 1))
-        self.assertNotIn("extra-0", ssh.call_args.kwargs["input"])
-        self.assertNotIn("case_a2", ssh.call_args.kwargs["input"])
+        plan = resolve_plan(self.project, self.config, run_uid="case_a")
+        pool, = plan.pools
+        self.assertEqual([case.uid for case in pool.cases], ["case_a", "case_a2"])
+        self.assertEqual((pool.required_count, plan.skipped), (1, 0))
 
     def test_refresh_run_uses_one_standalone_folder_or_pbs_job(self):
         with LiteRepository(self.db) as repo:

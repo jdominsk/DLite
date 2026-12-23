@@ -162,6 +162,70 @@ Import figure audit metadata:
 python3 -m dlite.cli import-figure-audits project.sqlite path/to/figure_directory
 ```
 
+## Submit PBS and Slurm jobs
+
+On PBS systems, install [dqsub](dlite/tools/dqsub) in `~/.local/bin/` alongside
+the recorder in `~/.dlite/bin/`. Both files are in this checkout. To install
+them from a checkout already on the login host, run
+
+```sh
+install -d "$HOME/.local/bin" "$HOME/.dlite/bin"
+install -m 700 dlite/tools/dlite_submit.py "$HOME/.dlite/bin/"
+install -m 700 dlite/tools/dqsub "$HOME/.local/bin/"
+dqsub --help
+```
+
+Before handoff, register the prepared job from the machine with the project
+catalog. Install the current submission script on the login host first.
+Choose the pool command for a scan or the run command for a standalone job.
+
+```sh
+python3 -m dlite.cli prepare-job --project-uid PROJECT_UID --pool-uid POOL_UID
+python3 -m dlite.cli prepare-job --project-uid PROJECT_UID --run-uid RUN_UID
+```
+
+The target must already belong to the project. Add `--dry-run` to preview
+its identity locally. The normal command records the preparation in the
+project and on the site without launching a job. Retry the same command
+after a connection failure. Wait for `registered` before submitting.
+
+From a registered pool or standalone run directory, use `dqsub batch.pbs`.
+For a dependency, use `dqsub -W depend=afterok:123.server batch.pbs`.
+It preserves the working directory and PBS arguments, and prints the full
+job ID to stdout. Use a batch submission that returns its ID. Interactive
+sessions and suppressed job IDs are outside this workflow. Missing project,
+target or machine information stops the command before submission.
+
+### Direct recorder interface
+
+Install [the standalone Python script](dlite/tools/dlite_submit.py) as
+`~/.dlite/bin/dlite_submit.py` on each login host. The human operator runs
+one of these commands from the pool or run directory. For pools, DLite reads
+the machine, project and pool IDs from `datamak_pool.json`. For a pool
+with `batch.pbs`, copy [submit.sh](dlite/tools/submit.sh) to the pool root.
+Run `./submit.sh` there to call the same Python script. Invoking `qsub`
+or `sbatch` directly bypasses recording.
+
+```sh
+# PBS pool on Aurora or Polaris
+python3 -B ~/.dlite/bin/dlite_submit.py -- batch.pbs
+
+# Alternative for a PBS pool with a prerequisite job
+python3 -B ~/.dlite/bin/dlite_submit.py -- -W depend=afterok:123.server batch.pbs
+
+# Standalone Slurm run on Perlmutter
+python3 -B ~/.dlite/bin/dlite_submit.py --machine perlmutter \
+  --project-uid PROJECT_UID --run-uid RUN_UID -- job.sh
+```
+
+The script prints the accepted job ID and records it on that machine in
+`$DLITE_HOME/operations.sqlite` (default `~/.dlite/operations.sqlite`).
+If recording fails after acceptance, use the printed `--record-job` command
+with the original UTC submission time. Do not resubmit the job. The Mac
+dashboard checks known submissions for registered targets during refresh.
+Worker claims and new solver samples establish what actually ran.
+See [launcher and worker guidance](skills/dlite/references/pools.md).
+
 ## User-Level Project Index
 
 New DLite workspaces save their project profile and database under `.DLite/`.

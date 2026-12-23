@@ -1,0 +1,15 @@
+#!/bin/sh
+# Keep PBS_O_WORKDIR and all PBS arguments exactly as supplied by the caller.
+set -eu
+case "${1-}" in
+    --help|'')
+        printf '%s\n' 'Usage: dqsub [PBS options] script' \
+            'Run in a DLite pool or standalone run directory.' \
+            'Submits once through qsub and records the returned ID in DLite.' \
+            'Examples: dqsub batch.pbs' \
+            '          dqsub -W depend=afterok:123.server batch.pbs'
+        [ "${1-}" = --help ] && exit 0
+        exit 2
+        ;;
+esac
+exec python3 -B "$HOME/.dlite/bin/dlite_submit.py" --scheduler pbs -- "$@"

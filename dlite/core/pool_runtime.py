@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as _datetime
+import os
+import re
 import sqlite3
 from dataclasses import dataclass
 from typing import Optional, Sequence
@@ -43,6 +45,20 @@ def classify_process_result(
     return ProcessResult("CRASHED", "Application launcher exited nonzero")
 
 
+def _claim_job_fields(row: sqlite3.Row) -> dict[str, Optional[str]]:
+    """Clear stale IDs on every claim. Never guess between two schedulers."""
+    pbs = os.environ.get("PBS_JOBID")
+    slurm = os.environ.get("SLURM_JOB_ID")
+    if pbs and slurm:
+        pbs = slurm = None
+    if not pbs or not re.fullmatch(r"[0-9]+(?:\[[0-9]*\])?(?:\.[A-Za-z0-9-]+)*", pbs):
+        pbs = None
+    if not slurm or not re.fullmatch(r"[0-9]+(?:_[0-9]+)?", slurm):
+        slurm = None
+    fields = {"pbs_job_id": pbs, "slurm_job_id": slurm, "job_id": pbs or slurm}
+    return {name: value for name, value in fields.items() if name in row.keys()}
+
+
 def claim_next_run(
     conn: sqlite3.Connection,
     *,
@@ -68,14 +84,16 @@ def claim_next_run(
         conn.commit()
         return None
     when = timestamp or utc_now()
+    jobs = _claim_job_fields(row)
+    job_updates = "".join(f", {column}=?" for column in jobs)
     conn.execute(
-        """
+        f"""
         UPDATE runs
         SET status='RUNNING', worker_id=?, claimed_at=?, started_at=?,
-            finished_at=NULL, exit_code=NULL, last_error=NULL
+            finished_at=NULL, exit_code=NULL, last_error=NULL{job_updates}
         WHERE id=?
         """,
-        (worker_id, when, when, row["id"]),
+        (worker_id, when, when, *jobs.values(), row["id"]),
     )
     conn.execute(
         """

@@ -39,32 +39,56 @@ recorded output or run log. A status check or catalog edit alone cannot move
 the run to the top. Missing dates display as **Unknown**. Runs with unknown
 activity sort last and are excluded from date ranges.
 
-In **Simulations**, set the project, HPC, status, code and date filters, then
-use **Check now**, the header refresh icon or **⌘R**. Each checks the matching
-simulations, including matching members of collapsed pools. The tooltip shows
-the number with a recorded machine. With no matches, refresh is disabled.
-The header also respects status and type filters in a project's simulation list.
-Expand one simulation and use **Refresh status** to check just that run.
+In **Simulations**, **Check now**, the refresh icon and **⌘R** use the same
+selection, including matching members of collapsed pools. **Refresh status**
+on one expanded simulation selects that run. The selection determines which
+databases DLite opens.
 
-DLite groups the selected IDs by registered project, local database and
-execution site. It uses the recorded SSH destination or machine name and
-looks for a registered pool database, exact PBS job ID, or unique run
-directory with Slurm or log evidence. A pool can supply a missing machine
-when it is the run's only registered parent. Missing or ambiguous evidence
-leaves the status unchanged. If SSH sign-in is required, use **Connect…**
-where available or sign in to the displayed host in Terminal and retry.
+- For each selected project and HPC site, DLite checks all prepared jobs in
+  `~/.dlite/operations.sqlite`, even when status, code or date filters hide
+  every simulation. On Polaris it also imports fresh, verified observations
+  already saved there for other eligible runs in the same project.
+- Selecting any member of a pool checks all uniquely linked project cases
+  in that pool database, regardless of pool size. Unrelated worker databases
+  stay closed. A missing database link can be checked against the exact
+  pool marker and manifest at the registered root.
+- DLite can query PBS or Slurm for job status. It keeps the last verified
+  simulation status when the evidence is missing or ambiguous.
 
-Within each selected pool database DLite checks the requested cases first.
-If the pool has at most 16 candidate cases in the project and the database
-is at most 8 MiB, DLite can also check eligible cases in that same database.
-It stops starting extra lookups after one second of database reading.
-Standalone folder and PBS checks stay limited to selected runs. These controls
-do not trigger quota checks. Remote checks only read metadata and save
-verified observations locally.
+Routine checks never search output folders or open simulation logs. For an
+older case missing job or restart evidence, expand the simulation and choose
+**Recover from files**. This permits file checks only for that simulation.
+The worker databases and simulation files stay read-only. If SSH sign-in is
+required, use **Connect…** where available or sign in to the displayed host
+in Terminal and retry.
 
-The separate hourly check of eligible Perlmutter and Polaris records starts
-one hour after launch. Local catalog reloads every minute do not trigger
-remote simulation checks.
+On Polaris, **Check now** and the hourly check perform two steps. First, the
+login node reconciles active and recently finished PBS jobs with submissions
+and worker records in `~/.dlite/operations.sqlite`. Then the Mac reads the
+committed observations and saves verified changes in the registered project
+database. **Details** reports how many jobs were discovered, how many
+observations were reconciled and how many were saved locally.
+
+To preview both steps without writing either database, run this from the
+checkout with the registered project UID.
+
+```sh
+python3 -m dlite.menubar.status_sync --project-uid PROJECT_UID --source polaris preview
+```
+
+For separate operations use `reconcile` to update only the site database
+or `sync` to import its observations without another scheduler query.
+Use `refresh` for both. To preview recovery of one older simulation, pass
+its registered project, local database and UID explicitly.
+
+```sh
+printf '%s\n' '{"database_path":"/path/to/project.sqlite","machine":"polaris","run_uids":["RUN_UID"]}' |
+  python3 -m dlite.menubar.status_sync --project-uid PROJECT_UID --source selection --recover-folders preview
+```
+
+Hourly checks start one hour after launch. They include registered
+preparations on Polaris, Aurora and Perlmutter. Local catalog reloads every
+minute do not trigger remote checks.
 
 Click the refresh icon beside a machine in **Storage** to query its quota.
 DLite uses the existing SSH configuration and shares an authenticated connection
@@ -214,11 +238,16 @@ attempts** to see up to five verified attempts. The last completed step can
 be ahead of the saved checkpoint step. An attempt that starts and ends
 between checks may be absent if the worker overwrites its row.
 
-Choose **Verify simulation folders** to check prepared, pending or running simulations independently of the worker databases. Datamak reads registered logs and checks live Slurm state when the recorded job ID and working directory both match. It can also verify an interrupted step from Slurm accounting when the case log names the step or when Slurm records both exact output paths and the times match the recorded attempt. Missing or inconclusive evidence counts as unverified.
+Choose **Check Slurm jobs** to match recorded IDs and working directories
+against the queue. **Recover from files** on an individual simulation can
+also examine registered logs and check the recorded step in Slurm accounting.
 
 Both checks save verified observations to the local catalog and refresh the project when they finish. Open **Details** and expand the saved changes to see each old and new status. Hover over a change to see the evidence. The remote checks read metadata on Perlmutter and return only status metadata.
 
-In a project's **Project details**, choose **Check Polaris status** to refresh runs with a current PBS job ID. Datamak reuses an authenticated SSH connection to check the active queue and retained job history, then saves verified statuses automatically. Missing or ambiguous jobs count as unverified.
+In **Project details**, choose **Check Polaris status** to refresh registered
+pools and standalone jobs. DLite can recover missing database links from
+matching pool metadata and find native PBS submissions by their registered
+directories. Ambiguous jobs count as unverified.
 
 Extend the same interface to Aurora. Use read-only accounting lookups for tracked jobs that have left the queue and flag mismatches for review. A scheduler reports the allocation or job, and a pool reports individual cases.
 
