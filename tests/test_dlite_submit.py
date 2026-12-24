@@ -106,6 +106,27 @@ class SubmitTests(unittest.TestCase):
         self.assertEqual(row[8:], ("afterok:42.server", 8, "12:00:00"))
         self.assertNotIn(b"private value", self.db.read_bytes())
 
+    def test_site_names_match_the_catalog_and_aliases_do_not_change_identity(self):
+        from dlite.core.hpc_sites import HOSTS, SITES, site_id
+        from dlite.core.run_evidence import catalog_machine_id
+        for machine, host in HOSTS.items():
+            self.assertEqual(SITES[machine], "slurm" if machine == "perlmutter" else "pbs")
+            for alias in (machine, host.upper(), "owner@" + host + "."):
+                self.assertEqual(site_id(alias), machine)
+                self.assertEqual(catalog_machine_id(alias), machine)
+        self.assertIsNone(site_id("aurora.unrelated.test"))
+        self.assertIsNone(site_id("host@other@aurora"))
+        dlite_submit.prepare_target(self.identity, self.when)
+        marker = json.loads(self.pool.read_text())
+        marker.update(machine="WEST", target_machine="AURORA.ALCF.ANL.GOV")
+        self.pool.write_text(json.dumps(marker))
+        self.assertEqual(self.invoke("--machine", "aurora", "--", "batch.pbs")[0], 0)
+        self.assertEqual(self.rows()[0][:6], self.identity)
+        marker["machine"] = "polaris"
+        self.pool.write_text(json.dumps(marker))
+        self.assertIn("conflicting machine", self.invoke("--", "batch.pbs")[2])
+        self.launch.assert_called_once()
+
     def test_slurm_standalone_run(self):
         self.pool.unlink()
         dlite_submit.prepare_target(("perlmutter", "slurm", "p", "r", "simulation", str(self.root)), self.when)

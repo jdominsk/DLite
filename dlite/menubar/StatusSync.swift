@@ -52,7 +52,7 @@ enum StatusSyncSource: String, CaseIterable, Decodable {
         case .database: "Remote pool databases"
         case .folders: "Registered Slurm jobs"
         case .polaris: "PBS on Polaris"
-        case .aurora: "Prepared jobs on Aurora"
+        case .aurora: "PBS on Aurora"
         case .selection: "Remote status"
         }
     }
@@ -63,6 +63,13 @@ struct StatusSyncSelection: Encodable {
     let machine: String
     let runUids: [String]
     var preparedOnly: Bool?
+}
+
+private struct StatusSyncBatchRequest: Encodable {
+    let projectUid: String
+    let source: String
+    let automatic: Bool
+    let selection: StatusSyncSelection?
 }
 
 struct StatusSyncTarget: Identifiable {
@@ -81,6 +88,8 @@ struct StatusSyncTarget: Identifiable {
     var id: ID {
         ID(projectUID: projectUID, source: source, databasePath: selection?.databasePath, machine: selection?.machine)
     }
+
+    var machineID: String { (selection?.machine ?? source.machineName).lowercased() }
 
     var title: String {
         guard let selection else { return projectName }
@@ -159,6 +168,7 @@ struct StatusSyncResult: Decodable {
     let preparedMissing: Int?
     let unreadablePools: Int?
     let reportedActive: [PoolActivity]?
+    let tracking: JobTracking?
 
     init(error: Error, source: StatusSyncSource) {
         state = "unavailable"
@@ -178,15 +188,20 @@ struct StatusSyncResult: Decodable {
         preparedMissing = nil
         unreadablePools = nil
         reportedActive = nil
+        tracking = nil
     }
 }
 
 @MainActor
 final class StatusSyncStore: ObservableObject {
+    let jobTracking: JobTrackingStore
     @Published private(set) var results: [String: [StatusSyncSource: StatusSyncResult]] = [:]
     @Published private(set) var runChecks: [String: (key: SimulationKey, result: StatusSyncResult?)] = [:]
     @Published private(set) var operations: [String: StatusSyncSource] = [:]
     @Published private(set) var batch: StatusSyncBatch?
+    @Published private(set) var folderCatalog: FolderCatalog?
+    @Published private(set) var folderActionInProgress = false
+    private var folderRevision = 0
     private var poolReports: [String: [String: PoolActivity]] = [:]
 
     func poolReport(project: String, uid: String) -> PoolActivity? {
@@ -210,11 +225,69 @@ final class StatusSyncStore: ObservableObject {
     private let onRecorded: () -> Void
 
     init(bundle: Bundle, python: String, liteRoot: String, configDirectory: String?, onRecorded: @escaping () -> Void) {
-        script = bundle.url(forResource: "status_sync", withExtension: "py")
+        let script = bundle.url(forResource: "status_sync", withExtension: "py")
+        self.script = script
         self.python = python
         self.liteRoot = liteRoot
         self.configDirectory = configDirectory
         self.onRecorded = onRecorded
+        let enabled = bundle.object(forInfoDictionaryKey: "DatamakDemo") as? Bool != true
+        jobTracking = JobTrackingStore(enabled: enabled) { action, fields in
+            try Self.run(JobTracking.self, action: action, source: .selection,
+                         script: script, python: python, liteRoot: liteRoot, configDirectory: configDirectory,
+                         request: try JSONEncoder().encode(fields), timeout: 120)
+        }
+        if enabled { refreshFolderBadge() }
+    }
+
+    func refreshFolderBadge() {
+        // The list comes from the local cache. Report failures when the user opens it.
+        Task { try? await loadFolders() }
+    }
+
+    @discardableResult
+    func loadFolders(_ action: String = "folder-list", _ payload: FolderRequest? = nil) async throws -> FolderCatalog {
+        let revision = folderRevision
+        let catalog = try await folderAction(FolderCatalog.self, action, payload)
+        // A background list read must not reverse a review that finished while it was running.
+        if action == "folder-list", revision != folderRevision, let folderCatalog { return folderCatalog }
+        if action != "folder-list" { folderRevision += 1 }
+        folderCatalog = catalog
+        return catalog
+    }
+
+    func inspectFolders(_ ids: [String]) async throws -> [FolderPreview] {
+        struct Inspection: Decodable { let previews: [FolderPreview] }
+        return try await folderAction(Inspection.self, "folder-inspect", FolderRequest(ids: ids)).previews
+    }
+
+    func applyFolder(_ id: String, token: String, project: String) async throws -> String {
+        struct Applied: Decodable { let message: String; let recorded: Int }
+        let result = try await folderAction(Applied.self, "folder-apply",
+                                            FolderRequest(id: id, token: token, projectUid: project))
+        folderRevision += 1
+        if result.recorded > 0 { onRecorded() }
+        return result.message
+    }
+
+    private func folderAction<Response: Decodable & Sendable>(
+        _ response: Response.Type, _ action: String, _ payload: FolderRequest?
+    ) async throws -> Response {
+        // The review panel can close and reopen while a site request is in progress.
+        let exclusive = action != "folder-list"
+        if exclusive {
+            guard !folderActionInProgress else { throw SyncError.folderUnavailable("A folder check is already in progress.") }
+            folderActionInProgress = true
+        }
+        defer { if exclusive { folderActionInProgress = false } }
+        let (script, python, root, directory) = (self.script, self.python, liteRoot, configDirectory)
+        return try await Task.detached(priority: .utility) {
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            return try Self.run(response, action: action, source: .selection,
+                                script: script, python: python, liteRoot: root, configDirectory: directory,
+                                request: try payload.map(encoder.encode), timeout: 120)
+        }.value
     }
 
     func refresh(projectUID: String, source: StatusSyncSource = .database) {
@@ -298,18 +371,80 @@ final class StatusSyncStore: ObservableObject {
     func refreshAll(_ targets: [StatusSyncTarget], automatic: Bool = false) {
         guard !targets.isEmpty, batch?.isRunning != true, operations.isEmpty else { return }
         var seen = Set<StatusSyncTarget.ID>()
-        batch = StatusSyncBatch(targets: targets.filter { seen.insert($0.id).inserted }, automatic: automatic)
-        refreshNextTarget()
+        let unique = targets.filter { seen.insert($0.id).inserted }
+        // Keep each machine contiguous for the progress view, preserving first-seen order.
+        let grouped = Dictionary(grouping: unique, by: \.machineID)
+        var machines = Set<String>()
+        let ordered = unique.filter { machines.insert($0.machineID).inserted }.flatMap { grouped[$0.machineID] ?? [] }
+        batch = StatusSyncBatch(targets: ordered, automatic: automatic)
+        refreshNextMachine()
     }
 
-    private func refreshNextTarget() {
+    private func refreshNextMachine() {
         guard let batch, batch.isRunning else { return }
         let target = batch.targets[batch.completed]
-        startRefresh(projectUID: target.projectUID, source: target.source,
-                     automatic: batch.automatic, selection: target.selection) { [weak self] result in
-            guard let self else { return }
-            self.batch?.results[target.id] = result
-            self.refreshNextTarget()
+        let group = Array(batch.targets.dropFirst(batch.completed).prefix { $0.machineID == target.machineID })
+        if group.count == 1 {
+            startRefresh(projectUID: target.projectUID, source: target.source,
+                         automatic: batch.automatic, selection: target.selection) { [weak self] result in
+                guard let self else { return }
+                self.batch?.results[target.id] = result
+                self.refreshNextMachine()
+            }
+            return
+        }
+
+        // Python resolves the exact SSH account for each project before sharing any remote work.
+        let requests = group.map { item in
+            beginRefresh(projectUID: item.projectUID, source: item.source)
+            return StatusSyncBatchRequest(projectUid: item.projectUID, source: item.source.rawValue,
+                                          automatic: batch.automatic, selection: item.selection)
+        }
+        let (script, python, root, directory) = (self.script, self.python, liteRoot, configDirectory)
+        Task {
+            let responses: [StatusSyncResult]
+            do {
+                responses = try await Task.detached(priority: .utility) {
+                    let encoder = JSONEncoder()
+                    encoder.keyEncodingStrategy = .convertToSnakeCase
+                    let items = try Self.run([StatusSyncResult].self, action: "refresh-batch", source: .selection,
+                                             script: script, python: python, liteRoot: root, configDirectory: directory,
+                                             request: encoder.encode(requests), timeout: 120)
+                    guard items.count == requests.count else { throw SyncError.invalidResponse }
+                    return items
+                }.value
+            } catch {
+                responses = group.map { StatusSyncResult(error: error, source: $0.source) }
+            }
+            for (item, response) in zip(group, responses) {
+                finishRefresh(response, projectUID: item.projectUID, source: item.source)
+                self.batch?.results[item.id] = response
+            }
+            if responses.contains(where: { ($0.recorded ?? 0) > 0 }) { onRecorded() }
+            refreshNextMachine()
+            if operations.isEmpty && self.batch?.isRunning != true { refreshFolderBadge() }
+        }
+    }
+
+    private func beginRefresh(projectUID: String, source: StatusSyncSource, run: SimulationKey? = nil) {
+        operations[projectUID] = source
+        runChecks[projectUID] = run.map { ($0, nil) }
+        if source != .selection { results[projectUID]?[source] = nil }
+    }
+
+    private func finishRefresh(_ result: StatusSyncResult, projectUID: String, source: StatusSyncSource,
+                               run: SimulationKey? = nil) {
+        operations[projectUID] = nil
+        jobTracking.receive(result.tracking)
+        if let run {
+            runChecks[projectUID] = (run, result)
+        } else if source != .selection {
+            results[projectUID, default: [:]][source] = result
+        }
+        // Only a project-wide database check supersedes all prior worker reports.
+        if source == .database { poolReports[projectUID] = [:] }
+        for report in result.reportedActive ?? [] {
+            poolReports[projectUID, default: [:]][report.uid] = report
         }
     }
 
@@ -319,9 +454,7 @@ final class StatusSyncStore: ObservableObject {
         recoverFolders: Bool = false,
         completion: ((StatusSyncResult) -> Void)? = nil
     ) {
-        operations[projectUID] = source
-        runChecks[projectUID] = run.map { ($0.key, nil) }
-        if source != .selection { results[projectUID]?[source] = nil }
+        beginRefresh(projectUID: projectUID, source: source, run: run?.key)
         let script = self.script
         let python = self.python
         let liteRoot = self.liteRoot
@@ -351,7 +484,6 @@ final class StatusSyncStore: ObservableObject {
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.operations[projectUID] = nil
                 let result: StatusSyncResult
                 switch outcome {
                 case .success(let response):
@@ -359,18 +491,10 @@ final class StatusSyncStore: ObservableObject {
                 case .failure(let error):
                     result = StatusSyncResult(error: error, source: source)
                 }
-                if let run {
-                    self.runChecks[projectUID] = (run.key, result)
-                } else if selection == nil {
-                    self.results[projectUID, default: [:]][source] = result
-                }
-                // Only a project-wide database check supersedes all prior worker reports.
-                if source == .database { self.poolReports[projectUID] = [:] }
-                for report in result.reportedActive ?? [] {
-                    self.poolReports[projectUID, default: [:]][report.uid] = report
-                }
+                self.finishRefresh(result, projectUID: projectUID, source: source, run: run?.key)
                 if (result.recorded ?? 0) > 0 { self.onRecorded() }
                 completion?(result)
+                if self.operations.isEmpty && self.batch?.isRunning != true { self.refreshFolderBadge() }
             }
         }
     }
@@ -445,6 +569,9 @@ final class StatusSyncStore: ObservableObject {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let result = try? decoder.decode(response, from: data) else {
+            if action.hasPrefix("folder-"), let failure = try? decoder.decode(StatusSyncResult.self, from: data) {
+                throw SyncError.folderUnavailable(failure.message)
+            }
             throw SyncError.invalidResponse
         }
         return result
@@ -455,6 +582,7 @@ final class StatusSyncStore: ObservableObject {
         case helperUnavailable
         case interrupted
         case invalidResponse
+        case folderUnavailable(String)
 
         var errorDescription: String? {
             switch self {
@@ -462,6 +590,7 @@ final class StatusSyncStore: ObservableObject {
             case .helperUnavailable: "This build is missing the run status helper."
             case .interrupted: "The run status request timed out or was interrupted."
             case .invalidResponse: "DLite could not read the run status response."
+            case .folderUnavailable(let message): message
             }
         }
     }

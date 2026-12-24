@@ -145,21 +145,23 @@ struct Snapshot: Decodable, Equatable {
     }
 
     func statusSyncTargets(activeOnly: Bool = false) -> [StatusSyncTarget] {
-        // Read worker attempts before checking standalone jobs.
-        let sources: [StatusSyncSource] = [.database, .folders, .polaris, .aurora]
+        // A Perlmutter poll checks both pools and standalone Slurm jobs in one plan.
+        let sources: [StatusSyncSource] = activeOnly ? [.database, .polaris, .aurora] :
+            [.database, .folders, .polaris, .aurora]
         return sources.flatMap { source in
             projects.compactMap { project in
-                guard project.supportsSyncSource(source) else { return nil }
+                guard project.supportsSyncSource(source) ||
+                    (activeOnly && source == .database && project.supportsFolderStatusVerification) else { return nil }
                 if activeOnly && !project.hasPreparedJobs(for: source) {
                     let site = source.machineName.lowercased()
-                    let checksPools = source == .database || source == .polaris
                     let hasRuns = (project.simulations ?? []).contains { run in
                         run.disposition == nil && (run.remoteMachine ?? site) == site &&
-                            (run.awaitsRemoteCheck || (checksPools && run.status.lowercased() == "interrupted"))
+                            (run.awaitsRemoteCheck || run.status.lowercased() == "interrupted")
                     }
                     // Job entities are separate from simulations. The local planner
                     // checks their site and eligibility before contacting PBS.
-                    let hasJobs = source == .polaris && project.catalog?.contains { $0.kind == "job" } == true
+                    let hasJobs = (source == .polaris || source == .aurora) &&
+                        project.catalog?.contains { $0.kind == "job" } == true
                     guard hasRuns || hasJobs else { return nil }
                 }
                 return StatusSyncTarget(projectUID: project.uid, projectName: project.name, source: source)
@@ -383,7 +385,8 @@ struct ProjectSnapshot: Decodable, Equatable, Identifiable {
         case .database: return supportsStatusSync
         case .folders: return supportsFolderStatusVerification
         case .polaris: return supportsPolarisStatusSync
-        case .aurora, .selection: return false
+        case .aurora: return machines.contains { $0.caseInsensitiveCompare("Aurora") == .orderedSame }
+        case .selection: return false
         }
     }
 
@@ -645,7 +648,7 @@ struct Dashboard: View {
         let targets: [StatusSyncTarget]
     }
     private enum Detail: Hashable {
-        case project(String), projectObjects(String, String), machine(String), archiveQueue, remoteSync
+        case project(String), projectObjects(String, String), machine(String), archiveQueue, remoteSync, folderReview
     }
     private enum FeedFilter: String, CaseIterable {
         case all = "All", running = "Running", pending = "Pending", finished = "Finished", attention = "Warning"
@@ -727,6 +730,7 @@ struct Dashboard: View {
         let projectSelection = visibleProjectSimulations
         VStack(spacing: 0) {
             header(targets: projectSelection?.targets ?? selection?.targets ?? [])
+            if !isDemo { JobTrackingBanner(store: statusSync.jobTracking) }
             if let error = statusSync.reviewError {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.caption)
@@ -823,6 +827,7 @@ struct Dashboard: View {
         .frame(minHeight: resizePanel == nil ? Self.defaultSize.height : nil, maxHeight: .infinity)
         .tint(accent)
         .onChange(of: presentation) { _, _ in
+            if !isDemo { statusSync.refreshFolderBadge() }
             if !newCompletions.isEmpty {
                 tab = .simulations
                 detail = nil
@@ -897,7 +902,7 @@ struct Dashboard: View {
                     .controlSize(.small)
                     .frame(width: 30, height: 30)
                     .accessibilityLabel("Refreshing")
-            } else {
+            } else if detail != .folderReview {
                 Button {
                     if checkSimulations {
                         statusSync.refreshAll(targets)
@@ -1204,7 +1209,23 @@ struct Dashboard: View {
                     advancedFilters(feed)
                 }
                 Spacer(minLength: 0)
-                if !isDemo { remoteSyncButton(selection.targets).labelStyle(.iconOnly) }
+                if !isDemo {
+                    remoteSyncButton(selection.targets).labelStyle(.iconOnly)
+                    let count = statusSync.folderCatalog?.foldersToReview.count ?? 0
+                    Button { detail = .folderReview } label: {
+                        Text(count.formatted())
+                            .font(.caption.bold().monospacedDigit())
+                            .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 22, minHeight: 20)
+                            .background(count > 0 ? accent : Color.gray, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("Review folders across all sites and projects")
+                    .accessibilityLabel("Folders to review")
+                    .accessibilityValue(count.formatted())
+                }
             }
             .controlSize(.small)
             if !newCompletions.isEmpty {
@@ -1947,7 +1968,12 @@ struct Dashboard: View {
 
     private func storageView(_ snapshot: Snapshot) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Storage by machine")
+            HStack {
+                sectionTitle("Storage by machine")
+                Spacer()
+                if !isDemo { JobTrackingMenu(store: statusSync.jobTracking, machines: remoteQuotas.supportedMachines) }
+            }
+            if !isDemo { JobTrackingIssues(store: statusSync.jobTracking) }
             if snapshot.machines.isEmpty {
                 Text("No machine storage records are available.")
                     .font(.callout)
@@ -2087,6 +2113,8 @@ struct Dashboard: View {
             }
         case .archiveQueue:
             archiveQueueView(snapshot)
+        case .folderReview:
+            FolderReviewView(store: statusSync) { displayDate($0, includeTime: true) }
         case .remoteSync:
             if let batch = statusSync.batch {
                 HStack {
@@ -2221,9 +2249,9 @@ struct Dashboard: View {
         var counts: [String] = []
         if let reconciled = result.reconciled {
             if let jobs = result.discovered, jobs > 0 {
-                counts.append(jobs == 1 ? "1 new PBS job" : "\(jobs) new PBS jobs")
+                counts.append(jobs == 1 ? "1 new job" : "\(jobs) new jobs")
             }
-            counts += ["\(reconciled) reconciled on Polaris", "\(result.recorded ?? 0) saved locally"]
+            counts += ["\(reconciled) reconciled at the site", "\(result.recorded ?? 0) saved locally"]
         } else if let applied = result.applied, let recorded = result.recorded, recorded > 0 {
             counts += ["\(applied) changed", "\(recorded) observations saved"]
         } else if let checked = result.checked, checked > 0 {

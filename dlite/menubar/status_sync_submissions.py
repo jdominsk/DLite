@@ -14,15 +14,33 @@ if __package__:
 
 
 _SUBMISSION_JOB_IDS = {
-    "pbs": re.compile(r"[0-9]+\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*"),
-    "slurm": re.compile(r"[0-9]+"),
+    # A stored short ID or array parent is a receipt, not a unique live PBS job.
+    "pbs": re.compile(r"[0-9]+(?:\[[0-9]+\])?\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*"),
+    "slurm": re.compile(r"[0-9]+(?:_[0-9]+)?"),
 }
 
 
 def _submission_root(path):
-    if isinstance(path, str) and path.startswith("/") and "\0" not in path:
-        return os.path.realpath(path)
+    if (isinstance(path, str) and path.startswith("/") and not path.startswith("//")
+            and "\0" not in path and ".." not in path.split("/")):
+        root = os.path.normpath(path)
+        if root != "/":
+            return root
     return None
+
+
+def _same_root(machine, left, right, *, receipt=False):
+    left, right = _submission_root(left), _submission_root(right)
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    if machine == "polaris":
+        grand = "/lus/grand/projects/"
+        if ((left.startswith(grand) and right == "/grand/" + left[len(grand):])
+                or (right.startswith(grand) and left == "/grand/" + right[len(grand):])):
+            return True
+    return receipt and os.path.realpath(left) == os.path.realpath(right)
 
 
 def _valid_submission(receipt, job_pattern):
@@ -67,7 +85,7 @@ def lookup_submissions(machine, scheduler, project_uid, targets):
                 receipts = []
                 for row in rows:
                     receipt = dict(row)
-                    if (_submission_root(receipt.pop("root")) == root
+                    if (_same_root(machine, receipt.pop("root"), root, receipt=True)
                             and _valid_submission(receipt, _SUBMISSION_JOB_IDS[scheduler])):
                         receipts.append(receipt)
                         if len(receipts) == 16:
@@ -109,63 +127,109 @@ def choose_submission(submissions, states):
     return pending[head] if not children else None
 
 
-def shared_pbs_reader(collect, records, history):
-    """Use one exact-ID query for claims and receipts, scoped to one refresh."""
-    registered = {row["job_id"] for group in records.values() for row in group}
-    jobs = None
-
-    def read(job_ids):
-        nonlocal jobs
-        if jobs is None:
-            jobs = collect(sorted(registered.union(job_ids)), history=history)["observations"]
-        selected = set(job_ids)
-        matches = [j for j in jobs if j["job_id"] in selected]
-        return {"observations": matches, "checked": len(selected), "skipped": len(selected) - len(matches)}
-    return read
+def _receipt_time(value):
+    if isinstance(value, str):
+        try:
+            stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if stamp.tzinfo:
+                return stamp.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            pass
+    return None
 
 
-def attach_submissions(result, records, scheduler, targets, reader, *, discover=False):
-    """Join scheduler-confirmed submissions to existing registered targets only.
+def _verified_job(machine, scheduler, target, receipt, job):
+    """A scheduler number can be reused. Reject conflicting times or working directories."""
+    if not job or job.get("job_id") != receipt["job_id"]:
+        return None
+    directory = job.get("run_dir")
+    if (scheduler == "slurm" or directory is not None) and not _same_root(machine, directory, target["root"]):
+        return None
+    observed = _receipt_time(job.get("observed_at"))
+    submitted = _receipt_time(job.get("submitted_at"))
+    stamp = receipt.get("submitted_at") or job.get("submitted_at")
+    recorded = _receipt_time(stamp)
+    if (not observed or not recorded or recorded > observed
+            or (not submitted and (scheduler == "slurm" or job.get("submitted_at") is not None))
+            or (submitted and (submitted > observed or abs((submitted - recorded).total_seconds()) > 120))):
+        return None
+    changed = _receipt_time(job.get("status_at"))
+    if job.get("status_at") is not None and (not changed or changed > observed
+            or (submitted and changed < submitted) or (recorded - changed).total_seconds() > 120):
+        return None
+    started = _receipt_time(job.get("started_at")) or (changed if job["status"] == "RUNNING" else None)
+    if target.get("job_id") == job["job_id"]:
+        for field, current in (("submitted_at", submitted or recorded), ("started_at", started)):
+            previous = _receipt_time(target.get(field))
+            if previous and current and abs((current - previous).total_seconds()) > 120:
+                return None
+    if job["status"] not in ("PENDING", "RUNNING"):
+        if not changed:
+            return None
+        if scheduler == "slurm" and (not started or not submitted <= started <= changed
+                                      or _receipt_time(job.get("finished_at")) != changed):
+            return None
+    return dict(job, submitted_at=stamp, run_dir=target["root"])
 
-    A queued allocation can date a waiting pool member. Only the worker
-    reader can establish that member's claim, progress, restart or exit.
-    """
-    if not records:
-        return result
-    job_ids = {row["job_id"] for group in records.values() for row in group}
-    if scheduler == "pbs":
-        jobs = {j["job_id"]: j for j in reader(sorted(job_ids))["observations"]}
-    elif targets[0]["target_kind"] == "pool":
-        jobs = {job: {"status": state, "job_state": state}
-                for job, state in reader(job_ids).items()}
-    else:
-        # Reuse the folder reader's exact Slurm working directory match.
-        directories = {t["root"] for t in targets}
-        jobs = {}
-        for directory, rows in reader(directories, job_ids).items():
-            for job, state, _, started in rows:
-                jobs[job] = {"status": state, "job_state": state, "run_dir": directory}
-                if state == "RUNNING" and started not in ("N/A", "Unknown"):
-                    jobs[job]["status_at"] = started + "Z"
-    states = {job: j["status"] for job, j in jobs.items()}
-    observations = result["observations"]
-    checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    pools = {}
+
+def attach_submissions(result, records, scheduler, targets, reader, *, discover=False, machine=None):
+    """Attach verified allocations separately from the results of individual workers."""
+    pattern = _SUBMISSION_JOB_IDS[scheduler]
+    owners = {}
     for target in targets:
         uid = target["target_uid"]
-        receipts = records.get(uid, [])
+        ids = [r["job_id"] for r in records.get(uid, [])]
+        if target.get("job_id"):
+            ids.append(target["job_id"])
+        for job_id in ids:
+            if isinstance(job_id, str) and pattern.fullmatch(job_id):
+                owners.setdefault(job_id, set()).add(uid)
+    requested = sorted(job for job, uids in owners.items() if len(uids) == 1)
+    if not requested:
+        return result
+    jobs = reader(requested)
+    if scheduler == "pbs":
+        jobs = {j["job_id"]: j for j in jobs["observations"]}
+    observations = result["observations"]
+    allocations, pools = [], {}
+    for target in targets:
+        uid = target["target_uid"]
+        receipts = list(records.get(uid, []))
+        exact = target.get("job_id")
+        if exact and not any(r["job_id"] == exact for r in receipts):
+            receipts.append({"job_id": exact})
+        verified = {}
+        for row in receipts:
+            jid = row["job_id"]
+            if owners.get(jid) != {uid} or jid not in jobs:
+                continue
+            job = _verified_job(machine, scheduler, target, row, jobs[jid])
+            if job:
+                verified[jid] = job
+                allocations.append({**target, **job})
+            elif (row.get("submitted_at") or jobs[jid].get("submitted_at")
+                  or jobs[jid].get("run_dir") is not None
+                  and not _same_root(machine, jobs[jid]["run_dir"], target["root"])):
+                # Do not let an unverified raw exact-ID response bypass a receipt conflict.
+                observations[:] = [r for r in observations if r.get("job_id") != jid
+                                   or r.get("pool_path") and r["status"] not in ("RUNNING", "CLAIMED")]
+        states = {jid: job["status"] for jid, job in verified.items()}
         receipt = choose_submission(receipts, states)
+        if not receipt and target["target_kind"] == "simulation" and not any(
+                state in ("PENDING", "RUNNING") for state in states.values()):
+            # An exact terminal ID can coexist with earlier attempts. Never
+            # pick between competing finishes by sorting their timestamps.
+            candidate = exact or (receipts[0]["job_id"] if len(receipts) == 1 else None)
+            if candidate in verified and all(
+                    r["job_id"] == candidate or r["submitted_at"][:19] < verified[candidate]["submitted_at"][:19]
+                    for r in receipts):
+                receipt = next(r for r in receipts if r["job_id"] == candidate)
         if not receipt:
             continue
-        job = jobs[receipt["job_id"]]
-        if job.get("run_dir", target["root"]) != target["root"]:
-            continue
-        details = {"submission_uid": uid, "submitted_at": receipt["submitted_at"],
-                   "job_id": receipt["job_id"], "job_state": job["job_state"],
-                   "observed_at": checked_at}
-        # A submitted successor may still be held. Show its recorded identity
-        # without treating the successor as the current allocation.
         parent = receipt["job_id"]
+        job = verified[parent]
+        details = {"submission_uid": uid, "submitted_at": job["submitted_at"],
+                   "job_id": parent, "job_state": job["job_state"], "observed_at": job["observed_at"]}
         aliases = {parent, parent.split(".", 1)[0]}
         children = [r["job_id"] for r in receipts if r["job_id"] != parent
                     and (r.get("dependency") or "").partition(":")[2] in aliases]
@@ -175,20 +239,25 @@ def attach_submissions(result, records, scheduler, targets, reader, *, discover=
             pools[target["pool_path"]] = (job["status"], details)
             continue
 
-        # One standalone run per directory. Do not mix in log evidence
-        # from an older attempt or replace a different live job.
-        old = next((item for item in observations if
-                    item.get("run_dir") == target["root"] or
-                    (target.get("job_id") and item.get("job_id") == target["job_id"])), None)
+        if exact and exact != parent:
+            continue
+        old = next((r for r in observations if r.get("run_dir") == target["root"]
+                    or (exact and r.get("job_id") == exact)), None)
         if old is not None:
-            if old.get("status") in ("PENDING", "RUNNING") and old.get("job_id") != receipt["job_id"]:
-                continue
-            if old.get("status") not in ("PENDING", "RUNNING") and (
-                    old.get("status_at") or "") >= receipt["submitted_at"]:
+            if old.get("job_id") != parent and (old["status"] in ("PENDING", "RUNNING")
+                    or (old.get("status_at") or "")[:19] >= job["submitted_at"][:19]):
                 continue
             observations.remove(old)
-        observations.append({**details, "run_dir": target["root"], "status": job["status"],
-                             "status_at": job.get("status_at") or receipt["submitted_at"]})
+        active = job["status"] in ("PENDING", "RUNNING")
+        item = {**job, **details, "status_at": job.get("status_at") or job["submitted_at"]}
+        if scheduler == "slurm":
+            item["evidence"] = "Slurm working directory" if active else "Slurm accounting"
+            if not active:
+                item["evidence_kind"] = "slurm_accounting"
+        elif not active:
+            item["evidence_kind"] = "pbs_receipt"
+        observations.append(item)
+    result["allocations"] = allocations
     for row in observations:
         allocation = pools.get(row.get("pool_path"))
         if not allocation:
@@ -206,9 +275,6 @@ def attach_submissions(result, records, scheduler, targets, reader, *, discover=
     if discover:
         # A new native submission may follow an expired recorded allocation.
         result["unresolved_pools"] = unresolved
-        result["allocations"] = [dict(target, **jobs[r["job_id"]], submitted_at=r["submitted_at"])
-                                 for target in targets for r in records.get(target["target_uid"], [])
-                                 if r["job_id"] in jobs]
     else:
         observations[:] = [r for r in observations if r.get("pool_path") not in unresolved
                            or r.get("status") not in ("PENDING", "TORUN", "RESTART")]
@@ -276,7 +342,7 @@ def _site_jobs(scope, records, result, reserved):
 
 
 def _site_rows(groups, result):
-    """Index only checked cases. Unchecked optional siblings retain their prior evidence."""
+    """Index only checked cases with an unambiguous match to their registered identity."""
     counts = result.get("pool_counts", [result["checked"]])
     rows = {}
     for group, count in zip(groups, counts):
@@ -284,37 +350,44 @@ def _site_rows(groups, result):
             _, target_uid, _, pool, case, directory, _, job = identity
             if pool:
                 matches = [r for r in result["observations"] if r.get("pool_path") == pool
+                           and r.get("submission_uid", target_uid) == target_uid
                            and (case is None or str(r.get("case_id")) == case)
                            and (directory is None or r.get("run_dir") == directory)]
-            elif job:
-                matches = [r for r in result["observations"] if r.get("job_id") == job
-                           or r.get("submission_uid") == target_uid]
             else:
-                matches = [r for r in result["observations"] if r.get("run_dir") == directory
-                           and r.get("case_id") == case]
+                matches = [r for r in result["observations"] if not r.get("pool_path")
+                           and r.get("case_id") == case and r.get("submission_uid", target_uid) == target_uid
+                           and (not job or r.get("job_id") == job)
+                           and (r.get("run_dir") == directory or (job and (not directory or not r.get("run_dir"))))]
             rows[uid] = (json.dumps(identity), matches[0] if len(matches) == 1 else None)
     return rows
 
 
-def pull_site(project, groups):
-    """Step two can be retried independently without any new PBS or worker queries."""
+def pull_site(machine, scheduler, project, groups, *, known=None):
+    """Step two can be retried without any new scheduler or worker queries."""
     keys = {uid: json.dumps(identity) for group in groups for uid, identity in group}
+    unchanged = []
     try:
-        observations = read_site("polaris", project, keys)
+        observations = read_site(machine, project, keys, scheduler=scheduler, known=known, unchanged=unchanged)
     except (OSError, ValueError, sqlite3.Error):
         return {"site_error": "read reconciled observations"}
     return {"observations": observations, "checked": len(keys), "skipped": len(keys) - len(observations),
-            "pool_counts": [len(group) for group in groups], "unreadable_pools": 0}
+            "unchanged": len(unchanged), "pool_counts": [len(group) for group in groups], "unreadable_pools": 0}
 
 
-def reconcile_polaris(project, groups, scope, receipts, result, schema, phase, reserved):
+def reconcile_targets(machine, scheduler, project, groups, scope, receipts, result, schema, phase, reserved, *, known=None):
     """Step one runs on the login node. A normal refresh then reads the committed records."""
-    jobs = _site_jobs(scope, receipts, result, reserved)
+    if machine == "polaris" and scheduler == "pbs":
+        jobs = _site_jobs(scope, receipts, result, reserved)
+    else:
+        jobs = result.pop("allocations", [])
     rows = _site_rows(groups, result)
     try:
-        saved = reconcile_site("polaris", project, jobs, rows, schema=schema, preview=phase == "preview")
+        saved = reconcile_site(machine, project, jobs, rows, schema=schema, scheduler=scheduler, preview=phase == "preview")
         if phase == "refresh":
-            saved["observations"] = read_site("polaris", project, {u: r[0] for u, r in rows.items()})
+            unchanged = []
+            saved["observations"] = read_site(machine, project, {u: r[0] for u, r in rows.items()},
+                                              scheduler=scheduler, known=known, unchanged=unchanged)
+            saved["unchanged"] = len(unchanged)
         elif phase == "reconcile":
             saved["observations"] = []
     except (OSError, ValueError, sqlite3.Error):

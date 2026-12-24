@@ -166,12 +166,16 @@ machine and remote root. On supported sites, complete
 before handoff or submission. The site's `~/.dlite/bin/dlite_submit.py`
 must support `prepare_target`.
 
-Run `python3 -m dlite.cli prepare-job --project-uid PROJECT_UID --pool-uid POOL_UID`
-from the project catalog machine. For a standalone run use `--run-uid RUN_UID`
-instead of `--pool-uid POOL_UID`. The optional `--dry-run` preview skips
+For new batch jobs, run
+`python3 -m dlite.cli prepare-job --project-uid PROJECT_UID --pool-uid POOL_UID --batch-script NAME`
+from the project catalog machine. Use the existing batch filename in the
+registered directory. For a standalone run use `--run-uid RUN_UID`. Omit
+`--batch-script` to register an interactive target or preserve an existing
+launcher. The optional `--dry-run` preview skips
 writes and SSH. Confirm `"state": "registered"` from the full command.
 It saves the project event first and the site registration second. Retry
-the same command if site registration fails. Preparation never launches a job.
+the same command if site registration fails. Check the returned path for
+new batches and give the operator `./submit.sh`. Preparation never launches a job.
 
 ## Manual Responsibilities
 

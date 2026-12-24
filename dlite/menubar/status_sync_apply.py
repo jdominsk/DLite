@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dlite.core.attempt_history import progress_fields, record_attempt
+from dlite.core.hpc_sites import SITES
 from dlite.core.repository import LiteRepository
 from dlite.core.simulation_times import execution_event
 from dlite.core.restart import PROGRESS_FIELDS, attempt_changed, attempt_id, prepare_run_update
@@ -19,11 +20,15 @@ from dlite.core.timing_evidence import corroborates_pool_finish
 if __package__:
     from .snapshot import (FOLLOW_UP_AFTER, RUN_TYPES, STATUS_SYNC_OBSERVATION, ReadOnlyRepository,
                            latest, observation, review_version as _row_version, run_state, utc_stamp)
-    from .status_sync_plan import PBS_ENTITY_TYPES, resolve_plan
+    from .status_sync_plan import PBS_ENTITY_TYPES, PBS_JOB_ID, resolve_plan
+    from .status_sync_polaris import _pbs_terminal_status
+    from .status_sync_slurm import _SLURM_ALLOCATION, _slurm_terminal_status
 else:  # Launched as a bundled helper beside snapshot.py.
     from snapshot import (FOLLOW_UP_AFTER, RUN_TYPES, STATUS_SYNC_OBSERVATION, ReadOnlyRepository,
                           latest, observation, review_version as _row_version, run_state, utc_stamp)
-    from status_sync_plan import PBS_ENTITY_TYPES, resolve_plan
+    from status_sync_plan import PBS_ENTITY_TYPES, PBS_JOB_ID, resolve_plan
+    from status_sync_polaris import _pbs_terminal_status
+    from status_sync_slurm import _SLURM_ALLOCATION, _slurm_terminal_status
 
 if TYPE_CHECKING:
     from .status_sync_plan import CaseSync, StatusSyncPlan
@@ -39,7 +44,7 @@ WORKER_STATUSES = {
 STOPPED_STEP_STATES = {"BOOT_FAIL", "CANCELLED", "DEADLINE", "NODE_FAIL", "PREEMPTED", "TIMEOUT"}
 PBS_STATES = {"R": {"RUNNING"}, "Q": {"PENDING"}, "W": {"PENDING"},
               "F": {"SUCCESS", "CRASHED", "INTERRUPTED"}}
-POOL_FIELDS = ("submission_uid", "submitted_at", "dependent_job_ids",
+POOL_FIELDS = ("_site_token", "submission_uid", "submitted_at", "dependent_job_ids",
                "status", "observed_at", "status_at", "status_time_source", "job_id", "job_state", "attempt_id",
                "started_at", "finished_at", "exit_code", "stop_reason", "progress_at", *PROGRESS_FIELDS)
 
@@ -78,19 +83,44 @@ def _remote_run_dir(value: Any, pool_path: str) -> str | None:
     return posixpath.normpath(posixpath.join(posixpath.dirname(pool_path), value))
 
 
-def _submission_matches(plan, item, uid):
-    """A site receipt can only identify an exact registered target and live job."""
+def _submission_matches(plan, item, uid, case=None):
+    """Verify a site receipt. Only a standalone run can inherit an allocation's exit."""
     job, state, status = item.get("job_id"), item.get("job_state"), item.get("status")
     submitted = utc_stamp(item.get("submitted_at"))
     observed = utc_stamp(item.get("observed_at"))
     if not (uid and item.get("submission_uid") == uid and isinstance(job, str)
+            and isinstance(state, str) and isinstance(status, str)
             and submitted and observed and submitted <= observed):
         return False
-    if plan.machine in ("polaris", "aurora"):
-        return (bool(re.fullmatch(r"[0-9]+\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*", job))
-                and (state, status) in (("Q", "PENDING"), ("W", "PENDING"), ("R", "RUNNING")))
-    return (plan.machine == "perlmutter" and bool(re.fullmatch(r"[0-9]+", job))
-            and state == status and status in ("PENDING", "RUNNING"))
+    if case and (not case.run_dir or case.run_dir != item.get("run_dir") or case.case_id is not None
+                 or item.get("case_id") is not None or item.get("pool_path") is not None
+                 or (case.job_id and case.job_id != job)):
+        return False
+    pbs = SITES.get(plan.machine) == "pbs"
+    if (plan.machine not in SITES
+            or not (PBS_JOB_ID if pbs else _SLURM_ALLOCATION).fullmatch(job)):
+        return False
+    kind = item.get("evidence_kind")
+    if status in ("PENDING", "RUNNING"):
+        if kind in ("pbs_receipt", "slurm_accounting") or (
+                case and (item.get("finished_at") or item.get("exit_code") is not None)):
+            return False
+        return status in PBS_STATES.get(state, ()) if pbs else state == status
+    event = utc_stamp(item.get("status_at"))
+    started = utc_stamp(item.get("started_at"))
+    finished = utc_stamp(item.get("finished_at"))
+    code = item.get("exit_code")
+    if (not case or (plan.source == "folders" and not case.standalone)
+            or not event or not submitted <= event <= observed
+            or (item.get("started_at") is not None and not (started and submitted <= started <= event))
+            or (item.get("finished_at") is not None and finished != event)
+            or (code is not None and type(code) is not int)):
+        return False
+    if pbs:
+        return (state == "F" and kind == "pbs_receipt"
+                and _pbs_terminal_status(item.get("substate"), code) == status)
+    return (kind == "slurm_accounting" and item.get("evidence") == "Slurm accounting"
+            and started is not None and finished == event and _slurm_terminal_status(state, code) == status)
 
 
 def _scoped_matches(
@@ -104,15 +134,15 @@ def _scoped_matches(
             if not isinstance(remote, dict) or not isinstance(job_id := remote.get("job_id"), str):
                 continue
             case = by_job_id.get(job_id)
-            if "submission_uid" in remote:
-                uid = remote["submission_uid"]
+            if "submission_uid" in remote or remote.get("evidence_kind") == "pbs_receipt":
+                uid = remote.get("submission_uid")
                 target = by_uid.get(uid) if isinstance(uid, str) else None
-                if (not target or (case and case != target) or target.run_dir != remote.get("run_dir")
-                        or not _submission_matches(plan, remote, uid)):
+                if not target or (case and case != target) or not _submission_matches(plan, remote, uid, target):
                     continue
                 case = target
             state, status = remote.get("job_state"), remote.get("status")
             if (case is None or remote.get("_site_uid", case.uid) != case.uid
+                    or (case.run_dir and remote.get("run_dir") not in (None, case.run_dir))
                     or not isinstance(state, str) or not isinstance(status, str)
                     or status not in PBS_STATES.get(state, ())):
                 continue
@@ -141,14 +171,14 @@ def _scoped_matches(
                 event = utc_stamp(remote.get("status_at"))
                 if (plan.machine != "polaris" or not case.standalone or case.job_id or case_id is not None
                         or remote.get("submission_uid") != case.uid
-                        or not isinstance(job, str) or not re.fullmatch(r"[0-9]+\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*", job)
+                        or not isinstance(job, str) or not PBS_JOB_ID.fullmatch(job)
                         or not isinstance(state, str) or remote.get("status") not in PBS_STATES.get(state, ())
                         or not submitted or not observed or not submitted <= observed
                         or submitted < (utc_stamp(case.updated_at, sqlite=True) or "")
                         or (state == "F" and not event) or (event and event < submitted)):
                     continue
-            elif "submission_uid" in remote:
-                if case_id is not None or not _submission_matches(plan, remote, case.uid):
+            elif "submission_uid" in remote or remote.get("evidence_kind") in ("pbs_receipt", "slurm_accounting"):
+                if not _submission_matches(plan, remote, case.uid, case):
                     continue
             elif evidence == "Slurm working directory":
                 if (case_id is not None or not case.job_id or remote.get("job_id") != case.job_id
@@ -318,6 +348,9 @@ def _effective_observation(
         "evidence_kind": remote.get("evidence_kind"), "stderr_log": remote.get("stderr_log"),
         "attempt_id": attempt,
     }
+    token = remote.get("_site_token")
+    if isinstance(token, str) and re.fullmatch(r"[0-9a-fA-F]{64}", token):
+        evidence["_site_token"] = token
     if remote.get("submission_uid"):
         evidence.update(submission_uid=remote["submission_uid"], submitted_at=remote["submitted_at"])
         children = remote.get("dependent_job_ids")
@@ -328,9 +361,11 @@ def _effective_observation(
         evidence["status_time_source"] = "updated_at"
     if status in {"SUCCESS", "INTERRUPTED", "CRASHED"}:
         if remote.get("source") in {"polaris", "pbs"} or remote.get("evidence_kind") in (
-                "slurm_log_paths", "pbs_workdir", "pbs_output_paths"):
+                "slurm_log_paths", "pbs_workdir", "pbs_output_paths", "pbs_receipt", "slurm_accounting"):
             finished_at = finished_at or status_at
         evidence["finished_at"] = finished_at
+        if remote.get("evidence_kind") == "pbs_receipt" and type(remote.get("substate")) is int:
+            evidence["substate"] = remote["substate"]
         if type(remote.get("exit_code")) is int:
             evidence["exit_code"] = remote["exit_code"]
         reason = remote.get("stop_reason")
@@ -516,7 +551,9 @@ def apply_status_sync(
                 last = prior.get("job_id") or prior.get("last_job_id")
                 if last:
                     evidence["last_job_id"] = last
-            if plan.run_uids is not None:
+            if "_site_token" in evidence:
+                evidence.update(machine=plan.machine, site_host=plan.host)
+            elif plan.run_uids is not None:
                 evidence["machine"] = plan.machine
             update = {STATUS_SYNC_OBSERVATION: {**evidence, "local_status": status}}
             if row["type"] in RUN_TYPES:

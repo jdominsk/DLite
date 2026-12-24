@@ -15,6 +15,22 @@ from dlite.menubar.status_sync_remote import collect_status
 
 
 class RemoteStatusSyncTests(unittest.TestCase):
+    def test_pbs_array_uses_only_the_exact_qualified_element_for_status(self):
+        from dlite.menubar.status_sync_submissions import _SUBMISSION_JOB_IDS
+        from dlite.tools.dlite_submit import job_number
+        ids = ["42", "42[].server", "42[1].server", "42[2].server"]
+        for job in ids:
+            self.assertEqual(job_number("pbs", job), job)
+        self.assertEqual([job for job in ids if _SUBMISSION_JOB_IDS["pbs"].fullmatch(job)], ids[2:])
+        reply = {"Jobs": {"42[1].server": {"job_state": "R"}, "42[2].other": {"job_state": "R"},
+                          "42[].server": {"job_state": "R"}, "42": {"job_state": "R"}}}
+        with patch("dlite.menubar.status_sync_polaris.subprocess.run", return_value=SimpleNamespace(
+                stdout=json.dumps(reply).encode(), returncode=0)) as qstat:
+            result = collect_pbs_status(ids)
+        self.assertEqual(qstat.call_args.args[0][-2:], ids[2:])
+        self.assertEqual([item["job_id"] for item in result["observations"]], ["42[1].server"])
+        self.assertEqual(result["skipped"], 3)
+
     def test_pbs_partial_history_requires_an_exact_id_and_terminal_evidence(self):
         server = "polaris-pbs-01.example"
         running, stopped, expired, ambiguous = [f"{number}.{server}" for number in (123, 456, 789, 321)]

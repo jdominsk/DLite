@@ -107,7 +107,8 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
     -swift-version 5 -O -target "$(uname -m)-apple-macosx14.0" \
     "$source_dir/DatamakMenuBar.swift" "$source_dir/Dashboard.swift" "$source_dir/AgentUsage.swift" \
     "$source_dir/ArchiveQueue.swift" "$source_dir/AppUpdate.swift" \
-    "$source_dir/RemoteQuota.swift" "$source_dir/StatusSync.swift" \
+    "$source_dir/RemoteQuota.swift" "$source_dir/StatusSync.swift" "$source_dir/JobTracking.swift" \
+    "$source_dir/FolderRecovery.swift" \
     -o "$contents/MacOS/DatamakMenuBar"
 /bin/cp "$source_dir/snapshot.py" "$contents/Resources/snapshot.py"
 /bin/cp "$source_dir/Datamak.icns" "$source_dir/DLiteMark.png" "$contents/Resources/"
@@ -115,13 +116,16 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 # already points to a separate checkout with an older registry interface.
 /usr/bin/tar -C "$repo" --exclude='__pycache__' -cf - \
     dlite/__init__.py dlite/core dlite/adapters/__init__.py dlite/adapters/codex_usage.py dlite/schema/dlite_schema.sql \
-    dlite/tools/dlite_submit.py \
+    dlite/tools/dlite_submit.py dlite/tools/install_recorder.py \
     | /usr/bin/tar -C "$contents/Resources" -xf -
 if ! "$demo"; then
     /bin/cp "$source_dir/remote_quota.py" "$source_dir/status_sync.py" "$source_dir/run_review.py" \
+        "$source_dir/job_tracking.py" "$source_dir/folder_actions.py" "$source_dir/folder_inspection.py" \
         "$source_dir/status_sync_plan.py" "$source_dir/status_sync_apply.py" \
         "$source_dir/status_sync_remote.py" "$source_dir/status_sync_folders.py" \
         "$source_dir/status_sync_polaris.py" "$source_dir/status_sync_submissions.py" \
+        "$source_dir/status_sync_history.py" \
+        "$source_dir/status_sync_batch.py" "$source_dir/status_sync_slurm.py" \
         "$source_dir/status_sync_store.py" "$source_dir/status_sync_prepared.py" "$contents/Resources/"
 fi
 
@@ -148,9 +152,10 @@ fi
 if [[ "$role" == user ]]; then
     /bin/cp "$source_dir/app_update.py" "$contents/Resources/app_update.py"
     # An uncommitted prototype has no source revision the updater can compare.
-    if source_changes=$(/usr/bin/git -C "$repo" status --porcelain --untracked-files=all -- dlite/menubar 2>/dev/null) &&
+    update_paths=(dlite/menubar dlite/tools/dlite_submit.py dlite/tools/install_recorder.py dlite/core/job_tracking.py)
+    if source_changes=$(/usr/bin/git -C "$repo" status --porcelain --untracked-files=all -- "${update_paths[@]}" 2>/dev/null) &&
        [[ -z "$source_changes" ]] &&
-       source_revision=$(/usr/bin/git -C "$repo" log -1 --format=%H -- dlite/menubar 2>/dev/null) &&
+       source_revision=$(/usr/bin/git -C "$repo" log -1 --format=%H -- "${update_paths[@]}" 2>/dev/null) &&
        [[ "$source_revision" =~ ^[0-9a-f]{40}$ ]]; then
         /usr/bin/plutil -insert DatamakSourceRevision -string "$source_revision" "$plist"
         /usr/bin/plutil -insert DLiteUpdateCheckout -string "${DLITE_UPDATE_CHECKOUT:-$repo}" "$plist"

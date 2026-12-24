@@ -15,7 +15,7 @@ import subprocess
 
 POOL_SCHEMAS = (("runs", "run_dir"), ("cases", "out_dir"))
 JOB_ID = re.compile(r"[0-9]+(?:_[0-9]+)?")
-PBS_POOL_JOB_ID = re.compile(r"[0-9]+\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*")
+PBS_POOL_JOB_ID = re.compile(r"[0-9]+(?:\[[0-9]+\])?\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*")
 ACTIVE_CLAIMS = {"RUNNING", "CLAIMED"}
 FINISHED = {"SUCCESS", "DONE", "COMPLETED", "CRASHED", "ERROR", "FAILED", "INTERRUPTED"}
 DETAIL_FIELDS = {
@@ -404,24 +404,45 @@ def _read_pool(pool, *, pbs=False):
         return rows, len(cases)
 
 
-def collect_status(pools, pbs_reader=None):
+def read_worker_rows(pools, *, pbs):
+    """Read the selected databases once, before batching active claims across projects."""
     rows = []
     pool_counts = []
     unreadable_pools = 0
     for pool in pools:
         try:
-            observations, count = _read_pool(pool, pbs=pbs_reader is not None)
+            observations, count = _read_pool(pool, pbs=pbs)
             rows.extend(observations)
         except (OSError, ValueError, RecursionError, sqlite3.Error):
             count = len(pool["cases"])
             unreadable_pools += 1
         pool_counts.append(count)
-    checked = sum(pool_counts)
     job_ids = {row["job_id"] for row in rows if row["job_id"] and row["status"] in ACTIVE_CLAIMS}
-    job_states = _pbs_job_states(job_ids, pbs_reader) if pbs_reader is not None else active_job_states(job_ids)
+    return job_ids, rows, pool_counts, unreadable_pools
+
+
+def _worker_time(value):
+    if isinstance(value, str):
+        try:
+            stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return stamp if stamp.tzinfo else None
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
+def worker_result(job_states, rows, pool_counts, unreadable_pools, *, jobs=None):
+    checked = sum(pool_counts)
     observations, reported_active = [], []
     for row in rows:
         row["job_state"] = job_states.get(row["job_id"])
+        if jobs and row["status"] in ACTIVE_CLAIMS and row["job_state"] == "RUNNING":
+            # A claim that predates this submission belongs to an older use of the number.
+            job = jobs[row["job_id"]]
+            claimed = _worker_time(row.get("started_at") or row.get("status_at"))
+            submitted = _worker_time(job.get("submitted_at"))
+            if claimed and submitted and claimed < submitted:
+                row["job_state"] = None
         if row["status"] in ACTIVE_CLAIMS and row["job_state"] != "RUNNING":
             reported_active.append(row)
             continue
@@ -430,3 +451,9 @@ def collect_status(pools, pbs_reader=None):
         "observations": observations, "checked": checked, "skipped": checked - len(observations),
         "pool_counts": pool_counts, "unreadable_pools": unreadable_pools, "reported_active": reported_active,
     }
+
+
+def collect_status(pools, pbs_reader=None):
+    ids, *data = read_worker_rows(pools, pbs=pbs_reader is not None)
+    states = _pbs_job_states(ids, pbs_reader) if pbs_reader is not None else active_job_states(ids)
+    return worker_result(states, *data)

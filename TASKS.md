@@ -13,6 +13,101 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Support a clean handoff from one pool worker to a waiting case.**
+  On 2026-12-23 the [shared runtime](docs/ARCHITECTURE.md#individual-worker-handoffs)
+  and `pool-handoff` CLI gained per-claim checkpoint requests, exclusive
+  reservations and allocation-local holds. The project catalog and status
+  vocabulary are unchanged. All 15 focused pool runtime tests passed.
+  A local two-worker exercise with the WEST launcher and simulated solver
+  exits also confirmed a selective switch followed by a global stop.
+  No live workload was used for this validation.
+
+- [x] **P2 · Extend history and review to Aurora and Perlmutter.**
+  On 2026-12-23 [Review folders](docs/design/hpc_job_history.md) gained a
+  site selector and one count across supported sites. Owner-scoped PBS and
+  Slurm checks retain distinct launches and skip repeated status rows.
+  The local cache upgrade preserves review decisions. Inspection and
+  insert-only recovery remain separate explicit actions. All 166 targeted
+  tests passed, including cache migration, ID reuse, incomplete replies,
+  account changes and mixed-site recovery. The signed Developer build
+  decoded the existing cache. [Live read-only checks](docs/design/hpc_portability_audit.md)
+  found 13 starts on Polaris, one on Aurora and 111 on Perlmutter.
+  No live folders were inspected or imported. Extended accounting and
+  `sbank` remain deferred.
+
+- [x] **P1 · Share two-step status checks across supported HPC sites.**
+  On 2026-12-23 the [site workflow](docs/ARCHITECTURE.md#two-step-hpc-refresh)
+  added independent preview, reconciliation and import on Aurora and
+  Perlmutter. The dashboard batches projects by site and SSH destination.
+  Perlmutter uses the queue and targeted accounting for exact IDs.
+  Verified evidence is deduplicated between confirmations. Allocation
+  exits stay separate from worker outcomes and file recovery stays
+  explicit. The project schema and status vocabulary are unchanged.
+  All 175 targeted tests passed using temporary catalogs and mocked
+  schedulers. The Developer build passed the signature and packaged
+  helper checks and relaunched with normal hourly sync. P1 validation
+  did not run a live reconciliation or backfill.
+
+- [x] **P0.5 · Set up tracking once per account and use one submission command.**
+  On 2026-12-23, [job tracking](docs/ARCHITECTURE.md#account-setup-and-recorder-updates)
+  added an inline Enable or Later offer to successful status and quota
+  connections, account controls in Storage, and a CLI setup path.
+  Recorder updates follow consent and verify the account again. The
+  [DLite skill](skills/dlite/references/pools.md) uses
+  `prepare-job --batch-script NAME` for new PBS and Slurm batches. It
+  registers the target locally and remotely, then stages `./submit.sh`
+  without replacing a different script. The operator retains launch control.
+  All 96 targeted Python tests passed with disposable catalogs, mock SSH
+  and fake schedulers. Swift checks covered duplicate offers, deferral,
+  reopening, enablement, updates and demo mode. Both signed bundles passed
+  a packaged setup check with a temporary login. Only Developer was
+  relaunched. No live account preferences, jobs or run folders changed.
+
+- [x] **P0 · Make job recording and refresh work on all three supported sites.**
+  On 2026-12-23 the [portability update](docs/design/hpc_portability_audit.md)
+  aligned login destinations for registration, selection and hourly checks.
+  Aurora now checks eligible workers and PBS jobs. Perlmutter also checks
+  standalone submissions with only a site receipt. Each reader reuses the
+  scheduler reply for matching receipts. Polaris can collect history beyond
+  256 IDs while keeping ambiguous directory matches out of the catalog.
+  The 257-ID test used one selection and two detail queries in either order.
+  All 172 targeted tests passed. The signed Developer app was rebuilt
+  and relaunched with hourly sync. The recorder and both operations tables
+  were installed or updated and verified over SSH on all three sites.
+  Temporary databases confirmed missing-registration rejection and one
+  preparation after two registrations. Existing submission counts were
+  unchanged. No live submissions, folder inspections or backfills ran.
+  The [submission contract](docs/ARCHITECTURE.md#hpc-submission-records)
+  applies to previously staged targets too.
+
+- [x] **Audit HPC portability and try read-only Perlmutter onboarding.**
+  The [audit](docs/design/hpc_portability_audit.md) covers preparation,
+  selection, hourly checks, two-step sync and folder recovery. Disposable
+  tests reproduced missed automatic checks on Aurora and Perlmutter and
+  the PBS history limit when discovery runs first. A Perlmutter sample
+  found 111 starts across 19 working directories. Seventeen matched
+  catalog metadata, one was home and one was a software tree. The audit
+  left the app, site installation and catalogs unchanged.
+
+- [x] **Review possible missing Polaris simulation folders.**
+  On 2026-12-23, [Review folders](docs/design/hpc_job_history.md) added a
+  local per-account PBS inventory and review queue. Match both Grand
+  path spellings locally. Flag only paths without a registered simulation
+  or pool. Keep all launches in the collapsed history. Inspect only
+  selected metadata. Require
+  project confirmation to insert missing records or verified links.
+  New records start with unknown status. Existing records are unchanged.
+  All 79 targeted tests passed. Developer preview found 13 launched jobs,
+  six known paths with unlinked jobs and one unmatched path. Two replays
+  in a disposable cache added zero jobs, observations or repeat alerts.
+  The preview did not inspect any simulation directories or import records.
+  Restored the refresh arrow and placed the folder count to its right.
+  The badge stays green while folders remain and turns gray at zero.
+  All 11 recovery tests passed after simplifying the list. The local
+  cache now has 13 launches across seven known paths and no suggestions.
+  The Developer build passed signature verification and relaunched.
+  Site-side inventory and `sbank` remain later work.
+
 - [x] **Adopt the DLite home and settings on `main`.**
   The CLI, menu bar and standalone tools use the DLite settings and
   support legacy paths. Setup and newly generated pool instructions point
@@ -37,7 +132,7 @@ This file is the prioritized engineering backlog and working upgrade log for the
   preview below used legacy file recovery. No live registration or sync ran.
 
 - [x] **Recover missing Polaris jobs during manual and hourly checks.**
-  On 2026-12-23 the [two-step refresh](docs/ARCHITECTURE.md#two-step-polaris-refresh)
+  On 2026-12-23 the [two-step refresh](docs/ARCHITECTURE.md#two-step-hpc-refresh)
   added pool discovery and PBS reconciliation on the login host, followed
   by a scoped import into the Mac project database. The two steps can run
   independently. Worker databases, launchers and local status names stay

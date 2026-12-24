@@ -1,12 +1,30 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
+from dlite.menubar import app_update
 from dlite.menubar.app_update import UPDATE_CHECKOUT, build_environment
 
 
 class MenuBarUpdateTest(unittest.TestCase):
     args = SimpleNamespace(lite_root="/chosen/root", python="/chosen/python")
     installed = {UPDATE_CHECKOUT: "/checkout"}
+
+    def test_recorder_only_release_triggers_user_update(self):
+        current, newest = "a" * 40, "b" * 40
+        with (TemporaryDirectory() as root,
+              patch.object(app_update, "command", side_effect=["origin", "", newest, current]) as command,
+              patch.object(app_update, "stage_source", return_value="staged") as stage):
+            result = app_update.check(SimpleNamespace(revision=current), Path(root) / "DLite.app",
+                                      {UPDATE_CHECKOUT: root, app_update.REVISION: current})
+        self.assertEqual(result["state"], "staged")
+        self.assertEqual(stage.call_args.args[4], newest)
+        log = command.call_args_list[2].args
+        self.assertIn("dlite/tools/dlite_submit.py", log)
+        self.assertIn("dlite/tools/install_recorder.py", log)
+        self.assertIn("dlite/menubar", log)
 
     def test_update_passes_resolved_arguments_to_either_launcher(self):
         env = build_environment(self.args, self.installed, {"DATAMAK_LITE_ROOT": "/old"})

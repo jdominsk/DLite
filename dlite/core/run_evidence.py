@@ -9,6 +9,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from dlite.tools.dlite_submit import HOSTS
+
 from .project_metadata import STATUS_SYNC_OBSERVATION, observation, record, utc_stamp
 
 
@@ -17,8 +19,8 @@ POOL_TYPES = {"pool", "simulation_pool"}
 MACHINE_NAMES = {"perlmutter": "Perlmutter", "polaris": "Polaris", "aurora": "Aurora", "frontier": "Frontier"}
 # Only collapse explicit aliases. Unrelated sites often share the same first DNS label.
 CATALOG_ALIASES = {
-    "perlmutter.nersc.gov": "perlmutter", "polaris.alcf.anl.gov": "polaris",
-    "aurora.alcf.anl.gov": "aurora", "frontier.olcf.ornl.gov": "frontier", "flux.pppl.gov": "flux",
+    **{host: site for site, host in HOSTS.items()},
+    "frontier.olcf.ornl.gov": "frontier", "flux.pppl.gov": "flux",
 }
 LOCAL_PATH_PREFIXES = ("/Users/", "/private/", "/tmp/")
 RUN_STATES = {

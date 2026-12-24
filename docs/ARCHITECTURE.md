@@ -151,18 +151,54 @@ run status, scientific status, membership or the registry default.
 
 ## HPC submission records
 
+### Account setup and recorder updates
+
+DLite gets the authenticated owner from the existing SSH status or quota
+session. A local [tracking preference](../dlite/core/job_tracking.py) in
+`$DLITE_HOME/job-tracking/` belongs to that owner and site. Ordinary checks
+perform no extra login for discovery. **Later** saves a local deferral.
+**Enable** or the CLI's `job-tracking --enable-for OWNER` streams the
+[installer](../dlite/tools/install_recorder.py) and bundled recorder to the
+configured site. The installer verifies the owner again before writing,
+creates missing operations tables and installs the recorder under
+`~/.dlite/bin/`. A successful response saves consent locally.
+
+For each changed recorder release, append the exact file digest to
+`RECORDER_RELEASES`. The User updater tracks the recorder sources as well
+as the menu-bar directory. On a subsequent successful connection, an
+opted-in account with an older release can receive the update. Each
+update rechecks consent and the remote account. The installer only replaces
+recognizable earlier releases. It leaves modified, newer and symlinked
+files alone. These checks run during installation only. Stopping automatic
+updates leaves registered jobs and existing launchers intact.
+
+### Preparation and submission
+
 [Job preparation](../dlite/core/job_preparation.py) records one
 `job_prepared` event for a registered pool or standalone target in the
 project database, then registers the same identity in the site's
 `prepared_jobs` table. A site registration is keyed by machine, scheduler,
 project, target kind and target UID. It stores the root and preparation
-time. A retry reuses the committed event. DLite submission wrappers check
-the registration and working directory before calling PBS or Slurm.
+time. A retry reuses the committed event. Preparation and status checks
+use the same [login destination](../dlite/core/hpc_sites.py) and
+[site definitions](../dlite/tools/dlite_submit.py). The event records
+confirmation as soon as registration succeeds. Retrying registration
+preserves any previously verified submission details. DLite submission
+wrappers check the registration and working directory before calling PBS
+or Slurm, including for targets staged before the recorder upgrade.
+
+For a new batch, `prepare-job --batch-script NAME` checks that one named
+file and stages an executable `submit.sh` during the registration request.
+The wrapper supplies the registered site, scheduler, project and target,
+then forwards the operator's arguments and batch filename. An identical
+script is reused. A different script is preserved and preparation reports
+the conflict. No native scheduler command or shell configuration changes.
 
 Every manual selection and hourly poll checks preparations for the relevant
-project and site. The event's `last_check` receives the verified receipt and
-available allocation state. A missing site registration is reported. Pool
-members retain their individual worker statuses.
+project, site and SSH destination. The event's `last_check` receives the
+verified receipt and available allocation state. A confirmed missing
+registration clears that evidence. An unreachable site leaves it intact.
+Pool members retain their individual worker statuses.
 
 The standalone [submission script](../dlite/tools/dlite_submit.py) calls
 the scheduler once and writes a row after acceptance. Each site has its own
@@ -176,8 +212,13 @@ stderr gives a record-only recovery command. The script never retries a submissi
 
 The Mac remains the project catalog. On a status check, the [login reader](../dlite/menubar/status_sync_submissions.py)
 looks up recent receipts only for registered targets on the selected machine
-and matches project, UID, type and directory. PBS checks batch exact IDs
-for each source. A unique live job takes priority over a dependent
+and matches project, UID, type and directory. The [batch reader](../dlite/menubar/status_sync_batch.py)
+groups requests by machine and SSH destination. Worker claims, receipt
+IDs and exact catalog IDs across projects share a scheduler query. Each
+project receives only evidence matching its own targets. The preparation record
+can retain a short PBS ID or array parent. A live check requires a full
+server-qualified ID and, for an array, the exact element index.
+A unique live job takes priority over a dependent
 successor. The dashboard dates pending cases by submission and displays
 recorded dependent IDs separately. A receipt alone cannot establish live
 scheduler state, and a running allocation alone cannot establish a worker claim.
@@ -188,7 +229,7 @@ claim helper fills it in the claim transaction. Existing tables are read
 without migration. A claim with no matching scheduler job stays unconfirmed.
 The central schema and operational status vocabulary are unchanged.
 
-### Two-step Polaris refresh
+### Two-step HPC refresh
 
 Manual selection identifies the site database and each linked worker
 database. All unambiguous project cases in those worker databases are in
@@ -203,28 +244,76 @@ Manual and hourly checks use the same project, site and pool identities.
 The hourly check includes interrupted pool cases and filters out reviewed
 and completed cases after checking for ambiguous identities.
 
-1. **Reconcile on Polaris.** The login reader checks receipts, workers and
-   exact PBS IDs. For missing links it uses the login user's active and
-   retained jobs. It requires an exact canonical working directory or
-   matching default PBS output and error paths on the submission host.
-   A partial response, competing live jobs or more than 256 selected IDs
-   prevents directory inference. An exact worker ID can distinguish recorded
-   finishes. The [site store](../dlite/menubar/status_sync_store.py) commits
-   recovered submissions, PBS states in `job_observations` and case evidence
-   in `run_observations` together in the site's `operations.sqlite`. A
-   conflicting receipt blocks reassignment. Missing confirmation invalidates
-   that case for import and leaves its last observation time intact.
-2. **Sync to the Mac.** The reader opens the committed records read-only,
-   matching machine, project, run UID and the registered source identity.
-   The Mac checks freshness, membership, local row version and attempt
-   evidence before applying each observation. A verified inferred pool
-   database is linked once as a `pool_database` artifact. A separate
-   `sync` reads the same records without contacting PBS or the workers.
+1. **Reconcile on the login host.** On Polaris, Aurora and Perlmutter,
+   the [site store](../dlite/menubar/status_sync_store.py) commits verified
+   submission links, allocation states in `job_observations` and case
+   evidence in `run_observations` together in `operations.sqlite`.
+   A conflicting receipt blocks reassignment. Missing confirmation
+   invalidates the corresponding observation for import while preserving
+   its timestamp. A terminal allocation can settle a uniquely matched
+   standalone simulation. Worker outcomes still come from the pool.
+2. **Sync to the Mac.** The reader opens the committed records read-only
+   and matches machine, scheduler, project, run UID and source identity.
+   The Mac rechecks freshness, membership, row version and attempt evidence.
+   A separate `sync` uses neither scheduler commands nor worker files.
+   The catalog stores a digest of verified evidence in `remote_status_sync`.
+   A matching digest suppresses a repeat transfer, including when only
+   the polling time changes. Progress, checkpoint and attempt changes
+   still transfer. DLite requests a fresh confirmation for ongoing work
+   after 12 hours, ahead of the dashboard's one-day freshness limit.
+
+#### Scheduler evidence
+
+[Polaris and Aurora](../dlite/menubar/status_sync_polaris.py) query
+`qstat -x` for exact PBS IDs. Only Polaris also searches the login user's
+retained jobs for missing links. It requires the registered working
+directory or matching default PBS output and error paths on the submission
+host. A partial result, competing live jobs or more than 256 selected IDs
+prevents directory inference. Owner history can use the same selection
+in batches of 256 under a shared time budget. An incomplete check keeps
+verified launches and allows retry after 30 seconds. A complete inventory
+is fresh for five minutes. A verified inferred Polaris pool database is
+linked once as a `pool_database` artifact.
+
+[Perlmutter](../dlite/menubar/status_sync_slurm.py) checks the login
+user's exact Slurm IDs with `squeue`. After a successful queue check,
+only missing allocations with a receipt or a registered standalone
+target need `sacct`. Queries use batches of up to 256 IDs within an
+eight-second accounting budget. The reader rejects duplicate allocations,
+job steps, conflicting directories, owners and inconsistent dates.
+A previously verified standalone finish can be reused when the receipt,
+allocation and simulation still agree. A settled pool allocation needs
+no repeat accounting lookup. An active worker claim that predates a
+reused job number stays unconfirmed.
 
 The [menu-bar helper](../dlite/menubar/README.md) supports both phases
 independently. Its `preview` uses scoped copies in an in-memory site
 database and stops before the local write. The older `check` and `apply`
 pair retains its source-specific preview format.
+
+### Owner history and folder review
+
+The [history reader](../dlite/menubar/status_sync_history.py) runs on
+the login host for one authenticated account. Polaris and Aurora use
+PBS owner selection. Perlmutter uses an allocation-only Slurm query with
+a 14-day initial window and a six-hour overlap after a complete check.
+An hourly batch shares history across eligible projects on the default
+site connection. Manual folder history checks select one site explicitly.
+The badge reads the local cache only.
+
+[Folder history](../dlite/core/hpc_history.py) is separate from the
+project and site databases. The first write upgrades the old cache's
+unique launch key in a transaction, preserving job IDs, state links and
+review decisions. It distinguishes site, owner, full scheduler ID, submit
+and start times, plus Slurm cluster and SLUID when present. Only changed
+states append observations. An incomplete response retains earlier jobs
+and the last complete check time.
+
+[Recovery](design/hpc_job_history.md) binds suggestions and previews to
+the machine and owner. Inspection rechecks the login account. Confirmation
+rechecks the selected project and proposed insertions. Existing statuses,
+inputs and restart records remain unchanged. A history record cannot
+authorize an import or a status change.
 
 ## Remote observations and attempts
 
@@ -297,6 +386,28 @@ Application wrappers map the stop file to a clean restart write. The
 [pool preflight](../dlite/tools/datamak_pool_preflight.py) validates the named shell
 and Python scripts and required runtime files before launch. Versioned
 launchers supply their matching preflight inputs explicitly.
+
+### Individual worker handoffs
+
+A launcher opts in by calling `initialize_workers` once under the pool lock.
+This adds `runs.restart_path` if absent and creates `worker_control` in the
+allocation-local pool database. The project catalog schema stays unchanged.
+Unmodified pools keep their existing claim and completion rules.
+
+The [handoff command and launcher interface](../skills/dlite/references/pools.md#prepare-workers-for-individual-handoffs)
+use the scheduler job, worker number, current run and a unique stop path
+per claim. A request reserves one available successor and records
+`HANDOFF_REQUEST` in the same transaction. Manual requests prefer `PENDING`
+over `INTERRUPTED`, then use the lowest row ID. Ordinary claims keep ID
+order and skip other workers' reservations. The manager signals only
+committed requests whose paths match its active workers.
+
+A clean manual stop records the restart path and `FINISH` together. The
+old case is `INTERRUPTED` and held for this allocation. Its control row
+has a null stop path. The same worker takes its reserved successor on its
+next claim. A nonzero exit or missing evidence for a reported stop yields
+`CRASHED` and releases the reservation. Normal completion remains `SUCCESS`.
+The allocation-wide stop and deadline take precedence over another claim.
 
 ## Tests
 

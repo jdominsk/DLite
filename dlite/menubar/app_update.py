@@ -19,6 +19,9 @@ import time
 
 
 SOURCE = Path("dlite/menubar")
+# Keep in sync with the User bundle revision in launch.sh.
+UPDATE_PATHS = (str(SOURCE), "dlite/tools/dlite_submit.py", "dlite/tools/install_recorder.py",
+                "dlite/core/job_tracking.py")
 REVISION = "DatamakSourceRevision"
 UPDATE_CHECKOUT = "DLiteUpdateCheckout"
 GIT = "/usr/bin/git"
@@ -180,7 +183,7 @@ def check(args, app, installed):
             "--filter=blob:none", "--", remote, str(source), timeout=120, env=env,
         )
         git = (GIT, "-C", str(source))
-        newest = command(*git, "log", "-1", "--format=%H", "HEAD", "--", str(SOURCE), timeout=15, env=env)
+        newest = command(*git, "log", "-1", "--format=%H", "HEAD", "--", *UPDATE_PATHS, timeout=15, env=env)
         if not newest:
             return result("unpublished", "The source repository has no DLite app revision on main.")
         if newest == current:

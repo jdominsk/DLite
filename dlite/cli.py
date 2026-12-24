@@ -4,9 +4,9 @@ import argparse
 import json
 import sqlite3
 import sys
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from dataclasses import asdict
-from functools import wraps
+from functools import partial, wraps
 from pathlib import Path
 from time import perf_counter_ns
 
@@ -30,6 +30,7 @@ from dlite.core.user_config import (
 from dlite.core.validate import format_issues, has_errors, issues_as_json, validate_packet
 from dlite.demo_seed import FIGURE_UID, seed as seed_demo
 from dlite.gui import DEFAULT_HOST, DEFAULT_PORT
+from dlite.tools.dlite_submit import SITES
 
 
 def _catalog_errors(command):
@@ -56,8 +57,34 @@ def cmd_seed_demo(args: argparse.Namespace) -> None:
 
 
 @_catalog_errors
+def cmd_job_tracking(args: argparse.Namespace) -> None:
+    from dlite.menubar.job_tracking import run_tracking_action
+
+    payload = {"machine": args.machine}
+    action = "tracking-check"
+    if args.enable_for is not None:
+        action = "tracking-enable"
+        payload["owner"] = args.enable_for
+    result = run_tracking_action(action, args.config_dir, payload)
+    if result["state"] == "unavailable":
+        raise ValueError(result["message"])
+    print(json.dumps(result))
+
+
+@_catalog_errors
+def cmd_pool_handoff(args: argparse.Namespace) -> None:
+    from dlite.core.pool_runtime import request_handoff
+
+    db = args.pool_db.expanduser().resolve(strict=True)
+    with closing(sqlite3.connect(db.as_uri() + "?mode=rw", uri=True, timeout=30)) as conn:
+        message = request_handoff(conn, args.worker, args.case, root=db.parent,
+                                  expected_job=args.job_id)
+    print(json.dumps({"state": "requested", "worker": args.worker, "message": message}))
+
+
+@_catalog_errors
 def cmd_prepare_job(args: argparse.Namespace) -> None:
-    from dlite.adapters.job_preparation import register_site
+    from dlite.adapters.job_preparation import register_site, validate_batch_script
     from dlite.core.job_preparation import prepare_job
 
     entry = resolve_registered_project(args.project_uid, config_dir=args.config_dir)
@@ -65,10 +92,16 @@ def cmd_prepare_job(args: argparse.Namespace) -> None:
             or not entry.get("database") or not Path(entry["database"]).expanduser().is_absolute()):
         raise ValueError("Use the exact registered project UID and a registered database.")
     database = Path(entry["database"]).expanduser().resolve()
+    register = register_site
+    if args.batch_script is not None:
+        validate_batch_script(args.batch_script)
+        register = partial(register_site, batch_script=args.batch_script)
     job = prepare_job(database, args.project_uid, args.pool_uid or args.run_uid,
-                      "pool" if args.pool_uid else "simulation", register_site, dry_run=args.dry_run)
-    print(json.dumps({**asdict(job), "database": str(database),
-                      "state": "preview" if args.dry_run else "registered"}))
+                      "pool" if args.pool_uid else "simulation", register, dry_run=args.dry_run)
+    result = {**asdict(job), "database": str(database), "state": "preview" if args.dry_run else "registered"}
+    if args.batch_script is not None:
+        result.update(batch_script=args.batch_script, submit_script=str(Path(job.root) / "submit.sh"))
+    print(json.dumps(result))
 
 
 def _packet_repository(database: Path) -> LiteRepository:
@@ -509,11 +542,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_seed.add_argument("db", type=Path)
     p_seed.set_defaults(func=cmd_seed_demo)
 
+    tracking = sub.add_parser("job-tracking", help="Check the signed-in HPC account and its job tracking preference.")
+    tracking.add_argument("--machine", required=True, choices=tuple(SITES))
+    tracking.add_argument("--enable-for", metavar="OWNER",
+                          help="Install the recorder for this login and allow future app-managed updates.")
+    tracking.add_argument("--config-dir", type=Path, help=config_help)
+    tracking.set_defaults(func=cmd_job_tracking)
+
     prepare = sub.add_parser("prepare-job", help="Register a pool or standalone job locally and at its site without submitting.")
     prepare.add_argument("--project-uid", required=True)
     target = prepare.add_mutually_exclusive_group(required=True)
     target.add_argument("--pool-uid")
     target.add_argument("--run-uid")
+    prepare.add_argument("--batch-script", metavar="NAME",
+                         help="Stage ./submit.sh for this existing batch file in the job directory. Never submit.")
     prepare.add_argument("--config-dir", type=Path, help=config_help)
     prepare.add_argument("--dry-run", action="store_true", help="Preview the registered target without writes or SSH.")
     prepare.set_defaults(func=cmd_prepare_job)
@@ -539,6 +581,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--dry-run", action="store_true", help="Show the local cache path without copying or importing.")
     p_sync.add_argument("--timeout", type=int, default=60, help="SCP timeout in seconds for remote packets.")
     p_sync.set_defaults(func=cmd_sync_packet)
+
+    handoff = sub.add_parser("pool-handoff", help="Request a clean switch to waiting work in a live pool.")
+    handoff.add_argument("pool_db", type=Path, help="Existing allocation-local pool database")
+    handoff.add_argument("worker", type=int, help="Current worker number")
+    handoff.add_argument("--case", help="Require this exact current case ID")
+    handoff.add_argument("--job-id", help="Require this exact scheduler job ID")
+    handoff.set_defaults(func=cmd_pool_handoff)
 
     p_pool = sub.add_parser(
         "create-pool-packet",

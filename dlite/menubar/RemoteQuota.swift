@@ -21,6 +21,7 @@ struct RemoteQuotaResult: Codable {
     let connectArgs: [String]?
     let observedAt: String?
     let quotas: [RemoteQuota]
+    var tracking: JobTracking?
 }
 
 struct StorageQuotaSummary {
@@ -93,13 +94,22 @@ final class RemoteQuotaStore: ObservableObject {
     ]
     private let script: URL?
     private let python: String
+    private let environment: [String: String]
+    private let jobTracking: JobTrackingStore
     private let defaults: UserDefaults
     private let enabled: Bool
 
-    init(bundle: Bundle, python: String, enabled: Bool,
+    init(bundle: Bundle, python: String, enabled: Bool, liteRoot: String, configDirectory: String?,
+         jobTracking: JobTrackingStore,
          defaults: UserDefaults = UserDefaults(suiteName: "org.datamak.lite.remote-quotas") ?? .standard) {
         self.python = python
         self.enabled = enabled
+        self.jobTracking = jobTracking
+        var environment = ProcessInfo.processInfo.environment
+        environment["PYTHONPATH"] = liteRoot
+        environment["DLITE_ROOT"] = liteRoot
+        environment["DLITE_HOME"] = configDirectory
+        self.environment = environment
         self.defaults = defaults
         script = bundle.url(forResource: "remote_quota", withExtension: "py")
         guard enabled else { return }
@@ -115,12 +125,16 @@ final class RemoteQuotaStore: ObservableObject {
         enabled && Self.loginHosts[machineID] != nil
     }
 
+    var supportedMachines: [String] { enabled ? Self.loginHosts.keys.sorted() : [] }
+
     func refresh(machineID: String) {
         guard supports(machineID: machineID), refreshing.insert(machineID).inserted else { return }
         let script = self.script
         let python = self.python
+        let environment = self.environment
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let outcome = Result { try Self.read(script: script, python: python, machineID: machineID) }
+            let outcome = Result { try Self.read(script: script, python: python, machineID: machineID,
+                                                 environment: environment) }
             DispatchQueue.main.async { [weak self] in
                 self?.finish(machineID: machineID, outcome: outcome)
             }
@@ -175,7 +189,10 @@ final class RemoteQuotaStore: ObservableObject {
         refreshing.remove(machineID)
         let result: RemoteQuotaResult
         switch outcome {
-        case .success(let response):
+        case .success(var response):
+            jobTracking.receive(response.tracking)
+            // Quota cache entries must never replay account offers or update requests.
+            response.tracking = nil
             result = response
         case .failure(let error):
             result = RemoteQuotaResult(state: "unavailable", message: error.localizedDescription,
@@ -193,10 +210,12 @@ final class RemoteQuotaStore: ObservableObject {
         )
     }
 
-    private nonisolated static func read(script: URL?, python: String, machineID: String) throws -> RemoteQuotaResult {
+    private nonisolated static func read(script: URL?, python: String, machineID: String,
+                                         environment: [String: String]) throws -> RemoteQuotaResult {
         guard let script else { throw QuotaError.helperUnavailable }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
+        process.environment = environment
         process.arguments = ["-B", script.path, "--machine", machineID]
         let output = Pipe()
         process.standardInput = FileHandle.nullDevice

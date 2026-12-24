@@ -116,7 +116,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
         program = calls[0].kwargs["input"]
         self.assertIn("perlmutter.nersc.gov", calls[0].args[0])
         self.assertIn("/pscratch/included/pool.db", program)
-        self.assertNotIn("excluded", program)
+        self.assertNotIn("/pscratch/excluded", program)
         self.assertNotIn("case_b", program)
         self.assertIn("case_a2", program)
         self.assertIn("included2", program)
@@ -213,11 +213,45 @@ class MenuBarStatusSyncTest(unittest.TestCase):
                 self.assertEqual(calls[0].args[0][-2], host)
                 self.assertNotIn("/work/other", calls[0].kwargs["input"])
                 if not pbs:
-                    self.assertIn("scoped=True", calls[0].kwargs["input"])
+                    self.assertIn('"scoped": true', calls[0].kwargs["input"])
                 with LiteRepository(self.db) as repo:
                     evidence = json.loads(repo.get_entity(uid)["metadata_json"])[STATUS_SYNC_OBSERVATION]
                     self.assertEqual(evidence["machine"], machine)
                     self.assertEqual(evidence["source"], "pbs" if pbs else "folders")
+
+    def test_aurora_project_and_hourly_checks_follow_exact_job_on_registered_account(self):
+        job = "334.aurora-pbs"
+        with LiteRepository(self.db) as repo, repo.conn as db:
+            repo.upsert_entity(uid="allocation", type="job", name="Allocation", status="PENDING",
+                               metadata={"machine": "Aurora.alcf.anl.gov", "ssh_host": "worker@aurora",
+                                         "pbs_job_id": job})
+            repo.add_relation(source_uid="allocation", relation_type="member_of", target_uid=self.project)
+            db.execute("UPDATE entity SET updated_at=? WHERE uid='allocation'",
+                       (self.old.strftime("%Y-%m-%d %H:%M:%S"),))
+        reading = {"status": "RUNNING", "job_state": "R", "job_id": job,
+                   "observed_at": self.now.isoformat(), "status_at": (self.now - timedelta(minutes=20)).isoformat()}
+        response = SimpleNamespace(returncode=0, stdout=json.dumps({"checked": 1, "skipped": 0, "observations": [reading]}))
+        for action in ("poll", "refresh"):
+            with (self.subTest(action=action), patch("dlite.menubar.status_sync.connection_options", return_value=()),
+                  patch("dlite.menubar.status_sync.subprocess.run", return_value=response) as ssh):
+                result = run(SimpleNamespace(action=action, source="aurora", project_uid=self.project,
+                                             config_dir=self.config))
+                self.assertEqual(result.get("checked"), 1, result)
+                ssh.assert_called_once()
+                self.assertEqual(ssh.call_args.args[0][-2], "worker@aurora")
+                self.assertIn(job, ssh.call_args.kwargs["input"])
+                self.assertNotIn(self.pool_path, ssh.call_args.kwargs["input"])
+        with LiteRepository(self.db) as repo:
+            self.assertEqual(repo.get_entity("allocation")["status"], "RUNNING")
+
+    def test_selection_cannot_mix_a_default_login_and_another_account(self):
+        with LiteRepository(self.db) as repo:
+            for uid, fields in (("default", {}), ("other", {"ssh_host": "another@aurora"})):
+                repo.upsert_entity(uid=uid, type="simulation", name=uid, status="PREPARED", path=f"/work/{uid}",
+                                   metadata={"machine": "aurora", **fields})
+                repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=self.project)
+        result, _ = self.refresh_selection(["default", "other"], "aurora")
+        self.assertIn("conflicting SSH destinations", result["message"])
 
     def test_inherited_machine_selects_only_its_own_pool_even_with_identical_paths(self):
         with LiteRepository(self.db) as repo:
@@ -236,7 +270,8 @@ class MenuBarStatusSyncTest(unittest.TestCase):
         })
         self.assertEqual(result["recorded"], 1)
         self.assertEqual(calls[0].args[0][-2], "aurora.alcf.anl.gov")
-        self.assertIn("pbs_reader=collect_status", calls[0].kwargs["input"])
+        self.assertIn("def _query_jobs(", calls[0].kwargs["input"])
+        self.assertNotIn("def collect_slurm(", calls[0].kwargs["input"])
         self.assertNotIn(self.pool_path, calls[0].kwargs["input"])
         with LiteRepository(self.db) as repo:
             self.assertNotIn(STATUS_SYNC_OBSERVATION, json.loads(repo.get_entity("flux")["metadata_json"]))
@@ -471,7 +506,7 @@ class MenuBarStatusSyncTest(unittest.TestCase):
                                          config_dir=self.config, source="folders"))
         self.assertEqual("folders", result["source"])
         self.assertEqual((1, 1, 1), (result["checked"], result["recordable"], result["unverified"]))
-        self.assertIn("collect_folder_status", ssh.call_args.kwargs["input"])
+        self.assertNotIn("def collect_folder_status(", ssh.call_args.kwargs["input"])
         self.assertNotIn("case_b", ssh.call_args.kwargs["input"])
         with LiteRepository(self.db) as repo:
             self.assertEqual("PENDING", repo.get_entity("case_a")["status"])

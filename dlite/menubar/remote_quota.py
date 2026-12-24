@@ -7,16 +7,19 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
+import sys
+
+# In the app, dlite is beside this script. In a checkout it is two levels up.
+if not __package__ and Path(__file__).resolve().parent.name == "menubar":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from dlite.core.job_tracking import tracking_info
+from dlite.tools.dlite_submit import HOSTS
 
 
-# An absolute host also matches SSH aliases that specify the same HostName.
-HOSTS = {
-    "aurora": "aurora.alcf.anl.gov",
-    "perlmutter": "perlmutter.nersc.gov",
-    "polaris": "polaris.alcf.anl.gov",
-}
 CONNECT_OPTIONS = ("-M", "-o", "ControlPath=~/.ssh/datamak-%C")
 FALLBACK_CONTROL_PATH = CONNECT_OPTIONS[2]
 SSH_OPTIONS = (
@@ -24,6 +27,14 @@ SSH_OPTIONS = (
     "-o", "ControlMaster=no", "-o", "StrictHostKeyChecking=yes",
     "-o", "UpdateHostKeys=no", "-o", "ClearAllForwardings=yes",
     "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
+)
+# Only the standard library is needed. Prefer the user's login Python,
+# with the existing GX installation as a fallback for older login nodes.
+LOGIN_PYTHON = (
+    'for py in python3 python3.13 python3.12 python3.11 python3.10 python3.9 '
+    '"$HOME/.conda/envs/gxenv/bin/python"; do '
+    '"$py" -IB -c "import sqlite3,sys; sys.exit(sys.version_info < (3, 9))" 2>/dev/null '
+    '&& exec "$py" -IB -; done; exit 127'
 )
 QUOTA_COMMANDS = {
     "aurora": "LC_ALL=C myquota; LC_ALL=C myprojectquotas",
@@ -153,23 +164,27 @@ def refresh_quota(machine: str) -> dict:
     }
     parser = parse_nersc if machine == "perlmutter" else parse_alcf
     try:
-        connection = ssh((*connection_options(host), host, QUOTA_COMMANDS[machine]), timeout=25)
+        command = 'printf "DLITE_OWNER=%s\\n" "$(id -un)"; ' + QUOTA_COMMANDS[machine]
+        connection = ssh((*connection_options(host), host, command), timeout=25)
     except subprocess.TimeoutExpired as error:
         # Perlmutter reports disk quotas first. Preserve any finished rows if
         # the HPSS request reaches the timeout.
         partial = error.stdout or b""
-        quotas = parser(partial.decode("utf-8", errors="replace")) if machine == "perlmutter" else []
-        if not quotas:
-            return {**response, "message": "The SSH quota check timed out."}
+        output = partial.decode("utf-8", errors="replace") if machine == "perlmutter" else ""
+        response["message"] = "The SSH quota check timed out."
     except OSError as error:
         return {**response, "message": f"Could not run SSH: {error}"}
     else:
         if connection.returncode == 255:
             state, message = connection_error(machine, connection.stderr)
             return {**response, "state": state, "message": message}
-        quotas = parser(connection.stdout)
+        output = connection.stdout
+    owner = next((line.partition("=")[2] for line in output.splitlines() if line.startswith("DLITE_OWNER=")), "")
+    if info := tracking_info(machine, host, owner):
+        response["tracking"] = info
+    quotas = parser(output)
     if not quotas:
-        return {**response, "message": "The login node did not return usable quota figures."}
+        return {**response, "message": response["message"] or "The login node did not return usable quota figures."}
 
     observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     return {

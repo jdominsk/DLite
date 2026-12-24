@@ -19,7 +19,41 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-SITES = {"aurora": "pbs", "polaris": "pbs", "perlmutter": "slurm"}
+# The Mac imports these definitions too. Keep this installed helper self-contained.
+SITE_PROFILES = {
+    "aurora": ("pbs", "aurora.alcf.anl.gov"),
+    "polaris": ("pbs", "polaris.alcf.anl.gov"),
+    "perlmutter": ("slurm", "perlmutter.nersc.gov"),
+}
+SITES = {name: profile[0] for name, profile in SITE_PROFILES.items()}
+HOSTS = {name: profile[1] for name, profile in SITE_PROFILES.items()}
+
+
+def site_id(value):
+    """Recognize only the configured short names and exact login hosts."""
+    if not isinstance(value, str) or not re.fullmatch(r"(?:[\w.-]+@)?[\w.-]+", value.strip()):
+        return None
+    host = value.strip().rsplit("@", 1)[-1].lower()
+    if host.endswith("."):
+        host = host[:-1]
+    return next((site for site, fqdn in HOSTS.items() if host in (site, fqdn)), None)
+
+
+def machine_name(value):
+    site = site_id(value)
+    if site is None:
+        raise ValueError(f"unsupported machine {value}")
+    return site
+
+
+def _site_marker(info):
+    # Legacy packets can use "machine" for the experimental device.
+    target, machine = info.get("target_machine"), info.get("machine")
+    if target and site_id(machine) and site_id(target) != site_id(machine):
+        raise ValueError("conflicting machine values")
+    return target or machine
+
+
 SCHEMA = """CREATE TABLE IF NOT EXISTS submissions (
     machine TEXT, scheduler TEXT, project_uid TEXT, target_uid TEXT, target_kind TEXT,
     root TEXT, job_id TEXT, submitted_at TEXT, dependency TEXT, nodes INTEGER, walltime TEXT,
@@ -142,9 +176,8 @@ def target(args, root):
                 and (kind == "pool" or rel.get("metadata", {}).get("target_type") == "project")]
     project = one("project UID", args.project_uid, pool.get("project_uid"),
                   metadata.get("project_uid"), *projects)
-    machine = one("machine", args.machine, pool.get("machine"), metadata.get("machine"))
-    if machine not in SITES:
-        raise ValueError(f"unsupported machine {machine}")
+    sites = (args.machine, _site_marker(pool), _site_marker(metadata))
+    machine = one("machine", *(machine_name(site) for site in sites if site is not None))
     scheduler = one("scheduler", args.scheduler, SITES[machine])
     return machine, scheduler, project, uid, kind, pool.get("pool_root") or str(root)
 
@@ -239,7 +272,7 @@ def utc_stamp(value=None, field="--submitted-at"):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                      allow_abbrev=False)
-    parser.add_argument("--machine", choices=tuple(SITES))
+    parser.add_argument("--machine", type=machine_name, choices=tuple(SITES))
     parser.add_argument("--scheduler", choices=("pbs", "slurm"))
     parser.add_argument("--project-uid")
     group = parser.add_mutually_exclusive_group()

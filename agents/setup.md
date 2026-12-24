@@ -94,6 +94,10 @@ together. When updating an existing skill, merge the changes and preserve
 local guidance in both the entry file and its references. Use the location
 supported by the user's assistant.
 
+For users preparing HPC jobs, keep the [job registration instructions](../skills/dlite/references/pools.md)
+and verify the configured checkout supports `prepare-job --batch-script`.
+The Mac updater leaves the assistant's checkout and skill files alone.
+
 | Assistant | Project skill | Personal skill |
 | --- | --- | --- |
 | Codex | `.agents/skills/dlite/SKILL.md` | `~/.agents/skills/dlite/SKILL.md` |
@@ -172,6 +176,13 @@ The launcher installs and opens `~/Applications/Datamak Lite User.app`. Click
 the **D** in the Mac menu bar and confirm the expected project appears under
 **Projects**. If the installation has no registered projects, confirm that the
 app opens and shows the empty project list.
+
+When HPC tracking is relevant, explain that DLite offers **Enable** on
+the first successful status or quota connection for each supported
+account. Users can also start from **Storage → Job Tracking**. The
+[CLI setup](../README.md#command-line-setup-and-preparation) offers the
+same installation for users without the app. Local app setup alone does
+not authorize installing anything on a login host.
 
 If the user has authorized Open at Login, use the app's menu-bar control to
 enable it. Follow the [menu-bar guide](../dlite/menubar/README.md#open-at-login) to

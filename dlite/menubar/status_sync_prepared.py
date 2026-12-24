@@ -9,9 +9,14 @@ import re
 import sqlite3
 
 
-_PREPARED_SITES = {"polaris": "pbs", "aurora": "pbs", "perlmutter": "slurm"}
+# The streamed reader receives the same mapping from the local status command.
+if __package__:
+    from dlite.core.hpc_sites import SITES as _PREPARED_SITES
+    from .status_sync_slurm import _slurm_terminal_status
+
 _PREPARED_IDS = {
-    "pbs": re.compile(r"[0-9]+\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*"),
+    # Match dlite_submit.job_number exactly. The SQL join retains every suffix and array index.
+    "pbs": re.compile(r"[0-9]+(?:\[[0-9]*\])?(?:\.[A-Za-z0-9-]+)*"),
     "slurm": re.compile(r"[0-9]+"),
 }
 
@@ -38,8 +43,9 @@ def _prepared_root(path):
 
 def _prepared_state(scheduler, state, code):
     if scheduler == "slurm":
-        return {"PENDING": "PENDING", "RUNNING": "RUNNING", "COMPLETED": "SUCCESS",
-                "CANCELLED": "INTERRUPTED", "TIMEOUT": "INTERRUPTED", "FAILED": "CRASHED"}.get(state)
+        if state in ("PENDING", "RUNNING"):
+            return state
+        return _slurm_terminal_status(state, code)
     if state != "F":
         return {"Q": "PENDING", "W": "PENDING", "R": "RUNNING"}.get(state)
     if code == 0:

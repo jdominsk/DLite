@@ -46,7 +46,7 @@ databases DLite opens.
 
 - For each selected project and HPC site, DLite checks all prepared jobs in
   `~/.dlite/operations.sqlite`, even when status, code or date filters hide
-  every simulation. On Polaris it also imports fresh, verified observations
+  every simulation. DLite also imports fresh, verified observations
   already saved there for other eligible runs in the same project.
 - Selecting any member of a pool checks all uniquely linked project cases
   in that pool database, regardless of pool size. Unrelated worker databases
@@ -62,15 +62,17 @@ The worker databases and simulation files stay read-only. If SSH sign-in is
 required, use **Connect…** where available or sign in to the displayed host
 in Terminal and retry.
 
-On Polaris, **Check now** and the hourly check perform two steps. First, the
-login node reconciles active and recently finished PBS jobs with submissions
-and worker records in `~/.dlite/operations.sqlite`. Then the Mac reads the
-committed observations and saves verified changes in the registered project
-database. **Details** reports how many jobs were discovered, how many
-observations were reconciled and how many were saved locally.
+On Polaris, Aurora and Perlmutter, **Check now** and the hourly check
+perform two steps. First, the login host reconciles scheduler evidence with
+submission receipts and worker records in `~/.dlite/operations.sqlite`.
+Then the Mac reads the committed observations and saves verified changes
+in the registered project database. Projects sharing a login share the
+scheduler check. DLite skips unchanged evidence between confirmations.
+**Details** reports how many jobs were discovered, how many observations were reconciled and how many were saved locally.
 
 To preview both steps without writing either database, run this from the
-checkout with the registered project UID.
+checkout with the registered project UID. Choose `polaris`, `aurora` or
+`perlmutter` for `--source`.
 
 ```sh
 python3 -m dlite.menubar.status_sync --project-uid PROJECT_UID --source polaris preview
@@ -86,9 +88,31 @@ printf '%s\n' '{"database_path":"/path/to/project.sqlite","machine":"polaris","r
   python3 -m dlite.menubar.status_sync --project-uid PROJECT_UID --source selection --recover-folders preview
 ```
 
-Hourly checks start one hour after launch. They include registered
-preparations on Polaris, Aurora and Perlmutter. Local catalog reloads every
-minute do not trigger remote checks.
+Hourly checks start one hour after launch. On Polaris, Aurora and Perlmutter,
+they check registered preparations, eligible worker databases and standalone
+jobs. A submission receipt can identify a job even before its ID reaches
+the project catalog. DLite uses the SSH account recorded for the target.
+Local catalog reloads every minute do not trigger remote checks.
+
+### Job tracking
+
+The first successful status or quota check on a supported site offers
+**Enable** and **Later** for the signed-in account. Choose **Enable** to
+install the small recorder, initialize the personal operations database and
+allow recorder updates. A current recorder stays in place. Existing database
+rows and custom scripts are preserved. The installer never submits a job.
+
+**Later** dismisses the offer for that account. Open **Storage → Job
+Tracking** to check a site, return to setup or stop future recorder updates.
+Stopping updates leaves the installed recorder and all data intact. If an
+update fails, the Storage panel offers **Retry**.
+
+For a new batch, an assistant using the current DLite skill registers the
+pool or standalone simulation and creates `./submit.sh`. Run that command
+on the login host in the prepared directory when ready. See
+[job preparation](../../README.md#submit-pbs-and-slurm-jobs) for CLI setup.
+
+### Storage quotas
 
 Click the refresh icon beside a machine in **Storage** to query its quota.
 DLite uses the existing SSH configuration and shares an authenticated connection
@@ -161,15 +185,17 @@ The launcher defaults to **Developer** for local work. Add `--window` to
 project registry and archive flags.
 
 The User app checks `main` on the Git `origin` of the checkout used to build it
-for a newer menu-bar source revision once a day while it runs. The updater
+for a newer menu-bar or recorder revision once a day while it runs. The updater
 uses Git's configured credentials for private repositories. Keep the source
 checkout available to the app. The updater builds an available update in a separate
 directory, then prompts once for that revision. Choose **Relaunch to Update**
 to install it or **Later** to leave it ready in the app menu. This updates the
-installed User app. Your Git checkouts remain separate.
+installed User app. Each opted-in account gets a changed recorder on the
+next successful status or quota connection. Your Git checkout and assistant
+skill remain separate.
 
-For source updates, build DLite User from a Git clone with a clean
-`dlite/menubar/` directory so the launcher can record its starting
+For source updates, build DLite User from a Git clone with clean menu-bar
+and job tracking source files so the launcher can record its starting
 revision. The updater uses that revision to check for newer menu-bar source on
 GitHub.
 
@@ -239,7 +265,8 @@ be ahead of the saved checkpoint step. An attempt that starts and ends
 between checks may be absent if the worker overwrites its row.
 
 Choose **Check Slurm jobs** to match recorded IDs and working directories
-against the queue. **Recover from files** on an individual simulation can
+against the queue. For unresolved exact IDs, DLite checks Slurm accounting
+for a verified finish. **Recover from files** on an individual simulation can
 also examine registered logs and check the recorded step in Slurm accounting.
 
 Both checks save verified observations to the local catalog and refresh the project when they finish. Open **Details** and expand the saved changes to see each old and new status. Hover over a change to see the evidence. The remote checks read metadata on Perlmutter and return only status metadata.
@@ -249,7 +276,24 @@ pools and standalone jobs. DLite can recover missing database links from
 matching pool metadata and find native PBS submissions by their registered
 directories. Ambiguous jobs count as unverified.
 
-Extend the same interface to Aurora. Use read-only accounting lookups for tracked jobs that have left the queue and flag mismatches for review. A scheduler reports the allocation or job, and a pool reports individual cases.
+Choose **Check Aurora status** to check registered pools, PBS job IDs and
+submission receipts. Worker claims still need confirmation.
+
+### Review folders
+
+In **Simulations**, the number beside Refresh counts possible missing
+folders across Polaris, Aurora and Perlmutter. It is green when folders
+need review and gray at zero. Open it to see the local list. Under
+**Check history**, choose one site to check the signed-in account even
+if no registered job is active. Expand **Job history** to see individual
+launches, including those from known folders.
+
+A history check updates the local history cache. It does not open
+simulation folders or change project records. To examine a suggestion,
+choose **Inspect selected**. Review the proposed changes and confirm
+the project before adding missing records. **Ignore** dismisses a
+suggestion and **Later** keeps it in the count. See the
+[history and recovery guide](../../docs/design/hpc_job_history.md).
 
 ### Storage and archive review
 

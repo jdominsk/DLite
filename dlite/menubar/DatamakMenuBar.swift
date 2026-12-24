@@ -138,7 +138,10 @@ private final class MenuBarDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     private let state = MenuBarState()
     private let reader = SnapshotReader(bundle: .main)
     private lazy var archiveQueue = ArchiveQueue(isDemo: reader.isDemo)
-    private lazy var remoteQuotas = RemoteQuotaStore(bundle: .main, python: reader.python, enabled: !reader.isDemo)
+    private lazy var remoteQuotas = RemoteQuotaStore(
+        bundle: .main, python: reader.python, enabled: !reader.isDemo, liteRoot: reader.liteRoot,
+        configDirectory: reader.configDirectory, jobTracking: statusSync.jobTracking
+    )
     private lazy var statusSync = StatusSyncStore(
         bundle: .main, python: reader.python, liteRoot: reader.liteRoot, configDirectory: reader.configDirectory
     ) { [weak self] in self?.refreshAfterStatusSync() }

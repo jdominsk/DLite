@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from dlite.menubar.status_sync_prepared import read_preparations
-from dlite.tools.dlite_submit import PREPARATION_SCHEMA, SCHEMA
+from dlite.tools.dlite_submit import PREPARATION_SCHEMA, SCHEMA, job_number
 
 
 PREPARED = "2025-01-02T10:00:00Z"
@@ -113,6 +113,25 @@ class PreparedReaderTests(unittest.TestCase):
         self.observe("17.host", "F", 0)
         self.assertEqual(self.read(), self.registered)
 
+    def test_pbs_receipts_keep_exact_array_index_and_server(self):
+        self.prepare()
+        self.receipts()
+        self.observe("17.host", "F", 0)
+        self.observe("17[4].host", "R")
+        self.observe("17[3].other", "R")
+        for job in ("17", "17[]", "17[3]", "17[].host", "17[3].host", "17[3].pbs-01.anl.gov"):
+            with self.subTest(job=job):
+                self.db.execute("UPDATE submissions SET job_id=?", (job_number("pbs", job),))
+                self.assertEqual(self.read(), dict(self.accepted, job_id=job))
+                self.observe(job)
+                self.assertEqual(self.read()["status"], "RUNNING")
+        for job in ("17[3-5].host", "17[3]x.host", "17[3].", "17.host/other", "17.host\n"):
+            with self.subTest(job=job):
+                with self.assertRaises(ValueError):
+                    job_number("pbs", job)
+                self.db.execute("UPDATE submissions SET job_id=?", (job,))
+                self.assertEqual(self.read(), self.registered)
+
     def test_slurm_observation_requires_same_machine_and_scheduler(self):
         self.prepare("perlmutter", "slurm")
         self.receipts()
@@ -122,3 +141,7 @@ class PreparedReaderTests(unittest.TestCase):
                          dict(self.accepted, job_id="712"))
         self.observe("712", "COMPLETED", 0, "perlmutter", "slurm")
         self.assertEqual(read_preparations("perlmutter", "P", [self.target])[0]["status"], "SUCCESS")
+        self.db.execute("UPDATE job_observations SET exit_code=1 WHERE machine='perlmutter'")
+        self.assertNotIn("status", read_preparations("perlmutter", "P", [self.target])[0])
+        self.db.execute("UPDATE job_observations SET job_state='OUT_OF_MEMORY' WHERE machine='perlmutter'")
+        self.assertEqual(read_preparations("perlmutter", "P", [self.target])[0]["status"], "CRASHED")

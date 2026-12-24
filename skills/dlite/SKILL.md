@@ -1,6 +1,6 @@
 ---
 name: dlite
-description: Use DLite first for project discovery, simulation status, files, restarts, history, archives, diagnostic inputs, figure lineage, code and analysis provenance, metadata updates and literature reviews.
+description: Use DLite first for project discovery, HPC job and pool preparation, simulation status, files, restarts, history, archives, diagnostic inputs, figure lineage, code and analysis provenance, metadata updates and literature reviews.
 ---
 
 # DLite
@@ -38,7 +38,13 @@ cannot confirm availability. Distinguish scientific status, catalog, current
 worker attempt and scheduler. Verify progress beyond restart from saved steps
 or time. Check only necessary files and respect transfer limits.
 
-For PBS or Slurm launcher preparation, read [job submission](references/pools.md).
+For new checkpointable pools and operator requests to switch one worker,
+follow [individual handoffs](references/pools.md#prepare-workers-for-individual-handoffs).
+
+For PBS or Slurm preparations, follow [job registration](references/pools.md#register-a-prepared-job).
+Register the target in the project and site databases as part of preparation.
+For new batches, stage `./submit.sh` with `prepare-job --batch-script` and
+leave submission to the human operator.
 
 For authorized updates or figures read [maintenance](references/maintenance.md).
 Preserve IDs and relations. Setup and maintenance never authorize job changes

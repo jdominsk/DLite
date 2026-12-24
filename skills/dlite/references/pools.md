@@ -2,66 +2,52 @@
 
 ## Register a prepared job
 
-For every job prepared for Polaris, Aurora or Perlmutter, register the pool
-or standalone run as a direct member of its DLite project. Include the
-machine and absolute remote root. For a pool, verify each worker case in
-the project catalog and link it to the pool. Register the allocation once
-for the pool.
+As part of preparing a new batch job on Polaris, Aurora or Perlmutter,
+register the target yourself before handoff. Use the exact registered
+project, machine and absolute remote directory. A standalone run or pool
+must be a direct project member. Verify every case in the catalog and
+link it to its pool. Register the allocation once for the pool.
 
-The login host needs `dlite/tools/dlite_submit.py` installed as
-`~/.dlite/bin/dlite_submit.py` with `prepare_target` support. On the machine
-with the project catalog, run the applicable command before handoff or
-submission.
+After staging the batch file, run one applicable command from the catalog
+checkout with the configured Python. Replace the example filename with
+the actual batch filename in the root directory.
 
 ```sh
-python3 -m dlite.cli prepare-job --project-uid PROJECT_UID --pool-uid POOL_UID
-python3 -m dlite.cli prepare-job --project-uid PROJECT_UID --run-uid RUN_UID
+python3 -m dlite.cli prepare-job --project-uid PROJECT_UID --pool-uid POOL_UID --batch-script batch.pbs
+python3 -m dlite.cli prepare-job --project-uid PROJECT_UID --run-uid RUN_UID --batch-script job.slurm
 ```
 
-Append `--dry-run` for a local preview without writes or SSH. The full command
-records `job_prepared` in the project first, then registers the target in
-`prepared_jobs` in the site's `$DLITE_HOME/operations.sqlite` (default
-`~/.dlite/operations.sqlite`). Confirm `"state": "registered"` before giving
-the operator a submission command. If the site step fails, resolve the
-reported problem and repeat the same command. It reuses the original
-preparation time. Neither command submits a job or assigns a scheduler ID.
+The command writes one project event, registers the target in the site's
+`prepared_jobs` table, and stages an executable `submit.sh` in the same
+SSH session. Verify the returned `state` is `registered` and `submit_script`
+is in the intended directory. If the connection fails, repeat the same
+command after reconnecting. A retry preserves the original registration.
+Use `--dry-run` for an explicitly requested local preview. Omit
+`--batch-script` for interactive preparations or to register an existing
+launcher without changing it. Never overwrite a different submission script.
+
+If the recorder needs setup, offer the one-time **Enable** action in DLite
+under **Storage → Job Tracking**. For a CLI-only user, check the signed-in
+account with `python3 -m dlite.cli job-tracking --machine SITE`. With their
+approval to install and keep the recorder updated, repeat with
+`--enable-for OWNER` using the returned account. Retry preparation. Leave
+an unconfirmed registration pending and explain what is missing.
 
 ## Submit a PBS or Slurm job
 
-Only the human operator submits jobs. The submission helper checks that the
-target and submission directory match the site registration, then records
-each accepted job in the site's `submissions` table.
+Only the human operator submits jobs. For a newly prepared batch, give the
+operator the remote directory and **`./submit.sh`**. The wrapper preserves
+scheduler options and dependencies. It checks the registration and directory,
+then records the accepted ID in the site's `submissions` table in
+`$DLITE_HOME/operations.sqlite` (default `~/.dlite/operations.sqlite`).
+Preparation never submits a job. Leave native `qsub` and `sbatch` unchanged.
 
-For PBS, install `dlite/tools/dqsub` as `~/.local/bin/dqsub` and verify
-`dqsub --help` on the login host. For a registered pool or standalone run
-whose sidecar supplies its IDs, give the operator `dqsub batch.pbs` or
-`dqsub -W depend=afterok:123.server batch.pbs` from that directory. Keep
-the native `qsub` command intact. Both `dqsub` and `submit.sh` use the same
-recorder. Use just one of them for a given submission.
-
-For a new pool, stage `datamak_pool.json` with `machine`, `project_uid`,
-`pool_uid` and `pool_root`. For a PBS pool with a `batch.pbs` launcher, copy
-`dlite/tools/submit.sh` to the pool root and make it executable. It contains
-
-```sh
-#!/bin/sh
-set -eu
-cd "$(dirname "$0")"
-exec python3 -B "$HOME/.dlite/bin/dlite_submit.py" -- "$@" batch.pbs
-```
-
-Use the actual batch filename on each site. During future preparations,
-route Python submission functions through the same script. Preserve scheduler
-arguments after `--`, including dependencies. Use the pool or run root as
-the working directory. Read the job ID from stdout.
-
-The operator can run `./submit.sh` or `./submit.sh -W depend=afterok:123.server`
-from the PBS pool. For a standalone Slurm run, supply the registered IDs.
-
-```sh
-python3 -B ~/.dlite/bin/dlite_submit.py --machine perlmutter \
-  --project-uid PROJECT_UID --run-uid RUN_UID -- job.sh
-```
+Keep `datamak_pool.json` with `machine`, `project_uid`, `pool_uid` and
+`pool_root` on new pools. For existing PBS launches with these identifiers,
+`dqsub` or an existing verified DLite wrapper can still be used after
+registration. Preserve the actual batch filename and arguments. Use only
+one submission method per launch. Route Python submission functions through
+the same recorder, preserving the working directory and accepted ID.
 
 If recording fails after scheduler acceptance, keep the returned ID and use
 the printed `--record-job` command with the original UTC `--submitted-at`.
@@ -74,3 +60,47 @@ alongside the case, attempt and worker in each claim transaction. The Mac dashbo
 checks known submissions for registered targets during status refresh.
 Report queued allocations, worker claims and observed solver progress
 separately.
+
+## Prepare workers for individual handoffs
+
+For new checkpointable SQLite pools, stage the current
+[shared runtime](../../../dlite/core/pool_runtime.py) with a launcher that
+supports individual handoffs. When reusing an older launcher, check for a
+separate stop path per claim. The packet and marker commands only write
+metadata. A running launcher retains the protocol it started with.
+
+1. Under the allocation lock call `initialize_workers(conn)` once before
+   starting workers. Give each claim its own unused absolute stop path in
+   a shared runtime directory. Call `claim_next_run` with `worker_id`,
+   `job_id`, `stop_path` and `deadline` (Unix seconds at the start of the
+   checkpoint margin). Pass this path to that solver's clean-stop protocol.
+2. While workers run, call `dispatch_handoffs(conn, job_id=job_id, active=paths)`
+   every few seconds under the manager's claim lock. Use a separate reader
+   connection and a current mapping of worker numbers to stop paths.
+   Handle transient I/O errors and retry. Keep the allocation-wide stop
+   active. At the margin, stop claiming, create `STOP_CLAIMING` in the
+   stop paths' parent directory and request checkpoints from every active
+   solver. Check the global stop before each launch or retry.
+3. Verify the solver's stop receipt and saved checkpoint in the current
+   segment. Call `finish_run` with the run ID, worker ID, exit code,
+   `stop_path`, `stopped` (confirmed clean stop), `checkpoint` (absolute
+   verified path) and `walltime_stop_requested` for an allocation stop.
+   After a clean handoff claim again on the same worker with a new path.
+   Keep failures visible. Only the next allocation releases held cases.
+4. Expose the current worker number, case ID, job ID and reserved successor
+   in pool status. For a copied standalone runtime, a pool-local command can
+   call `request_handoff(conn, worker_id, expected_case, root=pool_root,
+   expected_job=job_id)` against the live worker database.
+
+With DLite available on the login host, request a switch only when the
+operator asks. For example, to switch worker 3 after confirming its case
+and scheduler ID, run
+
+```sh
+python3 -m dlite.cli pool-handoff /path/to/pool.db 3 --case CASE_ID --job-id JOB_ID
+```
+
+Use the live pool database on the shared filesystem. The two optional
+guards require exact matches. The command queues a request. Verify the
+old restart path and the new claim separately. Check saved time or steps
+before reporting solver progress.
