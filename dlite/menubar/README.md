@@ -27,13 +27,18 @@ After rebuilding DLite, use **Restart** beside **Hide** to quit and reopen the s
 
 ### Scheduler jobs in Simulations
 
-**By project** keeps the simulation list. A pool's machine and simulation
-count identify it as a pool. The badge shows its leading allocation, with
-additional active jobs below. For example, **Pending** and **+1 held** can
-mean that the next allocation depends on the first one succeeding. Expand
-the row to see the individual jobs and the simulation members. If all shown
-jobs have ended, the badge shows the most recent outcome. The allocation
-can finish successfully while some cases still need work.
+**By project** summarizes all simulations in a pool across the selected
+projects, including members hidden by filters. The pool badge shows
+**Running** if any member is running with a current status. Otherwise it
+shows the status shared by all members, or **Mixed** when they differ.
+For example, two successful cases show **Completed** even without a linked
+scheduler job. A stale running record alone cannot make a pool look active.
+
+When a scheduler job is linked, its state appears separately below the
+pool badge. **Job · Pending** and **+1 held** can mean that a second
+allocation depends on the first one succeeding. Expand the pool to see
+its jobs and matching simulations. Pools without linked simulations keep
+the scheduler badge.
 
 **By job** shows one row per allocation grouped by site, including jobs
 without a project link. Expand a row for the full ID, queue, resources,

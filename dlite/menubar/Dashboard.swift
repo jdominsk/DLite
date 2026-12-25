@@ -256,13 +256,17 @@ struct Snapshot: Decodable, Equatable {
     func groupedSimulationFeed(_ entries: [SimulationEntry], in projectUIDs: Set<String>?) -> [SimulationFeedRow] {
         var pools = [SimulationKey: ProjectPool]()
         var poolForRun = [SimulationKey: SimulationKey]()
+        // Filters control the visible rows. The badge covers the entire pool across selected projects.
+        var allMembers = [SimulationKey: [String: ProjectSimulation]]()
         for project in projects.sorted(by: { $0.uid < $1.uid }) where projectUIDs?.contains(project.uid) ?? true {
+            let runs = Dictionary(uniqueKeysWithValues: (project.simulations ?? []).map { ($0.uid, $0) })
             for pool in (project.poolGroups ?? []).sorted(by: { $0.uid < $1.uid }) {
                 let key = project.simulationKey(pool.uid)
                 pools[key] = pools[key] ?? pool
                 for memberUID in pool.memberUids {
                     let member = project.simulationKey(memberUID)
                     poolForRun[member] = poolForRun[member] ?? key
+                    if let run = runs[memberUID] { allMembers[key, default: [:]][memberUID] = run }
                 }
             }
         }
@@ -273,10 +277,11 @@ struct Snapshot: Decodable, Equatable {
         }
         var shown = Set<SimulationKey>()
         return entries.compactMap { entry -> SimulationFeedRow? in
-            guard let key = poolForRun[entry.id], let pool = pools[key], let runs = members[key] else {
+            guard let key = poolForRun[entry.id], let pool = pools[key],
+                  let all = allMembers[key], let runs = members[key] else {
                 return .simulation(entry)
             }
-            return shown.insert(key).inserted ? .pool(key, pool, runs) : nil
+            return shown.insert(key).inserted ? .pool(key, pool, members: Array(all.values), matching: runs) : nil
         }
     }
 
@@ -322,28 +327,28 @@ struct SimulationKey: Hashable {
 
 enum SimulationFeedRow: Identifiable {
     case simulation(SimulationEntry)
-    case pool(SimulationKey, ProjectPool, [SimulationEntry])
+    case pool(SimulationKey, ProjectPool, members: [ProjectSimulation], matching: [SimulationEntry])
 
     enum ID: Hashable { case simulation(SimulationKey), pool(SimulationKey) }
 
     var id: ID {
         switch self {
         case .simulation(let entry): .simulation(entry.id)
-        case .pool(let key, _, _): .pool(key)
+        case .pool(let key, _, _, _): .pool(key)
         }
     }
 
     var name: String {
         switch self {
         case .simulation(let entry): entry.run.name
-        case .pool(_, let pool, _): pool.name
+        case .pool(_, let pool, _, _): pool.name
         }
     }
 
     var sortDate: Date? {
         switch self {
         case .simulation(let entry): entry.sortDate
-        case .pool(_, _, let members): members.compactMap(\.sortDate).max()
+        case .pool(_, _, _, let matching): matching.compactMap(\.sortDate).max()
         }
     }
 }
@@ -561,6 +566,17 @@ struct ProjectPool: Decodable, Equatable, Identifiable {
     }
 }
 
+struct SimulationBadge: Equatable {
+    let state: String
+    var title: String?
+
+    static func pool(_ members: [ProjectSimulation]) -> Self? {
+        guard let first = members.first?.badge else { return nil }
+        if members.contains(where: { $0.badge.state == "running" }) { return Self(state: "running") }
+        return members.dropFirst().allSatisfy { $0.badge == first } ? first : Self(state: "mixed")
+    }
+}
+
 struct ProjectSimulation: Decodable, Equatable, Identifiable {
     let uid: String
     let name: String
@@ -580,6 +596,21 @@ struct ProjectSimulation: Decodable, Equatable, Identifiable {
 
     var id: String { uid }
     var isFinished: Bool { state == "completed" && disposition == nil }
+    var badge: SimulationBadge {
+        if disposition != nil { return SimulationBadge(state: "dismissed") }
+        if staleActivity == true { return SimulationBadge(state: "attention", title: "Stale status") }
+        let recorded = status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let title: String? = if recorded.hasPrefix("walltime_stopped") || recorded == "stopped_walltime_limit" {
+            "Stopped · wall time"
+        } else if recorded == "started_then_stopped_before_f3d" {
+            "Stopped · before f3d"
+        } else if (state == "attention" || state == "other") && !recorded.isEmpty {
+            recorded.replacingOccurrences(of: "_", with: " ").capitalized
+        } else {
+            nil
+        }
+        return SimulationBadge(state: state, title: title)
+    }
     var remoteMachine: String? {
         guard let host = details?.machineId ?? details?.machine, !host.isEmpty else { return nil }
         return host.lowercased()
@@ -1444,17 +1475,27 @@ struct Dashboard: View {
         }
     }
 
-    private func jobBadge(_ jobs: [SchedulerJob]) -> some View {
+    private func jobBadge(_ jobs: [SchedulerJob], pool: SimulationBadge? = nil) -> some View {
         let label = jobs.first?.label ?? "Unknown"
         let more = Dictionary(grouping: jobs.dropFirst().filter { !$0.ended }, by: \.label)
         return VStack(alignment: .trailing, spacing: 3) {
-            Text(label)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(jobColor(label))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(jobColor(label).opacity(0.1), in: Capsule())
-                .help(jobs.isEmpty ? "No matching scheduler job in this window" : "Scheduler job status")
+            if let pool {
+                statusPill(pool.state, title: pool.title)
+                    .lineLimit(1).frame(maxWidth: 112, alignment: .trailing)
+                    .help("Status across all simulations in this pool, including hidden members")
+                if !jobs.isEmpty {
+                    Text("Job · \(label)")
+                        .font(.caption2.weight(.medium)).foregroundStyle(jobColor(label))
+                }
+            } else {
+                Text(label)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(jobColor(label))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(jobColor(label).opacity(0.1), in: Capsule())
+                    .help(jobs.isEmpty ? "No matching scheduler job in this window" : "Scheduler job status")
+            }
             ForEach(more.keys.sorted(), id: \.self) { state in
                 Text("+\(more[state]?.count ?? 0) \(state.lowercased())")
                     .font(.caption2.weight(.medium)).foregroundStyle(jobColor(state))
@@ -1825,8 +1866,9 @@ struct Dashboard: View {
                             switch row {
                             case .simulation(let entry):
                                 simulationItem(entry.run, project: entry.project, inFeed: true, jobs: jobs[entry.id] ?? [])
-                            case .pool(let key, let pool, let members):
-                                feedPoolItem(key, pool: pool, members: members, jobs: jobs[key] ?? [], byTarget: jobs)
+                            case .pool(let key, let pool, let members, let matching):
+                                feedPoolItem(key, pool: pool, members: members, matching: matching,
+                                             jobs: jobs[key] ?? [], byTarget: jobs)
                             }
                         }
                         .overlay(alignment: .top) { if row.id != rows.first?.id { rowDivider } }
@@ -1837,16 +1879,17 @@ struct Dashboard: View {
         }
     }
 
-    private func feedPoolItem(_ key: SimulationKey, pool: ProjectPool, members: [SimulationEntry],
+    private func feedPoolItem(_ key: SimulationKey, pool: ProjectPool, members: [ProjectSimulation],
+                              matching: [SimulationEntry],
                               jobs: [SchedulerJob], byTarget: [SimulationKey: [SchedulerJob]]) -> some View {
         let expanded = expandedFeedPool == key
-        let reported = members.contains { workerReport($0.run, in: $0.project) != nil }
-        let newlyFinished = members.filter { newCompletions.contains($0.id) }.count
-        let visible = expanded ? recordSort.sorted(members, name: \.run.name, date: \.sortDate) : []
-        let count = members.count < pool.memberUids.count
-            ? "\(members.count.formatted()) of \(pool.memberUids.count.formatted()) simulations"
+        let reported = matching.contains { workerReport($0.run, in: $0.project) != nil }
+        let newlyFinished = matching.filter { newCompletions.contains($0.id) }.count
+        let visible = expanded ? recordSort.sorted(matching, name: \.run.name, date: \.sortDate) : []
+        let count = matching.count < members.count
+            ? "\(matching.count.formatted()) of \(members.count.formatted()) simulations"
             : members.count == 1 ? "1 simulation" : "\(members.count.formatted()) simulations"
-        let projectNames = Set(members.map { $0.project.name })
+        let projectNames = Set(matching.map { $0.project.name })
         let subtitle = projectNames.count == 1 ? projectNames.first : "\(projectNames.count) projects"
         return VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -1854,9 +1897,9 @@ struct Dashboard: View {
                 expandedSimulation = nil
                 reviewingSimulation = nil
             } label: {
-                poolRow(jobs: jobs, name: pool.name, goal: expanded ? (pool.goal ?? subtitle) : subtitle,
+                poolRow(jobs: jobs, members: members, name: pool.name, goal: expanded ? (pool.goal ?? subtitle) : subtitle,
                         machines: pool.machines, summary: newlyFinished > 0 ? "\(count) · \(newlyFinished.formatted()) newly finished" : count,
-                        needsReview: members.contains { $0.run.needsReview }, expanded: expanded,
+                        needsReview: members.contains { $0.needsReview }, expanded: expanded,
                         newlyFinished: newlyFinished > 0, failureLabel: pool.failureLabel, reported: reported)
             }
             .buttonStyle(.plain)
@@ -2041,7 +2084,7 @@ struct Dashboard: View {
                 reviewingSimulation = nil
                 reviewingPool = nil
             } label: {
-                poolRow(jobs: jobs, name: pool.name, goal: pool.goal, machines: pool.machines,
+                poolRow(jobs: jobs, members: members, name: pool.name, goal: pool.goal, machines: pool.machines,
                         summary: needsReview == 0 ? count : "\(count) · \(needsReview.formatted()) to review",
                         needsReview: needsReview > 0, expanded: expanded, failureLabel: pool.failureLabel,
                         reported: matching.contains { workerReport($0, in: project) != nil })
@@ -2087,7 +2130,8 @@ struct Dashboard: View {
         }
     }
 
-    private func poolRow(jobs: [SchedulerJob], name: String, goal: String?, machines: [String]?, summary: String,
+    private func poolRow(jobs: [SchedulerJob], members: [ProjectSimulation] = [],
+                         name: String, goal: String?, machines: [String]?, summary: String,
                          needsReview: Bool, expanded: Bool, newlyFinished: Bool = false,
                          failureLabel: String? = nil, reported: Bool = false) -> some View {
         let location = (machines ?? []).joined(separator: ", ")
@@ -2108,7 +2152,7 @@ struct Dashboard: View {
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 4)
-            jobBadge(jobs)
+            jobBadge(jobs, pool: SimulationBadge.pool(members))
             projectChevron(expanded)
         }
         .padding(.horizontal, 10)
@@ -2255,27 +2299,14 @@ struct Dashboard: View {
     private func simulationRow(_ simulation: ProjectSimulation, expanded: Bool,
                                project: String? = nil, isNew: Bool = false, report: PoolActivity? = nil) -> some View {
         let recordedStatus = simulation.status.trimmingCharacters(in: .whitespacesAndNewlines)
-        let usesRecordedStatus = simulation.state == "attention" || simulation.state == "other"
+        let badge = simulation.badge
         let title: String? = if isNew {
             "Newly finished"
         } else if simulation.isFinished && project != nil {
             "Finished"
-        } else if simulation.disposition != nil {
-            "Dismissed"
-        } else if simulation.staleActivity == true {
-            "Stale status"
-        } else if recordedStatus.lowercased().hasPrefix("walltime_stopped") ||
-                    recordedStatus.lowercased() == "stopped_walltime_limit" {
-            "Stopped · wall time"
-        } else if recordedStatus.lowercased() == "started_then_stopped_before_f3d" {
-            "Stopped · before f3d"
-        } else if usesRecordedStatus && !recordedStatus.isEmpty {
-            recordedStatus.replacingOccurrences(of: "_", with: " ").capitalized
         } else {
-            nil
+            badge.title
         }
-        let badgeState = simulation.disposition != nil ? "dismissed" :
-            (simulation.staleActivity == true ? "attention" : simulation.state)
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(simulation.name).font(.system(size: 12, weight: .medium)).lineLimit(project == nil ? 1 : 2)
@@ -2294,7 +2325,7 @@ struct Dashboard: View {
                 }
             }
             Spacer(minLength: 4)
-            statusPill(badgeState, title: title)
+            statusPill(badge.state, title: title)
                 .lineLimit(1)
                 .frame(maxWidth: 112, alignment: .trailing)
                 .help("Recorded status · \(recordedStatus.isEmpty ? "Unknown" : recordedStatus)")
@@ -3350,6 +3381,7 @@ struct Dashboard: View {
         case "running": (label, color) = ("Running", accent)
         case "pending": (label, color) = ("Pending", blue)
         case "completed": (label, color) = ("Completed", accent)
+        case "mixed": (label, color) = ("Mixed", amber)
         case "dismissed": (label, color) = ("Dismissed", Color.secondary)
         case "failed": (label, color) = ("Failed", .red)
         case "attention": (label, color) = ("Review", amber)

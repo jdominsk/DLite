@@ -13,6 +13,16 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Mac app · Summarize each pool from its simulations.** On 2026-12-25
+  both project views gained a shared pool badge in `Dashboard.swift`.
+  A current running member takes priority. Otherwise the badge shows the
+  common status or Mixed. Filters hide rows without changing the summary.
+  Scheduler states stay separate. No catalog or status transitions changed.
+  Native Swift checks passed 13 status combinations and a shared pool
+  across filtered projects. The two successful Barnes Rowley cases showed
+  Completed without a linked job, and a hidden running case kept another
+  pool Running under the Finished filter.
+
 - [x] **Mac app · Show scheduler status for pools and switch to a job list.**
   On 2026-12-25 the Developer build gained **By project** and **By job**
   under Simulations. The scheduler view keeps waiting, held and running
