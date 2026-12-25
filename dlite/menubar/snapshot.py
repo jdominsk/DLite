@@ -19,6 +19,7 @@ from dlite.core.agent_usage import usage_enabled
 from dlite.core.attempt_history import attempt_history
 from dlite.core.simulation_times import simulation_times
 from dlite.core.timing_evidence import recovered_times
+from dlite.core.job_dashboard import JobDashboard
 from dlite.core.job_preparation import registered_preparations
 from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, record, utc_stamp
 from dlite.core.repository import LiteRepository, ReadOnlyRepository
@@ -656,6 +657,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
         "generated_at": utc_stamp(now.isoformat()), "mode": "local",
         "projects": [], "machines": [], "alerts": [], "hpc_status": "unchecked", "database_bytes": None,
     }
+    allocations = JobDashboard(config_dir, now)
     alerts = snapshot["alerts"]
     try:
         snapshot["agent_usage_enabled"] = usage_enabled(config_dir)
@@ -665,6 +667,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
         registry = load_user_index(config_dir)["projects"]
     except (OSError, ValueError) as error:
         alerts.append({"id": "registry", "title": "Project registry unavailable", "detail": str(error)})
+        snapshot.update(allocations.result())
         return snapshot
 
     entries = {}
@@ -759,6 +762,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                             all_rows[row_id] = row
                             info[row_id] = object_json(row["metadata_json"])
                     project, alert = project_details(entry, rows, info, now, repo)
+                    allocations.index(entry, rows, info)
                     projects.append(project)
                     database_projects.append(project)
                     if alert:
@@ -830,6 +834,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
     snapshot["projects"] = sorted(projects, key=lambda item: (state_order[item["state"]], item["name"].casefold()))
     alerts.sort(key=lambda alert: not alert["id"].endswith(":check-status"))
     snapshot["machines"] = machine_summary(seen_machines, storage, quotas)
+    snapshot.update(allocations.result())
     if database_sizes or not registry:
         snapshot["database_bytes"] = sum(database_sizes)
     if any(project["checked_at"] for project in projects):

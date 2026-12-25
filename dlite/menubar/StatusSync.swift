@@ -201,6 +201,8 @@ final class StatusSyncStore: ObservableObject {
     @Published private(set) var batch: StatusSyncBatch?
     @Published private(set) var folderCatalog: FolderCatalog?
     @Published private(set) var folderActionInProgress = false
+    @Published private(set) var isRefreshingJobs = false
+    @Published private(set) var jobRefreshMessage: String?
     private var folderRevision = 0
     private var poolReports: [String: [String: PoolActivity]] = [:]
 
@@ -240,6 +242,28 @@ final class StatusSyncStore: ObservableObject {
         if enabled { refreshFolderBadge() }
     }
 
+    func refreshJobs(_ machines: [String]) {
+        guard !isRefreshingJobs, !machines.isEmpty else { return }
+        struct Response: Decodable, Sendable { let message: String? }
+        let (script, python, root, directory) = (self.script, self.python, liteRoot, configDirectory)
+        isRefreshingJobs = true
+        jobRefreshMessage = nil
+        Task {
+            defer { isRefreshingJobs = false }
+            do {
+                let response = try await Task.detached(priority: .utility) {
+                    try Self.run(Response.self, action: "refresh-jobs", source: .selection,
+                                 script: script, python: python, liteRoot: root, configDirectory: directory,
+                                 request: try JSONEncoder().encode(machines), timeout: 75)
+                }.value
+                jobRefreshMessage = response.message
+                onRecorded()
+            } catch {
+                jobRefreshMessage = error.localizedDescription
+            }
+        }
+    }
+
     func refreshFolderBadge() {
         // The list comes from the local cache. Report failures when the user opens it.
         Task { try? await loadFolders() }
@@ -253,6 +277,7 @@ final class StatusSyncStore: ObservableObject {
         if action == "folder-list", revision != folderRevision, let folderCatalog { return folderCatalog }
         if action != "folder-list" { folderRevision += 1 }
         folderCatalog = catalog
+        if action == "folder-discover" { onRecorded() }
         return catalog
     }
 

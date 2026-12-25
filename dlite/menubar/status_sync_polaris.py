@@ -185,8 +185,14 @@ def _owner_details(owner, ids, complete, machine):
             # Keep only the fields needed by discovery and history. Never cache
             # the submission command or the rest of the job environment.
             fields = ("Job_Owner", "Job_Name", "job_state", "ctime", "qtime", "stime", "obittime",
+                      "queue", "depend", "Hold_Types", "comment",
                       "history_timestamp", "Exit_status", "substate", "Submit_Host", "Output_Path", "Error_Path")
             row = {name: job[name] for name in fields if name in job}
+            for name, keys in (("Resource_List", ("nodect", "walltime")),
+                               ("resources_used", ("walltime",)), ("estimated", ("start_time",))):
+                values = job.get(name)
+                if isinstance(values, dict):
+                    row[name] = {k: values[k] for k in keys if k in values}
             variables = job.get("Variable_List", {})
             if not isinstance(variables, dict) or "PBS_O_WORKDIR" in variables:
                 row["Variable_List"] = {"PBS_O_WORKDIR": variables.get("PBS_O_WORKDIR")
@@ -245,6 +251,87 @@ def _history_path(path):
         if directory.strip("/"):
             return directory
     return None
+
+
+def _pbs_display_state(state, substate, code):
+    """Labels for allocations only. Do not change the reconciliation vocabulary."""
+    if state in ("F", "X"):
+        terminal = _pbs_terminal_status(substate, code)
+        return {"SUCCESS": "Completed", "INTERRUPTED": "Terminated", "CRASHED": "Failed"}.get(terminal, "Unknown")
+    return {"Q": "Pending", "W": "Pending", "H": "Held", "R": "Running", "E": "Finishing",
+            "S": "Suspended", "U": "Suspended"}.get(state, "Unknown")
+
+
+def _pbs_reason(job, state, dependency):
+    comment = job.get("comment")
+    if state == "H":
+        if isinstance(job.get("Hold_Types"), str) and "u" in job["Hold_Types"]:
+            return "User hold"
+        if dependency:
+            for clause in dependency.split(","):
+                kind, _, parents = clause.partition(":")
+                if kind in ("afterok", "afterany", "afternotok") and parents:
+                    ids = ", ".join(p.partition(".")[0] for p in parents.split(":"))
+                    condition = {"afterok": " to succeed", "afterany": " to finish", "afternotok": " to fail"}[kind]
+                    return f"Waiting for {ids}{condition}"
+    if state in ("Q", "W", "H") and isinstance(comment, str):
+        return re.sub(r"^Not Running:\s*", "", comment)[:300]
+    return None
+
+
+def pbs_jobs(machine, *, only_cached=False):
+    """Return the whole PBS selection, including holds and jobs without a start."""
+    snapshot = _owner_snapshot(machine=machine, only_cached=only_cached, batches=True)
+    if snapshot is None:
+        return None
+    owner, now, records, complete = snapshot
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    jobs = []
+    for job_id, job in records.items():
+        state = job.get("job_state")
+        if not isinstance(state, str) or not state:
+            complete = False
+            continue
+        submitted = _pbs_timestamp(job.get("ctime")) or _pbs_timestamp(job.get("qtime"))
+        start = _pbs_timestamp(job.get("stime")) if state not in ("Q", "W", "H") else None
+        end, code = None, None
+        if state in ("F", "X"):
+            end = _pbs_timestamp(job.get("obittime")) or _pbs_timestamp(job.get("history_timestamp"))
+            code = _integer(job.get("Exit_status"))
+        if (not submitted or submitted > now or (start and not submitted <= start <= now)
+                or (end and not (start or submitted) <= end <= now)):
+            complete = False
+            continue
+        path, _ = _pbs_job_directory(job_id, job, _history_path)
+        fields = job.get("Resource_List", {})
+        nodes = _integer(fields.get("nodect"))
+        dep = job.get("depend")
+        dependency = re.sub(r"@[^,:]+", "", dep) if isinstance(dep, str) else None
+        name = job.get("Job_Name")
+        row = dict(job_id=job_id, job_name=name if isinstance(name, str) else "", state=state, owner=owner, path=path,
+                   submitted_at=submitted.strftime(stamp),
+                   status=_pbs_display_state(state, _integer(job.get("substate")), code))
+        for key, value in (("queue", job.get("queue")), ("elapsed", job.get("resources_used", {}).get("walltime")),
+                           ("walltime", fields.get("walltime")), ("dependency", dependency),
+                           ("reason", _pbs_reason(job, state, dependency))):
+            if isinstance(value, str) and value:
+                row[key] = value
+        if nodes and nodes > 0:
+            row["nodes"] = nodes
+        if code is not None:
+            row["exit_code"] = code
+        if start:
+            row["started_at"] = start.strftime(stamp)
+        if end:
+            row["ended_at"] = end.strftime(stamp)
+        if state in ("Q", "W"):
+            estimate = _pbs_timestamp(job.get("estimated", {}).get("start_time"))
+            if estimate and estimate >= now:
+                row["estimated_start"] = estimate.strftime(stamp)
+        jobs.append(row)
+    if jobs:
+        _add_history_receipts(jobs, machine, "pbs", scheduler_view=True)
+    return dict(machine=machine, owner=owner, checked_at=now.strftime(stamp), complete=complete, jobs=jobs)
 
 
 def pbs_history(only_cached=False, *, machine="polaris"):

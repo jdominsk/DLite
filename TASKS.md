@@ -1,6 +1,6 @@
 # DLite Task Backlog
 
-Last updated: 2026-12-23
+Last updated: 2026-12-25
 
 This file is the prioritized engineering backlog and working upgrade log for the repository.
 
@@ -12,6 +12,28 @@ This file is the prioritized engineering backlog and working upgrade log for the
 - For each upgrade, capture the motivation, likely files, workflow/status contracts touched, and validation plan.
 
 ## Upgrade Intake Log
+
+- [x] **Mac app · Show scheduler status for pools and switch to a job list.**
+  On 2026-12-25 the Developer build gained **By project** and **By job**
+  under Simulations. The scheduler view keeps waiting, held and running
+  allocations separate from worker progress. The local history cache adds
+  a per-site `scheduler_snapshot` table. Folder recovery still requires a
+  recorded start. No project schema or run status changes. Checked the
+  native selection model, live PBS records on Aurora and Polaris, and
+  simulated Slurm replies. Moving the status filters onto the toolbar
+  reduced its height from 48 to 20 pt. At the default window width,
+  offscreen SwiftUI checks showed inline counts for 15 and 16 jobs and
+  a menu for 1,334 jobs. The browser dashboard remains a separate idea.
+
+- [ ] **Cross-platform DLite dashboard** · Idea recorded 2026-12-25
+  (`dlite_change_cross_platform_dashboard`). Let users monitor simulations
+  from a browser on Windows, Linux and macOS. Extend `dlite/gui/app.py` with
+  a read-only view of the same Python scheduler data used by the Mac app.
+  Keep **By project** as the default and offer **By job** grouped by machine.
+  Show pool membership separately from job state and preserve filters when
+  switching views. Check that a pending parent and its held successor appear
+  as one pool with both states and two separate jobs. Keep scheduler outcomes
+  distinct from simulation progress.
 
 - [x] **Support a clean handoff from one pool worker to a waiting case.**
   On 2026-12-23 the [shared runtime](docs/ARCHITECTURE.md#individual-worker-handoffs)

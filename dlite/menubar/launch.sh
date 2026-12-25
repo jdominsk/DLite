@@ -124,7 +124,7 @@ if ! "$demo"; then
         "$source_dir/status_sync_plan.py" "$source_dir/status_sync_apply.py" \
         "$source_dir/status_sync_remote.py" "$source_dir/status_sync_folders.py" \
         "$source_dir/status_sync_polaris.py" "$source_dir/status_sync_submissions.py" \
-        "$source_dir/status_sync_history.py" \
+        "$source_dir/status_sync_history.py" "$source_dir/scheduler_jobs.py" \
         "$source_dir/status_sync_batch.py" "$source_dir/status_sync_slurm.py" \
         "$source_dir/status_sync_store.py" "$source_dir/status_sync_prepared.py" "$contents/Resources/"
 fi

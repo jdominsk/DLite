@@ -15,6 +15,7 @@ import sys
 from dlite.adapters.codex_usage import codex_usage
 from dlite.core.agent_usage import set_usage_enabled, usage_report
 from dlite.core.hpc_history import history_cursor, history_due, save_history
+from dlite.core.job_dashboard import refresh_jobs
 from dlite.core.hpc_sites import HOSTS, SITES, site_id
 from dlite.core.job_preparation import PreparedJob, registered_preparations, save_preparation_checks
 from dlite.core.job_tracking import tracking_info
@@ -643,6 +644,12 @@ def run(args):
             raise ValueError("Folder recovery requires an explicit simulation selection.")
         if args.action == "refresh-batch":
             return refresh_batch(args.config_dir, json.load(sys.stdin))
+        if args.action == "refresh-jobs":
+            if __package__:
+                from .scheduler_jobs import discover_jobs
+            else:
+                from scheduler_jobs import discover_jobs
+            return refresh_jobs(args.config_dir, json.load(sys.stdin), discover_jobs)
         if args.action in TRACKING_ACTIONS:
             return run_tracking_action(args.action, args.config_dir, json.load(sys.stdin))
         if args.action in FOLDER_ACTIONS:
@@ -746,7 +753,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-uid", "--campaign-uid")
     parser.add_argument("--config-dir", type=Path)
-    global_actions = ("refresh-batch", *TRACKING_ACTIONS, *FOLDER_ACTIONS, "connection", "agent-usage",
+    global_actions = ("refresh-jobs", "refresh-batch", *TRACKING_ACTIONS, *FOLDER_ACTIONS, "connection", "agent-usage",
                       "set-agent-usage", "set-codex-usage")
     parser.add_argument("action", choices=(*global_actions, "check", "preview", "reconcile", "sync",
                                            "refresh", "refresh-run", "refresh-selection", "poll", "apply", "review"))

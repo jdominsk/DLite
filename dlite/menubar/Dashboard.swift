@@ -75,6 +75,149 @@ struct RecordSortButtons: View {
     }
 }
 
+struct SchedulerSource: Decodable, Equatable, Identifiable {
+    let machine: String
+    let owner: String?
+    let checkedAt: String?
+    let complete: Bool
+    let stale: Bool
+    let message: String?
+    var id: String { machine }
+}
+
+struct SchedulerJob: Decodable, Equatable, Identifiable {
+    struct Link: Decodable, Equatable, Hashable {
+        let projectUid: String
+        let targetUid: String
+        let targetName: String
+        let targetKind: String
+    }
+
+    let key: String
+    let machine: String
+    let owner: String
+    let jobId: String
+    let jobName: String
+    let state: String
+    let status: String
+    let stale: Bool
+    let checkedAt: String
+    let links: [Link]
+    let queue: String?
+    let nodes: Int?
+    let walltime: String?
+    let elapsed: String?
+    let dependency: String?
+    let reason: String?
+    let submittedAt: String?
+    let startedAt: String?
+    let endedAt: String?
+    let estimatedStart: String?
+    let exitCode: Int?
+
+    var id: String { key }
+    var shortID: String { jobId.components(separatedBy: ".").first ?? jobId }
+    var ended: Bool { endedAt != nil || ["Completed", "Failed", "Terminated"].contains(status) }
+    var label: String { stale && !ended ? "Unknown" : status }
+
+    var priority: Int {
+        if ended { return 6 }
+        switch label {
+        case "Running": return 0
+        case "Finishing": return 1
+        case "Pending": return 2
+        case "Held": return 3
+        case "Suspended": return 4
+        default: return 5
+        }
+    }
+
+    static func byStatus(_ lhs: Self, _ rhs: Self) -> Bool {
+        if lhs.priority != rhs.priority { return lhs.priority < rhs.priority }
+        if lhs.ended && lhs.endedAt != rhs.endedAt { return (lhs.endedAt ?? "") > (rhs.endedAt ?? "") }
+        if lhs.submittedAt != rhs.submittedAt { return (lhs.submittedAt ?? "") < (rhs.submittedAt ?? "") }
+        return lhs.id < rhs.id
+    }
+}
+
+private enum JobFilter: String, CaseIterable {
+    case all = "Jobs", running = "Running", pending = "Pending", held = "Held", ended = "Ended", other = "Other"
+
+    var symbol: String? {
+        switch self {
+        case .all: nil
+        case .running: "play.fill"
+        case .pending: "clock"
+        case .held: "pause.fill"
+        case .ended: "stop.fill"
+        case .other: "questionmark.circle"
+        }
+    }
+
+    func includes(_ job: SchedulerJob) -> Bool {
+        if self == .all { return true }
+        if job.ended { return self == .ended }
+        if self == .other { return !["Running", "Pending", "Held"].contains(job.label) }
+        return job.label == rawValue
+    }
+}
+
+private enum JobWindow: Int, CaseIterable {
+    case week = 168, twoDays = 48, day = 24, active = 0
+
+    var title: String {
+        switch self {
+        case .week: "7 days"
+        case .twoDays: "48 h"
+        case .day: "24 h"
+        case .active: "Active"
+        }
+    }
+
+    func includes(_ job: SchedulerJob, since cutoff: Date) -> Bool {
+        guard job.ended else { return true }
+        guard self != .active else { return false }
+        // Unknown end times remain visible so a missing timestamp never implies a confirmed exit date.
+        guard let end = job.endedAt, let time = try? Date.ISO8601FormatStyle().parse(end) else { return true }
+        return time >= cutoff
+    }
+}
+
+// Job links are scoped by project. Deduplicate shared pools by database and UID only after filtering.
+private struct SchedulerSelection {
+    let sources: [SchedulerSource]
+    let jobs: [SchedulerJob]
+    var byTarget = [SimulationKey: [SchedulerJob]]()
+    var matchingRuns = Set<SimulationKey>()
+
+    init(snapshot: Snapshot, filters: SimulationFeedFilters, window: JobWindow, state: JobFilter,
+         now: Date = Date()) {
+        let cutoff = now.addingTimeInterval(-Double(window.rawValue) * 3600)
+        let projects = snapshot.projects.filter { filters.projects?.contains($0.uid) ?? true }
+        let byUID = Dictionary(projects.map { ($0.uid, $0) }, uniquingKeysWith: { first, _ in first })
+        sources = (snapshot.jobSources ?? []).filter { filters.machines?.contains($0.machine) ?? true }
+        jobs = (snapshot.schedulerJobs ?? []).filter { job in
+            (filters.machines?.contains(job.machine) ?? true) &&
+                (filters.projects == nil || job.links.contains { byUID[$0.projectUid] != nil }) &&
+                window.includes(job, since: cutoff)
+        }.sorted(by: SchedulerJob.byStatus)
+        for job in jobs {
+            let keys = Set(job.links.compactMap { byUID[$0.projectUid]?.simulationKey($0.targetUid) })
+            for key in keys {
+                byTarget[key, default: []].append(job)
+                if state.includes(job) { matchingRuns.insert(key) }
+            }
+        }
+        // Filter on the allocation even when no worker has claimed a simulation yet.
+        guard state != .all else { return }
+        for project in projects {
+            for pool in project.poolGroups ?? [] where matchingRuns.contains(project.simulationKey(pool.uid)) {
+                matchingRuns.formUnion(pool.memberUids.map(project.simulationKey))
+            }
+        }
+    }
+}
+
 struct Snapshot: Decodable, Equatable {
     let generatedAt: String
     let mode: String
@@ -84,6 +227,8 @@ struct Snapshot: Decodable, Equatable {
     let hpcStatus: String
     let databaseBytes: Int64?
     let agentUsageEnabled: Bool?
+    let schedulerJobs: [SchedulerJob]?
+    let jobSources: [SchedulerSource]?
 
     var hasAttention: Bool { !alerts.isEmpty || projects.contains { $0.needsReview } }
 
@@ -611,6 +756,15 @@ struct Dashboard: View {
 
     @DashboardState private var tab: Tab = .projects
     @AppStorage(RecordSortOrder.preferenceKey) private var recordSort: RecordSortOrder = .newestFirst
+    @DashboardState private var byJob = false
+    @DashboardState private var jobFilter = JobFilter.all
+    @DashboardState private var jobWindow = JobWindow.week
+    @DashboardState private var expandedJob: String?
+    @DashboardState private var focus: ListFocus?
+    private enum ListFocus: Hashable {
+        case job(String)
+        case entry(SimulationFeedRow.ID)
+    }
     @DashboardState private var feedFilter: FeedFilter = .all
     @DashboardState private var feedFilters = SimulationFeedFilters()
     @DashboardState private var showingProjectFilter = false
@@ -637,11 +791,13 @@ struct Dashboard: View {
         case projects = "Projects", simulations = "Simulations", storage = "Storage"
     }
     private struct SimulationSelection {
+        let scheduler: SchedulerSelection
         let feed: [SimulationEntry]
         let matching: [SimulationEntry]
         let targets: [StatusSyncTarget]
     }
     private struct ProjectSimulationSelection {
+        let jobs: [SimulationKey: [SchedulerJob]]
         let types: [String]
         let selectedKind: String?
         let matching: [ProjectSimulation]
@@ -756,10 +912,15 @@ struct Dashboard: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         .controlSize(.large)
-                        RecordSortButtons(order: $recordSort)
+                        if tab != .simulations || !byJob { RecordSortButtons(order: $recordSort) }
                     }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
+                }
+                if detail == nil, let selection, snapshot.jobSources != nil {
+                    schedulerToolbar(selection.scheduler)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 4)
                 }
                 if let batch = statusSync.batch, tab == .simulations || isProjectBatch(batch) {
                     remoteSyncSummary(batch)
@@ -786,20 +947,32 @@ struct Dashboard: View {
                     }
                     .id(detail)
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 15) {
-                            switch tab {
-                            case .projects: projectsView(snapshot)
-                            case .simulations:
-                                if let selection { simulationsView(snapshot, selection: selection) }
-                            case .storage: storageView(snapshot)
+                    ScrollViewReader { reader in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 15) {
+                                switch tab {
+                                case .projects: projectsView(snapshot)
+                                case .simulations:
+                                    if let selection { simulationsView(snapshot, selection: selection) }
+                                case .storage: storageView(snapshot)
+                                }
                             }
+                            .padding(.horizontal, 20)
+                            .padding(.top, 5)
+                            .padding(.bottom, 14)
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 5)
-                        .padding(.bottom, 14)
+                        .id(tab)
+                        .task(id: focus) {
+                            guard let target = focus else { return }
+                            await Task.yield()
+                            guard !Task.isCancelled else { return }
+                            switch target {
+                            case .job(let key): reader.scrollTo(key, anchor: .top)
+                            case .entry(let key): reader.scrollTo(key, anchor: .top)
+                            }
+                            focus = nil
+                        }
                     }
-                    .id(tab)
                 }
             } else {
                 VStack(spacing: 9) {
@@ -831,8 +1004,11 @@ struct Dashboard: View {
             if !newCompletions.isEmpty {
                 tab = .simulations
                 detail = nil
+                byJob = false
+                jobFilter = .all
                 feedFilter = .all
             }
+            expandedJob = nil
             expandedSimulation = nil
             expandedPool = nil
             expandedFeedPool = nil
@@ -864,7 +1040,8 @@ struct Dashboard: View {
 
     private func header(targets: [StatusSyncTarget]) -> some View {
         let checkSimulations = (tab == .simulations || simulationProjectUID != nil) && !isDemo
-        let refreshLabel = checkSimulations ? selectionHelp(targets) :
+        let checkJobs = checkSimulations && byJob && detail == nil
+        let refreshLabel = checkJobs ? "Read jobs on the selected machines" : checkSimulations ? selectionHelp(targets) :
             (isDemo ? "Refresh local records" : "Refresh local records and remote quotas")
         return HStack(spacing: 11) {
             ZStack {
@@ -897,14 +1074,16 @@ struct Dashboard: View {
                 .font(.system(size: 11))
             }
             Spacer()
-            if isRefreshing || (checkSimulations && statusSync.batch?.isRunning == true) {
+            if isRefreshing || (checkSimulations && (statusSync.batch?.isRunning == true || statusSync.isRefreshingJobs)) {
                 ProgressView()
                     .controlSize(.small)
                     .frame(width: 30, height: 30)
                     .accessibilityLabel("Refreshing")
             } else if detail != .folderReview {
                 Button {
-                    if checkSimulations {
+                    if checkJobs {
+                        statusSync.refreshJobs(jobMachines)
+                    } else if checkSimulations {
                         statusSync.refreshAll(targets)
                     } else {
                         onRefresh()
@@ -916,7 +1095,7 @@ struct Dashboard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .disabled(checkSimulations && selectionDisabled(targets))
+                .disabled(checkJobs ? (jobMachines.isEmpty || jobsBusy) : (checkSimulations && selectionDisabled(targets)))
                 .help(refreshLabel)
                 .accessibilityLabel(refreshLabel)
                 .keyboardShortcut("r", modifiers: .command)
@@ -936,7 +1115,7 @@ struct Dashboard: View {
     }
 
     private func selectionDisabled(_ targets: [StatusSyncTarget]) -> Bool {
-        targets.isEmpty || statusSync.batch?.isRunning == true || !statusSync.operations.isEmpty || statusSync.isSavingReview
+        targets.isEmpty || jobsBusy || statusSync.isSavingReview
     }
 
     private func selectionHelp(_ targets: [StatusSyncTarget]) -> String {
@@ -1152,39 +1331,390 @@ struct Dashboard: View {
         }
     }
 
+    private var jobMachines: [String] {
+        (snapshot?.jobSources ?? []).map(\.machine).filter { feedFilters.machines?.contains($0) ?? true }
+    }
+
+    private var jobsBusy: Bool {
+        statusSync.isRefreshingJobs || statusSync.batch?.isRunning == true || !statusSync.operations.isEmpty
+    }
+
+    private func jobCounters(_ jobs: [SchedulerJob]) -> some View {
+        let counts = JobFilter.allCases.map { (filter: $0, count: jobs.filter($0.includes).count) }
+            .filter { $0.filter != .other || $0.count > 0 || jobFilter == .other }
+        func toggle(_ filter: JobFilter) {
+            jobFilter = jobFilter == filter ? .all : filter
+            feedFilter = .all
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 1) {
+                ForEach(counts, id: \.filter) { item in
+                    let filter = item.filter
+                    let label = "\(filter.rawValue) \(item.count.formatted())"
+                    Button { toggle(filter) } label: {
+                        HStack(spacing: 2) {
+                            if let symbol = filter.symbol {
+                                Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
+                            } else {
+                                Text(filter.rawValue)
+                            }
+                            Text(item.count.formatted()).bold().monospacedDigit()
+                        }
+                        .foregroundStyle(jobColor(filter.rawValue))
+                        .padding(.horizontal, 3)
+                        .frame(minHeight: 20)
+                        .background(jobFilter == filter ? Color.primary.opacity(0.10) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(label)
+                    .accessibilityAddTraits(jobFilter == filter ? .isSelected : [])
+                    .help(filter == .other ? "\(label) (unknown, suspended and finishing)" : label)
+                }
+            }
+            .font(.caption)
+            .fixedSize()
+
+            // Keep all filters reachable when wide counts would crowd the toolbar.
+            Menu {
+                ForEach(counts, id: \.filter) { item in
+                    Button("\(item.filter.rawValue) \(item.count.formatted())") { toggle(item.filter) }
+                }
+            } label: {
+                let count = counts.first { $0.filter == jobFilter }?.count ?? 0
+                Text("\(jobFilter.rawValue) \(count.formatted())")
+            }
+            .help(counts.map { "\($0.filter.rawValue) \($0.count.formatted())" }.joined(separator: " · "))
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func schedulerToolbar(_ selection: SchedulerSelection) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Picker("Group simulations", selection: $byJob) {
+                    Text("By project").tag(false)
+                    Text("By job").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 128)
+                jobCounters(selection.jobs)
+                Picker("Ended jobs", selection: $jobWindow) {
+                    ForEach(JobWindow.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .help("History for ended jobs. Jobs still in the queue are always included.")
+                if !isDemo {
+                    Button {
+                        statusSync.refreshJobs(jobMachines)
+                    } label: {
+                        Label("Check jobs", systemImage: "arrow.clockwise")
+                    }
+                    .labelStyle(.iconOnly)
+                    .fixedSize()
+                    .disabled(jobMachines.isEmpty || jobsBusy)
+                    .help("Check jobs for the signed-in account on the selected machines.")
+                }
+            }
+            .controlSize(.small)
+            if statusSync.isRefreshingJobs {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Checking scheduler jobs…").font(.caption)
+                }
+            } else if let message = statusSync.jobRefreshMessage, !message.isEmpty {
+                Text(message).font(.caption).foregroundStyle(amber).lineLimit(2).help(message)
+            } else if !byJob && !selection.sources.isEmpty && selection.sources.allSatisfy({ $0.checkedAt == nil }) {
+                Text("Click the refresh arrow beside the time range to check jobs.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func jobColor(_ status: String) -> Color {
+        switch status {
+        case "Running", "Finishing": accent
+        case "Pending": blue
+        case "Held", "Suspended", "Terminated": amber
+        case "Failed": .red
+        case "Jobs": .primary
+        default: .secondary
+        }
+    }
+
+    private func jobBadge(_ jobs: [SchedulerJob]) -> some View {
+        let label = jobs.first?.label ?? "Unknown"
+        let more = Dictionary(grouping: jobs.dropFirst().filter { !$0.ended }, by: \.label)
+        return VStack(alignment: .trailing, spacing: 3) {
+            Text(label)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(jobColor(label))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(jobColor(label).opacity(0.1), in: Capsule())
+                .help(jobs.isEmpty ? "No matching scheduler job in this window" : "Scheduler job status")
+            ForEach(more.keys.sorted(), id: \.self) { state in
+                Text("+\(more[state]?.count ?? 0) \(state.lowercased())")
+                    .font(.caption2.weight(.medium)).foregroundStyle(jobColor(state))
+            }
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private func schedulerList(_ selection: SchedulerSelection, snapshot: Snapshot) -> some View {
+        let filtered = selection.jobs.filter(jobFilter.includes)
+        let bySite = Dictionary(grouping: filtered, by: \.machine)
+        if selection.sources.isEmpty {
+            Text("No supported machines selected.").font(.caption).foregroundStyle(.secondary)
+        }
+        ForEach(selection.sources) { source in
+            let jobs = bySite[source.machine] ?? []
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label(source.machine.capitalized, systemImage: "server.rack").font(.callout.weight(.semibold))
+                    if let owner = source.owner { Text(owner).foregroundStyle(.secondary) }
+                    Spacer()
+                    Text(jobCount(jobs)).monospacedDigit()
+                }
+                .font(.caption)
+                let checked = displayDate(source.checkedAt, includeTime: true)
+                let warning = !source.complete || source.stale
+                let status = checked == nil ? "Unchecked" : !source.complete ? "Incomplete" : source.stale ? "Stale" : "Checked"
+                Text([status, checked, source.message].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(warning ? amber : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if jobs.isEmpty && !warning {
+                    Text("No jobs match these filters.").font(.caption).foregroundStyle(.secondary)
+                }
+                LazyVStack(spacing: 0) {
+                    ForEach(jobs) { job in
+                        schedulerRow(job, snapshot: snapshot)
+                            .overlay(alignment: .top) { if job.id != jobs.first?.id { rowDivider } }
+                    }
+                }
+                .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+    }
+
+    private func jobCount(_ jobs: [SchedulerJob]) -> String {
+        let ended = jobs.filter(\.ended).count
+        let unknown = jobs.filter { !$0.ended && $0.label == "Unknown" }.count
+        let summary = "\(jobs.count - ended - unknown) active · \(ended) ended"
+        return unknown == 0 ? summary : "\(summary) · \(unknown) unknown"
+    }
+
+    private func jobSummary(_ job: SchedulerJob) -> String {
+        let nodes = job.nodes.map { $0 == 1 ? "1 node" : "\($0) nodes" }
+        let detail: String?
+        if job.ended {
+            let end = displayDate(job.endedAt, includeTime: true)
+            let code = job.exitCode.map { "Exit \($0)" }
+            detail = [end, code].compactMap { $0 }.joined(separator: " · ")
+        } else if job.stale {
+            detail = "Stale · Last seen \(job.status.lowercased())"
+        } else if job.label == "Running" {
+            detail = [job.elapsed, job.walltime].compactMap { $0 }.joined(separator: " / ")
+        } else if job.label == "Held" {
+            detail = job.reason ?? job.dependency ?? job.queue
+        } else if let start = displayDate(job.estimatedStart, includeTime: true) {
+            detail = "Estimated start \(start)"
+        } else {
+            detail = job.reason ?? job.queue
+        }
+        return [nodes, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func schedulerRow(_ job: SchedulerJob, snapshot: Snapshot) -> some View {
+        let expanded = expandedJob == job.id
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                expandedJob = expanded ? nil : job.id
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(job.shortID).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                            Text(job.jobName).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                        }
+                        Text(jobSummary(job)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 2)
+                    jobBadge([job])
+                    projectChevron(expanded)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            if expanded {
+                VStack(alignment: .leading, spacing: 5) {
+                    let links = job.links.filter { feedFilters.projects?.contains($0.projectUid) ?? true }
+                    if links.isEmpty {
+                        Text("No linked project").foregroundStyle(.secondary)
+                    }
+                    ForEach(links, id: \.self) { link in
+                        if let project = snapshot.projects.first(where: { $0.uid == link.projectUid }) {
+                            Text(project.name).foregroundStyle(.secondary)
+                            Button {
+                                showLinkedTarget(link, project: project)
+                            } label: {
+                                Label(link.targetName, systemImage: link.targetKind == "pool" ? "square.stack.3d.up" : "waveform")
+                                    .multilineTextAlignment(.leading)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Show in project")
+                        }
+                    }
+                    jobDetails(job)
+                }
+                .font(.caption)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func jobDetails(_ job: SchedulerJob) -> some View {
+        detailLine("Job", job.jobId)
+        if job.stale && !job.ended { detailLine("Last known status", job.status) }
+        if let queue = job.queue { detailLine("Queue", queue) }
+        if let nodes = job.nodes { detailLine("Nodes", nodes.formatted()) }
+        if let elapsed = job.elapsed { detailLine("Elapsed", elapsed) }
+        if let limit = job.walltime { detailLine("Wall time", limit) }
+        if let reason = job.reason, !reason.isEmpty { detailLine("Reason", reason) }
+        if let dependency = job.dependency { detailLine("Dependency", dependency) }
+        if let date = displayDate(job.submittedAt, includeTime: true) { detailLine("Submitted", date) }
+        if job.startedAt == nil, let date = displayDate(job.estimatedStart, includeTime: true) {
+            detailLine("Estimated start", date)
+        }
+        if let date = displayDate(job.startedAt, includeTime: true) { detailLine("Started", date) }
+        if let date = displayDate(job.endedAt, includeTime: true) { detailLine("Ended", date) }
+        if let code = job.exitCode { detailLine("Exit code", String(code)) }
+        if let date = displayDate(job.checkedAt, includeTime: true) { detailLine("Checked", date) }
+    }
+
+    @ViewBuilder
+    private func linkedJobs(_ jobs: [SchedulerJob]) -> some View {
+        if !jobs.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                sectionTitle("Scheduler jobs")
+                ForEach(jobs) { job in
+                    Button {
+                        if detail != nil {
+                            detail = nil
+                            tab = .simulations
+                            feedFilters = SimulationFeedFilters()
+                            jobWindow = .week
+                        }
+                        if !jobFilter.includes(job) { jobFilter = .all }
+                        byJob = true
+                        expandedJob = job.id
+                        focus = .job(job.id)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(job.machine.capitalized) · \(job.shortID) · \(job.jobName)")
+                                    .fontWeight(.medium)
+                                Text(jobSummary(job)).foregroundStyle(.secondary)
+                            }
+                            .multilineTextAlignment(.leading)
+                            Spacer()
+                            jobBadge([job])
+                            Image(systemName: "arrow.up.right")
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show scheduler job")
+                }
+            }
+            .font(.caption)
+            .padding(10)
+            .background(panelFill, in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 6)
+            .padding(.bottom, 6)
+        }
+    }
+
+
+    private func showLinkedTarget(_ link: SchedulerJob.Link, project: ProjectSnapshot) {
+        let target = project.simulationKey(link.targetUid)
+        byJob = false
+        feedFilter = .all
+        reviewingPool = nil
+        reviewingSimulation = nil
+        let groups = project.poolGroups ?? []
+        if link.targetKind == "pool", !groups.contains(where: { $0.uid == link.targetUid }) {
+            if project.simulationPools?.contains(where: { $0.uid == link.targetUid }) == true {
+                simulationFilter = .all
+                simulationKind = nil
+                expandedPool = link.targetUid
+                detail = .projectObjects(project.uid, "Simulations")
+            } else {
+                detail = .projectObjects(project.uid, "Pools")
+            }
+            return
+        }
+        if feedFilters.advancedCount > 0 {
+            feedFilters.codes = nil
+            feedFilters.useDateRange = false
+        }
+        expandedSimulation = link.targetKind == "pool" ? nil : target
+        if link.targetKind == "pool" {
+            expandedFeedPool = target
+        } else {
+            expandedFeedPool = groups.first { $0.memberUids.contains(link.targetUid) }.map { project.simulationKey($0.uid) }
+        }
+        focus = .entry(expandedFeedPool.map(SimulationFeedRow.ID.pool) ?? .simulation(target))
+    }
+
     private func filteredSimulations(_ snapshot: Snapshot) -> SimulationSelection {
         let feed = snapshot.simulationFeed
         let scopedFeed = feedFilters.projects.map { snapshot.simulationFeed(in: $0) } ?? feed
+        let scheduler = SchedulerSelection(snapshot: snapshot, filters: feedFilters, window: jobWindow, state: jobFilter)
         let matching = scopedFeed.filter {
+            if jobFilter != .all && !scheduler.matchingRuns.contains($0.id) { return false }
             let flagged = feedFilter == .attention && workerReport($0.run, in: $0.project) != nil
             return (feedFilter.includes($0.run) || flagged) && feedFilters.includes($0)
         }
         let projects = snapshot.projects.filter { feedFilters.projects?.contains($0.uid) ?? true }
         let targets = StatusSyncTarget.selected(matching, preparedProjects: projects, machines: feedFilters.machines)
-        return SimulationSelection(feed: feed, matching: matching, targets: targets)
+        return SimulationSelection(scheduler: scheduler, feed: feed, matching: matching, targets: targets)
     }
 
     private func simulationsView(_ snapshot: Snapshot, selection: SimulationSelection) -> some View {
         let feed = selection.feed
-        let projects = snapshot.projects.filter { !($0.simulations ?? []).isEmpty || !($0.preparedSites ?? []).isEmpty }
+        let linked = Set((snapshot.schedulerJobs ?? []).flatMap { $0.links.map(\.projectUid) })
+        let projects = snapshot.projects.filter {
+            !($0.simulations ?? []).isEmpty || !($0.preparedSites ?? []).isEmpty || linked.contains($0.uid)
+        }
         let projectChoices = projects.map { ChecklistChoice(id: $0.uid, name: $0.name) }.sorted(by: ChecklistChoice.byName)
         var hosts = Dictionary(feed.map { ($0.machineID, $0.machine) }, uniquingKeysWith: { first, _ in first })
         for project in projects {
             for site in project.preparedSites ?? [] { hosts[site] = site.capitalized }
         }
+        for source in snapshot.jobSources ?? [] { hosts[source.machine] = source.machine.capitalized }
         let machines = hosts.map { ChecklistChoice(id: $0.key, name: $0.value) }.sorted(by: ChecklistChoice.byName)
-        let grouped = snapshot.groupedSimulationFeed(selection.matching, in: feedFilters.projects)
-        let rows = recordSort.sorted(grouped, name: \.name, date: \.sortDate)
         let projectLabel = feedFilters.projects.map { "Projects (\($0.count.formatted()))" } ?? "Projects"
         let hpcLabel = feedFilters.machines.map { "HPC (\($0.count.formatted()))" } ?? "HPC"
         let advancedLabel = feedFilters.advancedCount == 0 ? "Advanced" : "Advanced (\(feedFilters.advancedCount))"
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                Picker("Status", selection: $feedFilter) {
-                    ForEach(FeedFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                if !byJob {
+                    Picker("Simulation status", selection: $feedFilter) {
+                        ForEach(FeedFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 90)
+                    .help("Filter by individual simulation status")
                 }
-                .labelsHidden()
-                .frame(width: 90)
                 Button { showingProjectFilter.toggle() } label: {
                     Label(projectLabel, systemImage: "folder")
                 }
@@ -1201,16 +1731,18 @@ struct Dashboard: View {
                         filterChecklist("Supercomputers", options: machines, selected: $feedFilters.machines)
                             .frame(width: 250)
                     }
-                Button { showingAdvancedFilters.toggle() } label: {
-                    Label(advancedLabel, systemImage: "line.3.horizontal.decrease")
-                }
-                .help("Filter by code or last simulation activity")
-                .popover(isPresented: $showingAdvancedFilters, arrowEdge: .bottom) {
-                    advancedFilters(feed)
+                if !byJob {
+                    Button { showingAdvancedFilters.toggle() } label: {
+                        Label(advancedLabel, systemImage: "line.3.horizontal.decrease")
+                    }
+                    .help("Filter by code or last simulation activity")
+                    .popover(isPresented: $showingAdvancedFilters, arrowEdge: .bottom) {
+                        advancedFilters(feed)
+                    }
                 }
                 Spacer(minLength: 0)
                 if !isDemo {
-                    remoteSyncButton(selection.targets).labelStyle(.iconOnly)
+                    if !byJob { remoteSyncButton(selection.targets).labelStyle(.iconOnly) }
                     let count = statusSync.folderCatalog?.foldersToReview.count ?? 0
                     Button { detail = .folderReview } label: {
                         Text(count.formatted())
@@ -1228,10 +1760,25 @@ struct Dashboard: View {
                 }
             }
             .controlSize(.small)
+            if byJob {
+                schedulerList(selection.scheduler, snapshot: snapshot)
+            } else {
+                simulationFeedList(snapshot, selection: selection)
+            }
+        }
+    }
+
+    private func simulationFeedList(_ snapshot: Snapshot, selection: SimulationSelection) -> some View {
+        let feed = selection.feed
+        let grouped = snapshot.groupedSimulationFeed(selection.matching, in: feedFilters.projects)
+        let rows = recordSort.sorted(grouped, name: \.name, date: \.sortDate)
+        let jobs = selection.scheduler.byTarget
+        return VStack(alignment: .leading, spacing: 9) {
             if !newCompletions.isEmpty {
                 HStack {
                     Button {
                         feedFilters = SimulationFeedFilters()
+                        jobFilter = .all
                         feedFilter = .finished
                     } label: {
                         Label("\(newCompletions.count.formatted()) newly finished", systemImage: "checkmark.circle.fill")
@@ -1244,6 +1791,19 @@ struct Dashboard: View {
                 }
                 .font(.caption)
             }
+            if jobFilter != .all {
+                let unmatched = selection.scheduler.jobs.filter { jobFilter.includes($0) && $0.links.isEmpty }.count
+                if unmatched > 0 {
+                    Button {
+                        byJob = true
+                    } label: {
+                        Label(unmatched == 1 ? "1 unlinked job" : "\(unmatched) unlinked jobs", systemImage: "list.bullet")
+                    }
+                    .font(.caption)
+                    .buttonStyle(.borderless)
+                    .help("Show all matching scheduler jobs, including jobs with no linked project")
+                }
+            }
             if rows.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(feed.isEmpty ? "No simulations are recorded." : "No simulations match these filters.")
@@ -1252,6 +1812,7 @@ struct Dashboard: View {
                         Button("Clear filters") {
                             feedFilters = SimulationFeedFilters()
                             feedFilter = .all
+                            jobFilter = .all
                         }
                         .buttonStyle(.borderless)
                     }
@@ -1260,13 +1821,15 @@ struct Dashboard: View {
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
-                        if row.id != rows.first?.id { rowDivider }
-                        switch row {
-                        case .simulation(let entry):
-                            simulationItem(entry.run, project: entry.project, inFeed: true)
-                        case .pool(let key, let pool, let members):
-                            feedPoolItem(key, pool: pool, members: members)
+                        Group {
+                            switch row {
+                            case .simulation(let entry):
+                                simulationItem(entry.run, project: entry.project, inFeed: true, jobs: jobs[entry.id] ?? [])
+                            case .pool(let key, let pool, let members):
+                                feedPoolItem(key, pool: pool, members: members, jobs: jobs[key] ?? [], byTarget: jobs)
+                            }
                         }
+                        .overlay(alignment: .top) { if row.id != rows.first?.id { rowDivider } }
                     }
                 }
                 .background(panelFill, in: RoundedRectangle(cornerRadius: 10))
@@ -1274,12 +1837,15 @@ struct Dashboard: View {
         }
     }
 
-    private func feedPoolItem(_ key: SimulationKey, pool: ProjectPool, members: [SimulationEntry]) -> some View {
+    private func feedPoolItem(_ key: SimulationKey, pool: ProjectPool, members: [SimulationEntry],
+                              jobs: [SchedulerJob], byTarget: [SimulationKey: [SchedulerJob]]) -> some View {
         let expanded = expandedFeedPool == key
         let reported = members.contains { workerReport($0.run, in: $0.project) != nil }
         let newlyFinished = members.filter { newCompletions.contains($0.id) }.count
         let visible = expanded ? recordSort.sorted(members, name: \.run.name, date: \.sortDate) : []
-        let count = members.count == 1 ? "1 simulation" : "\(members.count.formatted()) simulations"
+        let count = members.count < pool.memberUids.count
+            ? "\(members.count.formatted()) of \(pool.memberUids.count.formatted()) simulations"
+            : members.count == 1 ? "1 simulation" : "\(members.count.formatted()) simulations"
         let projectNames = Set(members.map { $0.project.name })
         let subtitle = projectNames.count == 1 ? projectNames.first : "\(projectNames.count) projects"
         return VStack(alignment: .leading, spacing: 0) {
@@ -1288,7 +1854,7 @@ struct Dashboard: View {
                 expandedSimulation = nil
                 reviewingSimulation = nil
             } label: {
-                poolRow(name: pool.name, goal: expanded ? (pool.goal ?? subtitle) : subtitle,
+                poolRow(jobs: jobs, name: pool.name, goal: expanded ? (pool.goal ?? subtitle) : subtitle,
                         machines: pool.machines, summary: newlyFinished > 0 ? "\(count) · \(newlyFinished.formatted()) newly finished" : count,
                         needsReview: members.contains { $0.run.needsReview }, expanded: expanded,
                         newlyFinished: newlyFinished > 0, failureLabel: pool.failureLabel, reported: reported)
@@ -1296,10 +1862,11 @@ struct Dashboard: View {
             .buttonStyle(.plain)
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             if expanded {
+                linkedJobs(jobs)
                 LazyVStack(spacing: 0) {
                     ForEach(visible) { entry in
                         if entry.id != visible.first?.id { rowDivider }
-                        simulationItem(entry.run, project: entry.project, inFeed: true)
+                        simulationItem(entry.run, project: entry.project, inFeed: true, jobs: byTarget[entry.id] ?? [])
                     }
                 }
                 .background(poolSimulationFill, in: RoundedRectangle(cornerRadius: 8))
@@ -1370,7 +1937,10 @@ struct Dashboard: View {
                 (simulationFilter.includes($0) || (simulationFilter == .review && workerReport($0, in: project) != nil))
         }
         let entries = matching.map { SimulationEntry(id: project.simulationKey($0.uid), project: project, run: $0) }
-        return ProjectSimulationSelection(types: types, selectedKind: selectedKind, matching: matching,
+        var filters = SimulationFeedFilters()
+        filters.projects = [project.uid]
+        let jobs = snapshot.map { SchedulerSelection(snapshot: $0, filters: filters, window: .week, state: .all).byTarget }
+        return ProjectSimulationSelection(jobs: jobs ?? [:], types: types, selectedKind: selectedKind, matching: matching,
                                           targets: StatusSyncTarget.selected(entries, preparedProjects: [project]))
     }
 
@@ -1433,11 +2003,12 @@ struct Dashboard: View {
                         Group {
                             switch row {
                             case .pool(let pool, let members, let visible):
-                                poolItem(pool, project: project, members: members, matching: visible)
+                                poolItem(pool, project: project, members: members, matching: visible,
+                                         jobs: selection.jobs[project.simulationKey(pool.uid)] ?? [])
                             case .poolRecord(let record):
-                                poolRecordItem(record)
+                                poolRecordItem(record, jobs: selection.jobs[project.simulationKey(record.uid)] ?? [])
                             case .simulation(let simulation):
-                                simulationItem(simulation, project: project)
+                                simulationItem(simulation, project: project, jobs: selection.jobs[project.simulationKey(simulation.uid)] ?? [])
                             }
                         }
                         .overlay(alignment: .top) {
@@ -1456,7 +2027,7 @@ struct Dashboard: View {
     }
 
     private func poolItem(_ pool: ProjectPool, project: ProjectSnapshot,
-                          members: [ProjectSimulation], matching: [ProjectSimulation]) -> some View {
+                          members: [ProjectSimulation], matching: [ProjectSimulation], jobs: [SchedulerJob]) -> some View {
         let expanded = expandedPool == pool.uid
         let eligible = members.filter { $0.canDismiss == true }
         let needsReview = members.filter(\.needsReview).count
@@ -1470,7 +2041,7 @@ struct Dashboard: View {
                 reviewingSimulation = nil
                 reviewingPool = nil
             } label: {
-                poolRow(name: pool.name, goal: pool.goal, machines: pool.machines,
+                poolRow(jobs: jobs, name: pool.name, goal: pool.goal, machines: pool.machines,
                         summary: needsReview == 0 ? count : "\(count) · \(needsReview.formatted()) to review",
                         needsReview: needsReview > 0, expanded: expanded, failureLabel: pool.failureLabel,
                         reported: matching.contains { workerReport($0, in: project) != nil })
@@ -1479,6 +2050,7 @@ struct Dashboard: View {
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             if expanded {
                 rowDivider
+                linkedJobs(jobs)
                 if !isDemo, let database = project.databasePath, !eligible.isEmpty {
                     poolReviewAction(pool, project: project, database: database,
                                      eligible: eligible, total: members.count)
@@ -1492,7 +2064,7 @@ struct Dashboard: View {
         }
     }
 
-    private func poolRecordItem(_ pool: ProjectSimulation) -> some View {
+    private func poolRecordItem(_ pool: ProjectSimulation, jobs: [SchedulerJob]) -> some View {
         let expanded = expandedPool == pool.uid
         return VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -1501,7 +2073,7 @@ struct Dashboard: View {
                 reviewingSimulation = nil
                 reviewingPool = nil
             } label: {
-                poolRow(name: pool.name, goal: pool.poolGoal, machines: pool.machines,
+                poolRow(jobs: jobs, name: pool.name, goal: pool.poolGoal, machines: pool.machines,
                         summary: "0 linked simulations",
                         needsReview: pool.needsReview, expanded: expanded)
             }
@@ -1509,12 +2081,13 @@ struct Dashboard: View {
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             if expanded {
                 rowDivider
+                linkedJobs(jobs)
                 simulationDetails(pool)
             }
         }
     }
 
-    private func poolRow(name: String, goal: String?, machines: [String]?, summary: String,
+    private func poolRow(jobs: [SchedulerJob], name: String, goal: String?, machines: [String]?, summary: String,
                          needsReview: Bool, expanded: Bool, newlyFinished: Bool = false,
                          failureLabel: String? = nil, reported: Bool = false) -> some View {
         let location = (machines ?? []).joined(separator: ", ")
@@ -1524,19 +2097,18 @@ struct Dashboard: View {
                 Text(goal ?? "Scan goal unrecorded")
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(expanded ? nil : 2)
-                Text(location.isEmpty ? summary : "\(location) · \(summary)")
+                Text([location, "Pool", summary].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(newlyFinished ? .green : (needsReview ? amber : .secondary))
+                if let failureLabel {
+                    Text("Simulations · \(failureLabel)").font(.caption2).foregroundStyle(.red)
+                }
                 if reported {
-                    Text("Worker activity · Scheduler unverified").font(.caption2).foregroundStyle(amber)
+                    Text("Worker activity · Claim unverified").font(.caption2).foregroundStyle(amber)
                 }
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 4)
-            if let failureLabel {
-                statusPill("failed", title: failureLabel)
-            } else {
-                statusPill("idle", title: "Pool")
-            }
+            jobBadge(jobs)
             projectChevron(expanded)
         }
         .padding(.horizontal, 10)
@@ -1597,7 +2169,8 @@ struct Dashboard: View {
         return claim
     }
 
-    private func simulationItem(_ simulation: ProjectSimulation, project: ProjectSnapshot, inFeed: Bool = false) -> some View {
+    private func simulationItem(_ simulation: ProjectSimulation, project: ProjectSnapshot, inFeed: Bool = false,
+                                jobs: [SchedulerJob] = []) -> some View {
         let key = project.simulationKey(simulation.uid)
         let expanded = expandedSimulation == key
         let isNew = inFeed && newCompletions.contains(key)
@@ -1617,6 +2190,7 @@ struct Dashboard: View {
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             .background(isNew ? Color.green.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
             if expanded {
+                linkedJobs(jobs)
                 if !isDemo, project.databasePath != nil {
                     simulationStatusCheck(simulation, project: project, key: key)
                 }

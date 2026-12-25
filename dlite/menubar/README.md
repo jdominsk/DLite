@@ -25,6 +25,38 @@ After rebuilding DLite, use **Restart** beside **Hide** to quit and reopen the s
 - **Simulations** lists runs across projects, newest first by default. Run and pool rows show the supercomputer when known. Newly finished runs are highlighted in green. Pool members share one collapsed row. When sorted by date, the pool uses the latest activity of its matching runs. Open it to see matching runs on a tinted background. Choose **Warning** to see runs that need review. Use **Projects** and **HPC** to filter by project and supercomputer. In either list, check several entries, choose **Only** for one, or choose **All** to clear that filter. **Advanced** filters by code or an inclusive range of simulation activity dates. **Mark seen** clears the completion highlights and green menu bar icon.
 - **Storage** shows quota, remote run, and archive records by machine. Click **Filesystem** or **Archives** to expand the relevant records.
 
+### Scheduler jobs in Simulations
+
+**By project** keeps the simulation list. A pool's machine and simulation
+count identify it as a pool. The badge shows its leading allocation, with
+additional active jobs below. For example, **Pending** and **+1 held** can
+mean that the next allocation depends on the first one succeeding. Expand
+the row to see the individual jobs and the simulation members. If all shown
+jobs have ended, the badge shows the most recent outcome. The allocation
+can finish successfully while some cases still need work.
+
+**By job** shows one row per allocation grouped by site, including jobs
+without a project link. Expand a row for the full ID, queue, resources,
+wait reason, dependencies, times and exit code when available. Follow its
+target to return to the simulation or pool.
+
+The toolbar shows the job total and counts for running (play), pending
+(clock), held (pause) and ended (stop) jobs. Hover for the status name.
+Click a count to filter and click it again to clear. If the counts need
+more room, open the **Jobs** menu to see them. Project, HPC, job status
+and history filters apply in both views. The default seven-day window
+limits only ended jobs.
+
+Use the refresh arrow beside the time range (**Check jobs**) to query
+PBS or Slurm on the selected sites with the signed-in SSH account.
+In **By job**, the header refresh icon and **⌘R** do the same. A check saves scheduler metadata locally, leaving simulations and
+worker databases unchanged. PBS history checks reuse their queue query.
+An incomplete check flags missing jobs as stale. If a login fails or active
+observations are over a day old, the app shows **Unknown** with the last
+known status in the details.
+
+### Simulation list controls
+
 Click **A–Z** to sort by name or the clock to sort by date. Click the active
 button again to reverse the order. The app starts with newest first and
 remembers your choice across views. A project's **Emails** category uses an
@@ -39,7 +71,7 @@ recorded output or run log. A status check or catalog edit alone cannot move
 the run to the top. Missing dates display as **Unknown**. Runs with unknown
 activity sort last and are excluded from date ranges.
 
-In **Simulations**, **Check now**, the refresh icon and **⌘R** use the same
+In **By project**, **Check now**, the refresh icon and **⌘R** use the same
 selection, including matching members of collapsed pools. **Refresh status**
 on one expanded simulation selects that run. The selection determines which
 databases DLite opens.

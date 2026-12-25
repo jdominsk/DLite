@@ -25,6 +25,10 @@ _JOBS = """CREATE TABLE IF NOT EXISTS hpc_jobs (
 """
 
 _SCHEMA = _JOBS + """
+CREATE TABLE IF NOT EXISTS scheduler_snapshot (
+    machine TEXT PRIMARY KEY, owner TEXT, checked_at TEXT,
+    complete INTEGER NOT NULL, message TEXT, jobs TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS history_source (
     machine TEXT PRIMARY KEY, owner TEXT NOT NULL, checked_at TEXT NOT NULL,
     complete_at TEXT, message TEXT NOT NULL
@@ -223,6 +227,14 @@ def save_history(config_dir, inventory):
         old = db.execute("SELECT * FROM history_source WHERE machine=?", (machine,)).fetchone()
         if old and old["checked_at"] > stamp:
             return
+        # The live queue includes jobs without starts. Keep them out of folder recovery.
+        allocations = inventory.get("scheduler_jobs")
+        if (isinstance(allocations, dict) and allocations.get("machine") == machine
+                and allocations.get("owner") == owner and utc_stamp(allocations.get("checked_at"))):
+            from .job_dashboard import store_inventory
+            store_inventory(db, allocations)
+        elif old and old["owner"] != owner:
+            db.execute("DELETE FROM scheduler_snapshot WHERE machine=? AND owner<>?", (machine, owner))
         homes = inventory.get("home_paths")
         if isinstance(homes, list):
             db.executemany("INSERT OR IGNORE INTO account_homes VALUES(?,?,?)",
