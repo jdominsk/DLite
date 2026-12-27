@@ -72,6 +72,16 @@ def update_folder(app):
     return app.parent / ".datamak-updates"
 
 
+def log_install(app, message):
+    # Keep diagnostics outside both bundles, even after the parent and its pipe are gone.
+    try:
+        with (update_folder(app) / "install.log").open("a", encoding="utf-8") as stream:
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            print(f"{stamp} [{os.getpid()}] {app.name} {message}", file=stream)
+    except (OSError, UnicodeError):
+        pass  # A logging failure must not interrupt installation or rollback.
+
+
 def staged_path(app, current):
     return update_folder(app) / current / app.name
 
@@ -217,6 +227,28 @@ def wait_for_exit(pid):
         time.sleep(0.2)
 
 
+def replace_and_relaunch(app, staged, current):
+    try:
+        if bundle_info(app).get(REVISION) != current:
+            raise UpdateError("The installed app changed during relaunch.")
+        log_install(app, "App exited. Swapping bundles.")
+        swap_bundles(app, staged)
+        try:
+            command("/usr/bin/open", "-n", str(app), timeout=15)
+        except (OSError, subprocess.SubprocessError, UpdateError) as error:
+            log_install(app, f"Relaunch failed ({error}). Rolling back.")
+            swap_bundles(app, staged)
+            raise
+    except (OSError, ValueError, subprocess.SubprocessError, UpdateError):
+        try:
+            command("/usr/bin/open", str(app), timeout=15)
+            log_install(app, "Fallback launch requested.")
+        except (OSError, subprocess.SubprocessError, UpdateError) as error:
+            log_install(app, f"Fallback launch failed ({error}).")
+        raise
+    shutil.rmtree(staged, ignore_errors=True)
+
+
 def apply(args, app, installed):
     current = installed.get(REVISION)
     if (
@@ -232,24 +264,15 @@ def apply(args, app, installed):
         if not revision_is_valid(newest) or newest == current:
             raise UpdateError("The staged revision is invalid.")
         validate_stage(staged, newest, args.window)
+        log_install(app, f"Ready {current} -> {newest}. Waiting for PID {args.wait_pid} to exit.")
         print(json.dumps(result("ready", "DLite is ready to relaunch.")), flush=True)
-        wait_for_exit(args.wait_pid)
         try:
-            if bundle_info(app).get(REVISION) != current:
-                raise UpdateError("The installed app changed during relaunch.")
-            swap_bundles(app, staged)
-            try:
-                command("/usr/bin/open", "-n", str(app), timeout=15)
-            except (OSError, subprocess.SubprocessError, UpdateError):
-                swap_bundles(app, staged)
-                raise
-        except (OSError, ValueError, subprocess.SubprocessError, UpdateError):
-            try:
-                command("/usr/bin/open", str(app), timeout=15)
-            except (OSError, subprocess.SubprocessError, UpdateError):
-                pass
-            raise
-        shutil.rmtree(staged, ignore_errors=True)
+            wait_for_exit(args.wait_pid)
+            replace_and_relaunch(app, staged, current)
+        except (OSError, ValueError, subprocess.SubprocessError, UpdateError) as error:
+            log_install(app, f"Install failed ({error}).")
+            return result("install_failed", str(error))
+        log_install(app, f"Installed {newest}. Relaunch requested.")
     return result("installed", "DLite updated.", revision=newest)
 
 
@@ -272,11 +295,15 @@ def main():
     parser.add_argument("--window", action="store_true")
     parser.add_argument("--apply", type=Path)
     parser.add_argument("--wait-pid", type=int)
+    args = parser.parse_args()
     try:
-        outcome = run(parser.parse_args())
+        outcome = run(args)
     except (OSError, ValueError, subprocess.SubprocessError, UpdateError) as error:
+        if args.apply is not None:
+            log_install(args.app, f"Could not prepare install ({error}).")
         outcome = result("unavailable", f"DLite update failed: {error}")
-    if outcome["state"] != "installed":
+    # After ready the parent closes its pipe. Only the installer log remains.
+    if outcome["state"] not in {"installed", "install_failed"}:
         print(json.dumps(outcome))
 
 

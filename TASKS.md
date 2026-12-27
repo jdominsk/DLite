@@ -1,6 +1,6 @@
 # DLite Task Backlog
 
-Last updated: 2026-12-25
+Last updated: 2026-12-27
 
 This file is the prioritized engineering backlog and working upgrade log for the repository.
 
@@ -12,6 +12,16 @@ This file is the prioritized engineering backlog and working upgrade log for the
 - For each upgrade, capture the motivation, likely files, workflow/status contracts touched, and validation plan.
 
 ## Upgrade Intake Log
+
+- [x] **Mac app · Fix Relaunch to Update and keep an installer log.**
+  On 2026-12-27 a temporary macOS test reproduced the 30-second timeout
+  with the updater from `4a74ff45`. Swift waited for the pipe to close
+  while Python waited for Swift to quit. `AppUpdate.swift` now reads through
+  the first newline. `app_update.py` records progress and failures in the
+  [installer log](dlite/menubar/README.md#developer-and-user-builds).
+  Eight focused tests passed. With temporary signed bundles the helper
+  survived parent exit, swapped the bundles and requested a relaunch.
+  The test intercepted `open`. A live menu-bar relaunch remains unverified.
 
 - [x] **Mac app · Summarize each pool from its simulations.** On 2026-12-25
   both project views gained a shared pool badge in `Dashboard.swift`.

@@ -80,17 +80,17 @@ struct AppUpdate: Sendable {
         process.standardOutput = output
         try process.run()
 
-        // The helper reports readiness while this app is still running. Waiting
-        // for it to exit here would deadlock because it waits for this app.
+        // A larger FileHandle read can block until EOF on macOS. The helper
+        // keeps the pipe open while waiting for this app to quit.
         var data = Data()
         while data.count < 16_384,
-              let chunk = try output.fileHandleForReading.read(upToCount: 4_096), !chunk.isEmpty {
-            data.append(chunk)
-            if let newline = data.firstIndex(of: 0x0a) {
-                let response = try decodeResult(data.prefix(upTo: newline))
+              let byte = try output.fileHandleForReading.read(upToCount: 1)?.first {
+            if byte == 0x0a {
+                let response = try decodeResult(data)
                 guard response.state == "ready" else { throw UpdateError.installFailed(response.message) }
                 return process
             }
+            data.append(byte)
         }
         throw UpdateError.installFailed("DLite could not prepare the update. The app is still running.")
     }

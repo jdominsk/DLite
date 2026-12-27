@@ -231,6 +231,21 @@ installed User app. Each opted-in account gets a changed recorder on the
 next successful status or quota connection. Your Git checkout and assistant
 skill remain separate.
 
+For **Relaunch to Update**, the installer appends its progress and any errors
+to `.datamak-updates/install.log` beside the installed app. For a standard
+User installation, open `~/Applications/.datamak-updates/install.log`.
+The log records the source revisions, the wait for DLite to quit, the bundle
+swap, the relaunch request and any rollback. A successful request means
+macOS accepted it. Check that the D icon returns.
+
+If an older build quits after about 30 seconds and leaves the new app
+staged, the installed updater may be waiting for its own helper to exit.
+Once your `main` checkout includes the fix, quit DLite User and run
+`./dlite/menubar/launch.sh --role user` from that checkout once. This
+installs the corrected updater directly. To distinguish builds with the
+same version number, check the installed revision with
+`plutil -extract DatamakSourceRevision raw "$HOME/Applications/Datamak Lite User.app/Contents/Info.plist"`.
+
 For source updates, build DLite User from a Git clone with clean menu-bar
 and job tracking source files so the launcher can record its starting
 revision. The updater uses that revision to check for newer menu-bar source on
