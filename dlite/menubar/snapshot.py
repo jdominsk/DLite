@@ -21,7 +21,7 @@ from dlite.core.simulation_summary import (
     laptop_target, linked_pool_runs, pool_summary, recorded_simulation_kind, run_display, run_identities,
     simulation_badge, simulation_location,
 )
-from dlite.core.simulation_times import simulation_times
+from dlite.core.simulation_times import simulation_observation, simulation_times
 from dlite.core.timing_evidence import recovered_times
 from dlite.core.job_dashboard import JobDashboard
 from dlite.core.job_preparation import registered_preparations
@@ -72,19 +72,31 @@ def review_version(row: sqlite3.Row) -> str:
     return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
 
+def run_observations(
+    repo: LiteRepository, runs: list[sqlite3.Row], metadata: dict[int, dict],
+) -> dict[int, str | None]:
+    """Read status checks together when full simulation details are unavailable."""
+    rows = {row["id"]: row for row in runs}
+    recovered = recovered_times(repo.conn, rows, metadata) if rows else {}
+    return {key: simulation_observation(row["status"], metadata[key], recovered=recovered.get(key))
+            for key, row in rows.items()}
+
+
 def simulation_summary(
     row: sqlite3.Row, kind: str | None, metadata: dict[str, Any], now: datetime,
     *, observed_at: str | None = None,
 ) -> dict[str, Any]:
+    observed_at = observed_at or simulation_observation(row["status"], metadata)
     display = run_display(row, metadata, now, observed_at=observed_at)
     state, disposition = display["state"], display["disposition"]
-    # Review eligibility uses the same row evidence as the write-side version check.
-    stale = state in ("running", "pending") and stale_activity(row, metadata, now)
+    can_dismiss = state != "completed" and (
+        display["stale_activity"] or not has_recorded_activity(row["status"], metadata)
+    )
     review = record(metadata.get("status_review"))
     return {"uid": row["uid"], "name": row["name"], "kind": kind,
             "status": row["status"], **display, "review_version": review_version(row),
             "can_reopen": disposition is not None and "status_disposition" in metadata,
-            "can_dismiss": state != "completed" and (stale or not has_recorded_activity(row["status"], metadata)),
+            "can_dismiss": can_dismiss,
             "review_note": review.get("note") if disposition and isinstance(review.get("note"), str) else None}
 
 
@@ -236,8 +248,9 @@ def project_details(
     repo: ReadOnlyRepository,
     *, observations: dict[int, str | None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    observations = observations or {}
     runs = [row for row in rows if row["type"] in RUN_TYPES]
+    if observations is None:
+        observations = run_observations(repo, runs, metadata)
     catalog_types = RUN_TYPES | {repo.project_entity_type}
     pools = [row for row in rows if row["type"] in POOL_TYPES]
     pool_kinds = {row["id"]: recorded_simulation_kind(metadata[row["id"]]) for row in pools}

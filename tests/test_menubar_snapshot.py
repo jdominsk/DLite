@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from dlite.core.repository import LiteRepository
+from dlite.core.timing_evidence import TimingEvidence, record_timing
 from dlite.core.user_config import register_project_profile, save_user_index
 from dlite.menubar.run_review import save_pool_review, save_run_review
 from dlite.menubar.snapshot import (
@@ -415,6 +416,54 @@ class SimulationReviewTests(unittest.TestCase):
         self.assertEqual(project["stale"], 0)
         run = next(r for r in project["simulations"] if r["uid"] == "stale")
         self.assertEqual(run["badge"], {"state": "running", "title": None})
+        self.assertFalse(run["can_dismiss"])
+        with self.assertRaisesRegex(ValueError, "current recorded activity"):
+            self.save("stale", "put_aside", version=run["review_version"])
+        count = save_pool_review("project", "pool", str(self.database), group["review_version"],
+                                 "accepted_failure", "", config_dir=self.config)
+        self.assertEqual(count, 1)
+        self.assertNotIn("status_disposition", object_json(self.row("stale")["metadata_json"]))
+
+    def test_worker_check_after_preview_blocks_single_and_pool_dismissal(self):
+        self.make_shared_pool()
+        project, = local_snapshot(self.now, self.config)["projects"]
+        group, = project["pool_groups"]
+        run = next(r for r in project["simulations"] if r["uid"] == "stale")
+        self.assertTrue(run["can_dismiss"])
+        with LiteRepository(self.database) as repo, repo.conn as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            record_timing(conn, repo.get_entity("stale"),
+                          TimingEvidence("worker_check", "pool.db", observed_at=self.now.isoformat()))
+
+        self.assertEqual(run["review_version"], review_version(self.row("stale")))
+        with self.assertRaisesRegex(ValueError, "current recorded activity"):
+            self.save("stale", "accepted_failure", version=run["review_version"])
+        with self.assertRaisesRegex(ValueError, "membership or status changed"):
+            save_pool_review("project", "pool", str(self.database), group["review_version"],
+                             "put_aside", "", config_dir=self.config)
+        self.assertNotIn("status_disposition", object_json(self.row("failed")["metadata_json"]))
+
+        refreshed, = local_snapshot(self.now, self.config)["projects"]
+        queued = next(r for r in refreshed["simulations"] if r["uid"] == "stale")
+        self.assertFalse(queued["stale_activity"])
+        self.assertFalse(queued["can_dismiss"])
+        fresh_group, = refreshed["pool_groups"]
+        count = save_pool_review("project", "pool", str(self.database), fresh_group["review_version"],
+                                 "put_aside", "", config_dir=self.config)
+        self.assertEqual(count, 1)
+        self.assertNotIn("status_disposition", object_json(self.row("stale")["metadata_json"]))
+        self.assertEqual(object_json(self.row("failed")["metadata_json"])["status_disposition"], "put_aside")
+
+    def test_recent_output_without_a_status_check_keeps_stale_run_eligible(self):
+        with LiteRepository(self.database) as repo, repo.conn as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            record_timing(conn, repo.get_entity("stale"),
+                          TimingEvidence("log", "run.log", activity_at=self.now.isoformat()))
+        project, = local_snapshot(self.now, self.config)["projects"]
+        run = next(r for r in project["simulations"] if r["uid"] == "stale")
+        self.assertTrue(run["stale_activity"])
+        self.assertTrue(run["can_dismiss"])
+        self.save("stale", "put_aside", version=run["review_version"])
 
     def test_pool_machines_use_recorded_location_or_linked_runs(self):
         self.make_shared_pool()

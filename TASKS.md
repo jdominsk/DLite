@@ -13,6 +13,14 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Keep Dismiss consistent with the status badge.** On 2026-12-29
+  the dashboard and review actions began using the same status checks,
+  including legacy timestamps and matching worker observations. Single
+  and pool saves recheck eligibility inside the transaction. A newly
+  active member invalidates an outdated pool review before any writes.
+  All 19 review and timing tests passed with temporary catalogs, including
+  a worker check arriving after preview and a log timestamp alone.
+
 - [x] **Recent simulations and shared pool summaries.** On 2026-12-29
   `main` gained cross-project `recent-runs` and paginated `find-projects`.
   The CLI, web view and Mac dashboard share [pool summaries](docs/ARCHITECTURE.md#recent-activity-and-pool-summaries).

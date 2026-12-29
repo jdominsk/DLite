@@ -83,6 +83,15 @@ def execution_event(
     return None, None
 
 
+def simulation_observation(status: str, metadata: dict, *, recovered: dict | None = None) -> str | None:
+    """Latest status check, including legacy fields and matching worker evidence."""
+    return latest([observation(metadata, status=status),
+                   utc_stamp(metadata.get("last_status_check")),
+                   utc_stamp(metadata.get("remote_status_checked_at")),
+                   utc_stamp(record(metadata.get("scheduler")).get("pbs_record_checked_at")),
+                   utc_stamp(record(recovered).get("observed_at"))])
+
+
 def simulation_times(row, metadata: dict, *, attempts=(), recovered=None, now: datetime | None = None) -> dict:
     """Derive dates for existing records without rewriting the project or its history."""
     now = now or datetime.now(timezone.utc)
@@ -92,10 +101,7 @@ def simulation_times(row, metadata: dict, *, attempts=(), recovered=None, now: d
     sync = record(metadata.get(STATUS_SYNC_OBSERVATION))
     if sync.get("local_status") != status or not same_execution(metadata, status, sync):
         sync = {}
-    checked = latest([observation(metadata, status=status),
-                      utc_stamp(metadata.get("last_status_check")),
-                      utc_stamp(metadata.get("remote_status_checked_at")),
-                      utc_stamp(record(metadata.get("scheduler")).get("pbs_record_checked_at"))])
+    checked = simulation_observation(status, metadata, recovered=recovered)
     activity, source = execution_time(status, sync)
     execution = record(metadata.get("execution"))
     if not activity:
@@ -118,7 +124,6 @@ def simulation_times(row, metadata: dict, *, attempts=(), recovered=None, now: d
     updated = utc_stamp(row["updated_at"], sqlite=True)
     estimated = False
     if recovered:
-        checked = latest([checked, utc_stamp(recovered.get("observed_at"))])
         updated = latest([updated, utc_stamp(recovered.get("recorded_at"))])
         stamp = timestamp(recovered.get("activity_at"))
         if stamp and (not activity or (not recovered.get("estimated") and stamp > activity)):

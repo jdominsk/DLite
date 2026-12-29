@@ -3,18 +3,19 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 
 if __package__:
-    from .snapshot import (POOL_TYPES, RUN_TYPES, has_recorded_activity, linked_pool_runs, pool_review_version,
-                           recorded_job_id, review_version, run_presentation, simulation_summary, stale_activity)
+    from .snapshot import (POOL_TYPES, RUN_TYPES, linked_pool_runs, pool_review_version,
+                           recorded_job_id, review_version, run_observations, simulation_summary)
     from .status_sync_apply import _WritableRepository, _metadata
     from .status_sync_plan import registered_project
 else:
-    from snapshot import (POOL_TYPES, RUN_TYPES, has_recorded_activity, linked_pool_runs, pool_review_version,
-                          recorded_job_id, review_version, run_presentation, simulation_summary, stale_activity)
+    from snapshot import (POOL_TYPES, RUN_TYPES, linked_pool_runs, pool_review_version,
+                          recorded_job_id, review_version, run_observations, simulation_summary)
     from status_sync_apply import _WritableRepository, _metadata
     from status_sync_plan import registered_project
 
@@ -33,24 +34,45 @@ def _review_catalog(project_uid: str, database_path: str, config_dir: Path | Non
         yield repo
 
 
-def _save_decision(repo: _WritableRepository, row: sqlite3.Row, now: datetime, decision: str, note: str) -> None:
-    metadata = _metadata(row)
-    if metadata is None:
-        raise ValueError("The simulation metadata could not be read.")
+@dataclass
+class _Review:
+    row: sqlite3.Row
+    metadata: dict
+    summary: dict
+
+
+def _reviews(repo: _WritableRepository, rows: list[sqlite3.Row], now: datetime) -> list[_Review]:
+    # A timing event can arrive without changing the row version. Recheck under the write lock.
+    info = {}
+    for row in rows:
+        metadata = _metadata(row)
+        if metadata is None:
+            raise ValueError("The simulation metadata could not be read.")
+        info[row["id"]] = metadata
+    observations = run_observations(repo, rows, info)
+    reviews = []
+    for row in rows:
+        metadata = info[row["id"]]
+        summary = simulation_summary(row, None, metadata, now, observed_at=observations[row["id"]])
+        reviews.append(_Review(row, metadata, summary))
+    return reviews
+
+
+def _save_decision(repo: _WritableRepository, item: _Review, now: datetime, decision: str, note: str) -> None:
+    row, metadata, summary = item.row, item.metadata, item.summary
     status = row["status"]
-    state, disposition = run_presentation(status, metadata)
     timestamp = now.isoformat(timespec="seconds")
     if decision == "reopen":
-        if disposition is None or "status_disposition" not in metadata:
+        if not summary["can_reopen"]:
             raise ValueError("This simulation has no dismissal to reopen.")
         metadata.pop("status_disposition")
         review = metadata.get("status_review")
         metadata["status_review"] = {**(review if isinstance(review, dict) else {}),
-                                     "decision": disposition, "reopened_at": timestamp}
+                                     "decision": summary["disposition"], "reopened_at": timestamp}
     else:
-        if state == "completed":
+        if summary["state"] == "completed":
             raise ValueError("The simulation is already completed.")
-        if has_recorded_activity(status, metadata) and not stale_activity(row, metadata, now):
+        if not summary["can_dismiss"]:
             raise ValueError("The simulation has current recorded activity.")
         metadata["status_disposition"] = decision
         metadata["status_review"] = {"decision": decision, "status": status,
@@ -73,7 +95,9 @@ def save_run_review(
                     if row["uid"] == run_uid and row["type"] in RUN_TYPES), None)
         if row is None or review_version(row) != version:
             raise ValueError("The simulation changed. Refresh and review its current status.")
-        _save_decision(repo, row, datetime.now(timezone.utc), decision, note)
+        now = datetime.now(timezone.utc)
+        item, = _reviews(repo, [row], now)
+        _save_decision(repo, item, now, decision, note)
 
 
 def save_pool_review(
@@ -92,17 +116,12 @@ def save_pool_review(
         runs = [row for row in rows if row["type"] in RUN_TYPES]
         members = linked_pool_runs(repo, runs, {pool["id"]}).get(pool["id"], [])
         now = datetime.now(timezone.utc)
-        summaries = []
-        for row in members:
-            metadata = _metadata(row)
-            if metadata is None:
-                raise ValueError("Pool member metadata could not be read.")
-            summaries.append(simulation_summary(row, None, metadata, now))
-        if pool_review_version(summaries) != version:
+        reviews = _reviews(repo, members, now)
+        if pool_review_version([item.summary for item in reviews]) != version:
             raise ValueError("The pool membership or status changed. Refresh and review the pool.")
-        targets = [row for row, summary in zip(members, summaries) if summary["can_dismiss"]]
+        targets = [item for item in reviews if item.summary["can_dismiss"]]
         if not targets:
             raise ValueError("This pool has no eligible simulations to dismiss.")
-        for row in targets:
-            _save_decision(repo, row, now, decision, note)
+        for item in targets:
+            _save_decision(repo, item, now, decision, note)
         return len(targets)
