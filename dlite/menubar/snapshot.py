@@ -17,6 +17,10 @@ from typing import Any
 
 from dlite.core.agent_usage import usage_enabled
 from dlite.core.attempt_history import attempt_history
+from dlite.core.simulation_summary import (
+    laptop_target, linked_pool_runs, pool_summary, recorded_simulation_kind, run_display, run_identities,
+    simulation_badge, simulation_location,
+)
 from dlite.core.simulation_times import simulation_times
 from dlite.core.timing_evidence import recovered_times
 from dlite.core.job_dashboard import JobDashboard
@@ -68,49 +72,20 @@ def review_version(row: sqlite3.Row) -> str:
     return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
 
-def recorded_simulation_kind(metadata: dict[str, Any]) -> str | None:
-    category = metadata.get("category")
-    if isinstance(category, str):
-        category = category.strip().casefold()
-        if category == "gx-r-replay" or category.startswith("gx-r-replay-"):
-            return "GX-R"
-        if re.match(r"(?:normal-gx|mygx|gx)-trac(?:e|er)(?:-|$)", category):
-            return "Tracer"
-    labels = {"gx": "GX", "gx-r": "GX-R", "gxr": "GX-R", "tracer": "Tracer",
-              "agik": "AGIK", "xgc": "XGC", "xgc1": "XGC1", "xgca": "XGCa"}
-    for key in ("code", "code_family"):
-        value = metadata.get(key)
-        if isinstance(value, str) and value.strip():
-            return labels.get(value.strip().casefold(), value.strip())
-    variant = metadata.get("variant")
-    return labels.get(variant.strip().casefold()) if isinstance(variant, str) else None
-
-
 def simulation_summary(
     row: sqlite3.Row, kind: str | None, metadata: dict[str, Any], now: datetime,
+    *, observed_at: str | None = None,
 ) -> dict[str, Any]:
-    state, disposition = run_presentation(row["status"], metadata)
+    display = run_display(row, metadata, now, observed_at=observed_at)
+    state, disposition = display["state"], display["disposition"]
+    # Review eligibility uses the same row evidence as the write-side version check.
     stale = state in ("running", "pending") and stale_activity(row, metadata, now)
     review = record(metadata.get("status_review"))
     return {"uid": row["uid"], "name": row["name"], "kind": kind,
-            "status": row["status"], "state": state, "disposition": disposition,
-            "stale_activity": stale, "review_version": review_version(row),
+            "status": row["status"], **display, "review_version": review_version(row),
             "can_reopen": disposition is not None and "status_disposition" in metadata,
             "can_dismiss": state != "completed" and (stale or not has_recorded_activity(row["status"], metadata)),
             "review_note": review.get("note") if disposition and isinstance(review.get("note"), str) else None}
-
-
-def linked_pool_runs(
-    repo: LiteRepository, runs: list[sqlite3.Row], pool_ids: set[int],
-) -> dict[int, list[sqlite3.Row]]:
-    members = defaultdict(list)
-    if pool_ids:
-        for run in runs:
-            for relation in repo.outgoing_relations(run["id"]):
-                pool_id = relation["target_entity_id"]
-                if relation["relation_type"] == "member_of" and pool_id in pool_ids:
-                    members[pool_id].append(run)
-    return members
 
 
 def pool_review_version(members: list[dict[str, Any]]) -> str:
@@ -155,8 +130,9 @@ def machine_name(machine: str) -> str:
 
 def simulation_details(
     repo: ReadOnlyRepository, row: sqlite3.Row, metadata: dict[str, Any], recovered: dict | None = None,
+    *, now: datetime | None = None,
 ) -> dict[str, Any]:
-    machine, run_path = entity_location(row, metadata, catalog=True)
+    machine, run_path = simulation_location(row, metadata)
     if not run_path:
         recorded_path = metadata.get("remote_path") or metadata.get("remote_root") or row["path"]
         if isinstance(recorded_path, str) and recorded_path.strip():
@@ -171,7 +147,7 @@ def simulation_details(
         "machine_id": machine,
         "machine": machine_name(machine) if machine else None,
         "run_path": run_path,
-        **simulation_times(row, metadata, attempts=attempts, recovered=recovered),
+        **simulation_times(row, metadata, attempts=attempts, recovered=recovered, now=now),
         "job_id": recorded_job_id(metadata, row["status"]),
         "dependent_job_ids": remote_status.get("dependent_job_ids")
         if remote_status.get("local_status") == row["status"] else None,
@@ -258,35 +234,22 @@ def project_details(
     metadata: dict[int, dict[str, Any]],
     now: datetime,
     repo: ReadOnlyRepository,
+    *, observations: dict[int, str | None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    observations = observations or {}
     runs = [row for row in rows if row["type"] in RUN_TYPES]
     catalog_types = RUN_TYPES | {repo.project_entity_type}
     pools = [row for row in rows if row["type"] in POOL_TYPES]
     pool_kinds = {row["id"]: recorded_simulation_kind(metadata[row["id"]]) for row in pools}
-    pool_ids = {pool["uid"]: pool["id"] for pool in pools}
-    pool_hosts = {pool["id"]: entity_location(pool, metadata[pool["id"]], catalog=True)[0] for pool in pools}
+    pool_hosts = {pool["id"]: simulation_location(pool, metadata[pool["id"]])[0] for pool in pools}
     members_by_pool = linked_pool_runs(repo, runs, set(pool_kinds))
-    member_kinds = defaultdict(set)
-    parents = defaultdict(set)
-    for pool_id, members in members_by_pool.items():
-        for member in members:
-            parents[member["id"]].add(pool_id)
-            if pool_kinds[pool_id]:
-                member_kinds[member["id"]].add(pool_kinds[pool_id])
+    identities = run_identities(runs, pools, members_by_pool, metadata)
     simulations = []
     for row in runs:
-        kind = recorded_simulation_kind(metadata[row["id"]])
-        if kind is None and len(member_kinds[row["id"]]) == 1:
-            kind = next(iter(member_kinds[row["id"]]))
-        summary = simulation_summary(row, kind, metadata[row["id"]], now)
-        # Only a unique pool in this project may supply a missing execution site.
-        related = parents[row["id"]]
-        for key in ("parent_pool_uid", "pool_uid"):
-            uid = metadata[row["id"]].get(key)
-            if isinstance(uid, str) and uid:
-                related.add(pool_ids.get(uid))
-        if len(related) == 1:
-            summary["pool_machine_id"] = pool_hosts.get(next(iter(related)))
+        identity = identities[row["id"]]
+        summary = simulation_summary(row, identity.code, metadata[row["id"]], now,
+                                     observed_at=observations.get(row["id"]))
+        summary["machine_id"] = identity.machine
         simulations.append(summary)
     by_uid = {simulation["uid"]: simulation for simulation in simulations}
     def pool_machines(pool: sqlite3.Row) -> list[str]:
@@ -296,7 +259,7 @@ def project_details(
         return sorted({
             machine_name(host)
             for member in members_by_pool.get(pool["id"], [])
-            if (host := entity_location(member, metadata[member["id"]], catalog=True)[0])
+            if (host := simulation_location(member, metadata[member["id"]])[0])
         })
 
     groups = []
@@ -305,7 +268,9 @@ def project_details(
         if members:
             failures = Counter(run["status"].strip().casefold() for run in members
                                if run["state"] == "attention" and run["disposition"] is None)
+            cases = [{**m, "machine": m["machine_id"], "code": m["kind"]} for m in members]
             groups.append({"uid": pool["uid"], "name": pool["name"],
+                           "summary": pool_summary(pool, cases),
                            "goal": pool_goal(pool, metadata[pool["id"]]),
                            "machines": pool_machines(pool),
                            "member_uids": [run["uid"] for run in sorted(members, key=simulation_order)],
@@ -318,7 +283,7 @@ def project_details(
         {**simulation_summary(row, pool_kinds[row["id"]], metadata[row["id"]], now),
          "pool_goal": pool_goal(row, metadata[row["id"]]),
          "machines": pool_machines(row),
-         "details": simulation_times(row, metadata[row["id"]]),
+         "details": simulation_times(row, metadata[row["id"]], now=now),
          "updated_at": utc_stamp(row["updated_at"], sqlite=True)}
         for row in pools if pool_kinds[row["id"]] in pool_only_kinds and row["id"] not in members_by_pool
     ]
@@ -343,11 +308,11 @@ def project_details(
     stale, active_dates, dates = 0, [], []
     for row in counted:
         info = metadata[row["id"]]
-        observed_at = observation(info, status=row["status"])
+        observed_at = observations.get(row["id"]) or observation(info, status=row["status"])
         dates.append(observed_at)
         if presentations[row["id"]][0] in ("running", "pending") and has_recorded_activity(row["status"], info):
             active_dates.append(observed_at)
-            stale += int(stale_activity(row, info, now, jobs=kind == "jobs"))
+            stale += int(stale_activity(row, info, now, jobs=kind == "jobs", observed_at=observed_at))
 
     alert = None
     if stale:
@@ -729,7 +694,7 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                 raise FileNotFoundError(path)
             with ReadOnlyRepository(path) as repo:
                 all_rows, info = {}, {}
-                database_projects = []
+                selections = []
                 for entry in registered:
                     try:
                         if entry["uid"] in duplicates:
@@ -761,29 +726,30 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                         if row_id not in all_rows:
                             all_rows[row_id] = row
                             info[row_id] = object_json(row["metadata_json"])
-                    project, alert = project_details(entry, rows, info, now, repo)
-                    allocations.index(entry, rows, info)
-                    projects.append(project)
-                    database_projects.append(project)
-                    if alert:
-                        alerts.append(alert)
-                    remaining.remove(entry)
+                    selections.append((entry, rows))
                 archives, archive_evidence = archived_sources(repo, all_rows, info)
                 objects, consumers = catalog_objects(repo, all_rows, info)
                 objects_by_uid = {item["uid"]: item for item in objects.values()}
                 # Read files once for a shared run. Its linked evidence depends on the selected project.
                 recovered = recovered_times(repo.conn, all_rows, info)
                 runs = {
-                    row["uid"]: (row_id, simulation_details(repo, row, info[row_id], recovered.get(row_id)))
+                    row["uid"]: (row_id, simulation_details(repo, row, info[row_id], recovered.get(row_id), now=now))
                     for row_id, row in all_rows.items() if row["type"] in RUN_TYPES
                 }
-                for project in database_projects:
+                observations = {key: details["observed_at"] for key, details in runs.values()}
+                for entry, rows in selections:
+                    project, alert = project_details(entry, rows, info, now, repo, observations=observations)
+                    allocations.index(entry, rows, info)
+                    projects.append(project)
+                    if alert:
+                        alerts.append(alert)
+                    remaining.remove(entry)
                     catalog = project.pop("catalog_uids")
                     visible = set(catalog)
                     project["catalog"] = [objects_by_uid[uid] for uid in catalog]
                     for simulation in project["simulations"]:
                         row_id, details = runs[simulation["uid"]]
-                        pool_machine = simulation.pop("pool_machine_id", None)
+                        pool_machine = simulation.pop("machine_id", None)
                         if pool_machine and not details["machine_id"]:
                             details = {**details, "machine_id": pool_machine, "machine": machine_name(pool_machine)}
                         archive = best_archive(archive_evidence, row_id, visible)
@@ -803,6 +769,8 @@ def local_snapshot(now: datetime, config_dir: Path | None) -> dict[str, Any]:
                         continue
                     metadata = info[row_id]
                     machine, remote_path = entity_location(row, metadata, catalog=True)
+                    if machine == "laptop" or laptop_target(metadata):
+                        continue
                     if machine:
                         seen_machines.add(machine)
                     if (machine and remote_path and row["type"] in RUN_TYPES
@@ -882,7 +850,8 @@ def demo_snapshot(now: datetime) -> dict[str, Any]:
         for i, (title, kind, status) in enumerate(examples, start=1):
             state, disposition = run_presentation(status, {})
             simulation = {"uid": f"{uid}-{i}", "name": title, "kind": kind, "status": status,
-                          "state": state, "disposition": disposition, "stale_activity": state == "running"}
+                          "state": state, "disposition": disposition, "stale_activity": state == "running",
+                          "badge": simulation_badge(status, state, disposition, state == "running")}
             run_path = f"/scratch/demo/{simulation['uid']}"
             details = {
                 "machine_id": host.lower(), "machine": host, "run_path": run_path,

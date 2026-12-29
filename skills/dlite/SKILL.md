@@ -19,11 +19,13 @@ this source file. Record verified paths at installation. Let the CLI resolve
 
 ## Catalog reads
 
-If the project UID is unknown, run `find-projects` without arguments unless
-you have a name or UID fragment. Ask on ambiguity. Compact reads exclude
-private projects and bare databases.
+Compact reads exclude private projects and bare databases.
+For recent activity across projects, use `recent-runs [--machine SITE]
+[--code CODE] [--state STATUS] [--group-by pool]`. Check `unavailable`.
+Filters rank matching cases by execution activity. Counts cover whole visible pools.
 
-Choose the smallest read and pass `--project-uid UID` (exact) or a profile path.
+For one project, use `find-projects [fragment]` if the UID is unknown.
+Ask on ambiguity. Pass `--project-uid UID` (exact) or a profile path.
 
 - `project-summary` counts simulations and stale activity.
 - `find-runs [--pool-uid POOL] [--state STATUS]` filters by recorded status.

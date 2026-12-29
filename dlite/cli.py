@@ -336,7 +336,15 @@ def cmd_agent_read(args: argparse.Namespace) -> None:
 
     started = perf_counter_ns()
     if args.command == "find-projects":
-        result = find_projects(args.query, config_dir=args.config_dir)
+        result = find_projects(args.query, config_dir=args.config_dir, cursor=args.cursor)
+    elif args.command == "recent-runs":
+        from dlite.core.recent_runs import recent_runs
+
+        result = recent_runs(
+            project_uid=args.project_uid, machine=args.machine, code=args.code, state=args.state,
+            group_by=args.group_by, order_by=args.order_by, limit=args.limit, cursor=args.cursor,
+            config_dir=args.config_dir,
+        )
     elif args.command == "project-summary":
         result = project_summary(_catalog(args))
     elif args.command == "find-runs":
@@ -742,10 +750,19 @@ def build_parser() -> argparse.ArgumentParser:
     toggle.add_argument("--disable", action="store_false", dest="enable", help="Stop recording and keep prior counts.")
     usage.set_defaults(func=cmd_agent_usage, enable=None)
 
-    directory = sub.add_parser("find-projects", help="Find up to five non-private project names and UIDs as JSON.")
+    directory = sub.add_parser("find-projects", help="Find non-private project names and UIDs, five per page.")
     directory.add_argument("query", nargs="?", default="", help="Match a substring of the name or UID.")
-    directory.add_argument("--config-dir", type=Path, help=config_help)
-    directory.set_defaults(func=cmd_agent_read)
+
+    recent = sub.add_parser("recent-runs", help="List recent simulations across non-private registered projects.",
+                            description="Read recorded simulation activity across projects without contacting schedulers.")
+    recent.add_argument("--project-uid", help="Restrict the search to one exact registered project UID.")
+    recent.add_argument("--machine", help="Match the execution machine, e.g. aurora or laptop.")
+    recent.add_argument("--code", help="Match the simulation code, e.g. AGIK or GX.")
+    recent.add_argument("--group-by", choices=("pool",),
+                        help="Rank pools by matching members, keep full pool counts and include standalone runs.")
+    recent.add_argument("--order-by", choices=("activity_at", "observed_at", "updated_at"), default="activity_at",
+                        help="Newest execution activity (default), status check or catalog edit first.")
+    recent.add_argument("--limit", type=int, default=10, help="Rows per page (1–50, default 10).")
 
     summary = sub.add_parser("project-summary", help="Count cataloged simulations and stale activity as JSON.")
     runs = sub.add_parser("find-runs", help="Read up to ten simulations in UID order as JSON.")
@@ -753,10 +770,14 @@ def build_parser() -> argparse.ArgumentParser:
     for command in (summary, runs, evidence):
         catalog_arguments(command, profile_only=True)
         command.set_defaults(func=cmd_agent_read)
-    for command in (runs, evidence):
+    for command in (directory, recent):
+        command.add_argument("--config-dir", type=Path, help=config_help)
+        command.set_defaults(func=cmd_agent_read)
+    for command in (directory, recent, runs, evidence):
         command.add_argument("--cursor", type=int, default=0, help="Offset from the previous result's next_cursor.")
+    for command in (recent, runs):
+        command.add_argument("--state", help="Match the recorded operational status, ignoring case.")
     runs.add_argument("--pool-uid", help="Require direct membership in this selected project's pool.")
-    runs.add_argument("--state", help="Match the recorded operational status, ignoring case.")
     evidence.add_argument("--entity", required=True, help="Exact entity UID in this project.")
     evidence.add_argument("--topic", choices=TOPICS, required=True)
 

@@ -35,9 +35,10 @@ def check_cursor(cursor: int) -> None:
 
 
 def find_projects(
-    query: str = "", *, config_dir: Path | None = None, allowed: frozenset[str] | None = None,
+    query: str = "", *, config_dir: Path | None = None, allowed: frozenset[str] | None = None, cursor: int = 0,
 ) -> dict[str, Any]:
     """Offer candidates without inferring a project from a default or workspace."""
+    check_cursor(cursor)
     term = query.strip().casefold()
     matches = []
     for entry in list_registered_projects(config_dir):
@@ -49,7 +50,9 @@ def find_projects(
             continue
         if not private_registration(entry):
             matches.append({"uid": uid, "name": name})
-    return {"matches": matches[:5], "total": len(matches), "ambiguous": len(matches) > 1}
+    end = cursor + 5
+    return {"matches": matches[cursor:end], "total": len(matches), "ambiguous": len(matches) > 1,
+            "next_cursor": end if end < len(matches) else None}
 
 
 @dataclass(frozen=True)

@@ -305,7 +305,7 @@ struct Snapshot: Decodable, Equatable {
                 if activeOnly && !project.hasPreparedJobs(for: source) {
                     let site = source.machineName.lowercased()
                     let hasRuns = (project.simulations ?? []).contains { run in
-                        run.disposition == nil && (run.remoteMachine ?? site) == site &&
+                        run.disposition == nil && (run.machineID ?? site) == site &&
                             (run.awaitsRemoteCheck || run.status.lowercased() == "interrupted")
                     }
                     // Job entities are separate from simulations. The local planner
@@ -360,8 +360,8 @@ struct SimulationEntry: Identifiable {
     let sortDate: Date?
 
     var code: String { run.kind ?? "Unspecified" }
-    var machineID: String { run.remoteMachine ?? "" }
-    var machine: String { run.details?.machine ?? run.remoteMachine ?? "Unspecified" }
+    var machineID: String { run.machineID ?? "" }
+    var machine: String { run.machineName ?? run.machineID ?? "Unspecified" }
 
     init(id: SimulationKey, project: ProjectSnapshot, run: ProjectSimulation) {
         self.id = id
@@ -513,7 +513,7 @@ struct ProjectSnapshot: Decodable, Equatable, Identifiable {
     var supportsFolderStatusVerification: Bool {
         simulations?.contains { simulation in
             guard simulation.awaitsRemoteCheck else { return false }
-            if let machine = simulation.details?.machine {
+            if let machine = simulation.machineName {
                 return machine.caseInsensitiveCompare("Perlmutter") == .orderedSame
             }
             return hasPerlmutter
@@ -554,6 +554,7 @@ struct ProjectPool: Decodable, Equatable, Identifiable {
     let reviewVersion: String
     let crashedCount: Int?
     let failedCount: Int?
+    let summary: PoolSummary
 
     var id: String { uid }
     var allFailed: Bool { !memberUids.isEmpty && failedCount == memberUids.count }
@@ -566,14 +567,42 @@ struct ProjectPool: Decodable, Equatable, Identifiable {
     }
 }
 
-struct SimulationBadge: Equatable {
+struct SimulationBadge: Decodable, Equatable {
     let state: String
     var title: String?
+}
 
-    static func pool(_ members: [ProjectSimulation]) -> Self? {
-        guard let first = members.first?.badge else { return nil }
-        if members.contains(where: { $0.badge.state == "running" }) { return Self(state: "running") }
-        return members.dropFirst().allSatisfy { $0.badge == first } ? first : Self(state: "mixed")
+struct PoolSummary: Decodable, Equatable {
+    let recordedStatus: String
+    let derivedStatus: String?
+    let title: String?
+    let counts: [String: Int]
+    let staleCount: Int
+    let dismissedCount: Int
+    let total: Int
+    let machines: [String]
+    let codes: [String]
+
+    var badge: SimulationBadge? {
+        derivedStatus.map { SimulationBadge(state: $0, title: title) }
+    }
+
+    // The snapshot summarizes one project. Only a union of selected projects
+    // can add members. Combine their badges once per UID, before display filters.
+    func covering(_ members: [ProjectSimulation]) -> Self {
+        guard members.count > total, let first = members.first?.badge else { return self }
+        let merged: SimulationBadge
+        if members.contains(where: { $0.badge.state == "running" }) {
+            merged = SimulationBadge(state: "running")
+        } else {
+            merged = members.dropFirst().allSatisfy { $0.badge == first } ? first : SimulationBadge(state: "mixed")
+        }
+        return Self(recordedStatus: recordedStatus, derivedStatus: merged.state, title: merged.title,
+                    counts: Dictionary(grouping: members, by: \.status).mapValues(\.count),
+                    staleCount: members.filter { $0.staleActivity == true }.count,
+                    dismissedCount: members.filter { $0.disposition != nil }.count,
+                    total: members.count, machines: Set(members.compactMap(\.machineID)).sorted(),
+                    codes: Set(members.compactMap(\.kind)).sorted())
     }
 }
 
@@ -593,28 +622,16 @@ struct ProjectSimulation: Decodable, Equatable, Identifiable {
     let machines: [String]?
     let updatedAt: String?
     let details: ProjectSimulationDetails?
+    let badge: SimulationBadge
 
     var id: String { uid }
     var isFinished: Bool { state == "completed" && disposition == nil }
-    var badge: SimulationBadge {
-        if disposition != nil { return SimulationBadge(state: "dismissed") }
-        if staleActivity == true { return SimulationBadge(state: "attention", title: "Stale status") }
-        let recorded = status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let title: String? = if recorded.hasPrefix("walltime_stopped") || recorded == "stopped_walltime_limit" {
-            "Stopped · wall time"
-        } else if recorded == "started_then_stopped_before_f3d" {
-            "Stopped · before f3d"
-        } else if (state == "attention" || state == "other") && !recorded.isEmpty {
-            recorded.replacingOccurrences(of: "_", with: " ").capitalized
-        } else {
-            nil
-        }
-        return SimulationBadge(state: state, title: title)
-    }
-    var remoteMachine: String? {
+    var machineID: String? {
         guard let host = details?.machineId ?? details?.machine, !host.isEmpty else { return nil }
         return host.lowercased()
     }
+    var machineName: String? { machineID == "laptop" ? "Laptop" : details?.machine }
+    var remoteMachine: String? { machineID == "laptop" ? nil : machineID }
     var awaitsRemoteCheck: Bool {
         state == "running" || state == "pending" || status.lowercased() == "prepared"
     }
@@ -1883,6 +1900,7 @@ struct Dashboard: View {
                               matching: [SimulationEntry],
                               jobs: [SchedulerJob], byTarget: [SimulationKey: [SchedulerJob]]) -> some View {
         let expanded = expandedFeedPool == key
+        let overview = pool.summary.covering(members)
         let reported = matching.contains { workerReport($0.run, in: $0.project) != nil }
         let newlyFinished = matching.filter { newCompletions.contains($0.id) }.count
         let visible = expanded ? recordSort.sorted(matching, name: \.run.name, date: \.sortDate) : []
@@ -1897,14 +1915,16 @@ struct Dashboard: View {
                 expandedSimulation = nil
                 reviewingSimulation = nil
             } label: {
-                poolRow(jobs: jobs, members: members, name: pool.name, goal: expanded ? (pool.goal ?? subtitle) : subtitle,
+                poolRow(jobs: jobs, overview: overview, name: pool.name, goal: expanded ? (pool.goal ?? subtitle) : subtitle,
                         machines: pool.machines, summary: newlyFinished > 0 ? "\(count) · \(newlyFinished.formatted()) newly finished" : count,
                         needsReview: members.contains { $0.needsReview }, expanded: expanded,
-                        newlyFinished: newlyFinished > 0, failureLabel: pool.failureLabel, reported: reported)
+                        newlyFinished: newlyFinished > 0,
+                        failureLabel: overview.total == pool.summary.total ? pool.failureLabel : nil, reported: reported)
             }
             .buttonStyle(.plain)
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             if expanded {
+                poolDetails(overview)
                 linkedJobs(jobs)
                 LazyVStack(spacing: 0) {
                     ForEach(visible) { entry in
@@ -2084,7 +2104,7 @@ struct Dashboard: View {
                 reviewingSimulation = nil
                 reviewingPool = nil
             } label: {
-                poolRow(jobs: jobs, members: members, name: pool.name, goal: pool.goal, machines: pool.machines,
+                poolRow(jobs: jobs, overview: pool.summary, name: pool.name, goal: pool.goal, machines: pool.machines,
                         summary: needsReview == 0 ? count : "\(count) · \(needsReview.formatted()) to review",
                         needsReview: needsReview > 0, expanded: expanded, failureLabel: pool.failureLabel,
                         reported: matching.contains { workerReport($0, in: project) != nil })
@@ -2093,6 +2113,7 @@ struct Dashboard: View {
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             if expanded {
                 rowDivider
+                poolDetails(pool.summary)
                 linkedJobs(jobs)
                 if !isDemo, let database = project.databasePath, !eligible.isEmpty {
                     poolReviewAction(pool, project: project, database: database,
@@ -2130,11 +2151,26 @@ struct Dashboard: View {
         }
     }
 
-    private func poolRow(jobs: [SchedulerJob], members: [ProjectSimulation] = [],
+    private func poolDetails(_ summary: PoolSummary) -> some View {
+        let labels = summary.counts.sorted { $0.key < $1.key }.map { status, count in
+            "\(count.formatted()) \(status.isEmpty ? "Unknown" : status)"
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            detailLine("Recorded pool status", summary.recordedStatus)
+            detailLine(summary.total == 1 ? "1 member" : "All \(summary.total.formatted()) members", labels.joined(separator: " · "))
+            detailLine("Review", "\(summary.staleCount.formatted()) stale · \(summary.dismissedCount.formatted()) dismissed")
+            if !summary.codes.isEmpty { detailLine("Codes", summary.codes.joined(separator: ", ")) }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+    }
+
+    private func poolRow(jobs: [SchedulerJob], overview: PoolSummary? = nil,
                          name: String, goal: String?, machines: [String]?, summary: String,
                          needsReview: Bool, expanded: Bool, newlyFinished: Bool = false,
                          failureLabel: String? = nil, reported: Bool = false) -> some View {
-        let location = (machines ?? []).joined(separator: ", ")
+        let sites = overview?.machines.map { $0.contains(".") ? $0 : $0.capitalized } ?? []
+        let location = (sites.isEmpty ? machines ?? [] : sites).joined(separator: ", ")
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.system(size: 12, weight: .medium)).lineLimit(2)
@@ -2152,7 +2188,7 @@ struct Dashboard: View {
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 4)
-            jobBadge(jobs, pool: SimulationBadge.pool(members))
+            jobBadge(jobs, pool: overview?.badge)
             projectChevron(expanded)
         }
         .padding(.horizontal, 10)
@@ -2235,7 +2271,7 @@ struct Dashboard: View {
             .background(isNew ? Color.green.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
             if expanded {
                 linkedJobs(jobs)
-                if !isDemo, project.databasePath != nil {
+                if !isDemo, project.databasePath != nil, simulation.machineID != "laptop" {
                     simulationStatusCheck(simulation, project: project, key: key)
                 }
                 if simulation.details?.relatedUids?.isEmpty == false {
@@ -2314,7 +2350,7 @@ struct Dashboard: View {
                 let activityDate = displayDate(simulation.details?.activityAt, includeTime: true).map {
                     simulation.details?.activityEstimated == true ? "≈ \($0)" : $0
                 }
-                let subtitle = [simulation.details?.machine, project, simulation.kind, activityDate]
+                let subtitle = [simulation.machineName, project, simulation.kind, activityDate]
                     .compactMap { $0 }.joined(separator: " · ")
                 if !subtitle.isEmpty {
                     Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
@@ -2476,7 +2512,7 @@ struct Dashboard: View {
             detailLine("Last database modification", displayDate(details?.updatedAt ?? simulation.updatedAt, includeTime: true) ?? "Unknown")
             if let decision = simulation.reviewDecision { detailLine("Review decision", decision) }
             if let note = simulation.reviewNote, !note.isEmpty { detailLine("Review note", note) }
-            if let machine = details?.machine { detailLine("Machine", machine) }
+            if let machine = simulation.machineName { detailLine("Machine", machine) }
             if let job = details?.jobId { detailLine("Recorded job ID", job) }
             if let jobs = details?.dependentJobIds, !jobs.isEmpty {
                 detailLine("Recorded dependent jobs", jobs.joined(separator: ", "))

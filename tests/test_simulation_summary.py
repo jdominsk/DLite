@@ -1,0 +1,78 @@
+"""Shared simulation labels, pool membership and dates, independent of any UI."""
+from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from dlite.core.repository import LiteRepository, ReadOnlyRepository
+from dlite.core.simulation_summary import catalog_runs, pool_summary, run_display
+from dlite.core.simulation_times import simulation_times
+from tests.benchmarks.catalog import NOW
+
+
+class SimulationSummaryTests(unittest.TestCase):
+    def summary(self, *statuses):
+        members = []
+        for status in statuses:
+            status, metadata = status if isinstance(status, tuple) else (status, {})
+            row = {"status": status, "path": None}
+            members.append(dict(status=status, machine=None, code=None, **run_display(row, metadata, NOW)))
+        return pool_summary({"uid": "pool", "status": "queued"}, members)
+
+    def test_compare_the_whole_badge(self):
+        self.assertIsNone(self.summary()["derived_status"])
+        self.assertEqual(self.summary("SUCCESS", "complete")["derived_status"], "completed")
+        mixed = self.summary(*(["INTERRUPTED"] * 69 + ["CRASHED"]))
+        self.assertEqual((mixed["recorded_status"], mixed["derived_status"]), ("queued", "mixed"))
+        self.assertEqual(mixed["counts"], {"INTERRUPTED": 69, "CRASHED": 1})
+        stopped = self.summary("walltime_stopped_medium_debug_variant", "stopped_walltime_limit")
+        self.assertEqual((stopped["derived_status"], stopped["title"]), ("attention", "Stopped · wall time"))
+        self.assertEqual(self.summary("q", "submitted")["derived_status"], "pending")
+        self.assertEqual(self.summary("unclassified", "other")["derived_status"], "mixed")
+
+    def test_stale_and_dismissed_members_do_not_override_current_activity(self):
+        stale = ("RUNNING", {"machine": "polaris", "checked_at": "2025-12-31T00:00:00Z"})
+        dismissed = ("CRASHED", {"status_disposition": "accepted_failure"})
+        self.assertEqual(self.summary(stale)["title"], "Stale status")
+        self.assertEqual(self.summary(dismissed)["derived_status"], "dismissed")
+        self.assertEqual(self.summary(stale, dismissed)["derived_status"], "mixed")
+        active = self.summary(stale, dismissed, ("RUNNING", {"checked_at": NOW.isoformat()}))
+        self.assertEqual((active["derived_status"], active["stale_count"], active["dismissed_count"]),
+                         ("running", 1, 1))
+
+    def test_reference_time_applies_to_nested_attempt_and_recovered_evidence(self):
+        row = {"status": "success", "updated_at": "2026-01-01 10:00:00"}
+        future = (NOW + timedelta(minutes=6)).isoformat()
+        for metadata, kwargs in [
+            ({"execution": {"finished_at": future}}, {}),
+            ({}, {"attempts": [{"status": "success", "finished_at": future}]}),
+            ({}, {"recovered": {"activity_at": future, "activity_source": "Worker end time"}}),
+        ]:
+            self.assertIsNone(simulation_times(row, metadata, now=NOW, **kwargs)["activity_at"])
+            self.assertIsNotNone(simulation_times(row, metadata, now=NOW + timedelta(minutes=2), **kwargs)["activity_at"])
+
+    def test_locations_and_direct_membership(self):
+        with TemporaryDirectory() as directory:
+            db = Path(directory) / "catalog.sqlite"
+            with LiteRepository(db) as repo:
+                for uid, site in (("first", "AURORA.alcf.anl.gov"), ("second", "local")):
+                    repo.upsert_entity(uid=uid, type="pool", name=uid,
+                                       metadata={"code": "agik", "target_machine": site, "machine": "WEST"})
+                for uid, metadata, parents in (
+                    ("member", {}, ["first"]), ("ambiguous", {}, ["first", "second"]),
+                    ("override", {"target_machine": "flux.pppl.gov", "code": "gx"}, ["first"]),
+                    ("hint", {"pool_uid": "second"}, []), ("copy", {}, []),
+                ):
+                    repo.upsert_entity(uid=uid, type="run", name=uid, path="/work/" + uid, metadata=metadata)
+                    for parent in parents:
+                        repo.add_relation(source_uid=uid, relation_type="member_of", target_uid=parent)
+            with ReadOnlyRepository(db) as repo:
+                runs, pools = catalog_runs(repo, repo.list_entities(), now=NOW)
+            self.assertEqual(runs["member"]["machine"], "aurora")
+            self.assertIsNone(runs["ambiguous"]["machine"])
+            self.assertEqual(runs["hint"]["machine"], "laptop")
+            self.assertEqual(runs["hint"]["pool_uids"], [])
+            self.assertIsNone(runs["copy"]["machine"])
+            self.assertEqual(pools["first"]["machines"], ["aurora", "flux"])
+            self.assertEqual(pools["first"]["codes"], ["AGIK", "GX"])
+            self.assertEqual(pools["second"]["total"], 1)

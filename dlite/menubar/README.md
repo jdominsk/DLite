@@ -33,6 +33,10 @@ projects, including members hidden by filters. The pool badge shows
 shows the status shared by all members, or **Mixed** when they differ.
 For example, two successful cases show **Completed** even without a linked
 scheduler job. A stale running record alone cannot make a pool look active.
+Expand a pool to compare its recorded status with the member counts,
+including stale and dismissed cases. The matching CLI view is
+`python3 -m dlite.cli recent-runs --group-by pool`. In the browser, open
+**Simulations → Simulation pools** and select a pool to see its dates.
 
 When a scheduler job is linked, its state appears separately below the
 pool badge. **Job · Pending** and **+1 held** can mean that a second

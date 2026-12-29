@@ -20,7 +20,7 @@ from .entity_evidence import TOPICS
 from .user_config import user_index_path
 
 
-COMPACT = {"find-projects", "project-summary", "find-runs"} | {f"entity-evidence.{t}" for t in TOPICS}
+COMPACT = {"find-projects", "project-summary", "find-runs", "recent-runs"} | {f"entity-evidence.{t}" for t in TOPICS}
 FULL_READS = {
     "report", "list", "project-status", "project-coverage", "list-projects", "resolve-project",
     "validate-packet", "literature-reviews", "literature-find", "literature-duplicates",

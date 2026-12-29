@@ -1,6 +1,6 @@
 # DLite Task Backlog
 
-Last updated: 2026-12-27
+Last updated: 2026-12-29
 
 This file is the prioritized engineering backlog and working upgrade log for the repository.
 
@@ -12,6 +12,17 @@ This file is the prioritized engineering backlog and working upgrade log for the
 - For each upgrade, capture the motivation, likely files, workflow/status contracts touched, and validation plan.
 
 ## Upgrade Intake Log
+
+- [x] **Recent simulations and shared pool summaries.** On 2026-12-29
+  `main` gained cross-project `recent-runs` and paginated `find-projects`.
+  The CLI, web view and Mac dashboard share [pool summaries](docs/ARCHITECTURE.md#recent-activity-and-pool-summaries).
+  Matching members determine rank. All visible members determine the
+  badge and counts. Laptop recognition works without a local job recorder.
+  Recorded pool headers, status transitions and the schema are unchanged.
+  All 116 focused tests passed and Swift typechecking succeeded. On a
+  12-case fixture, the distributed skill plus compact CLI response took
+  about 915 estimated tokens for project status and 930 for a grouped GX
+  search at 3.5 bytes per token.
 
 - [x] **Mac app · Fix Relaunch to Update and keep an installer log.**
   On 2026-12-27 a temporary macOS test reproduced the 30-second timeout

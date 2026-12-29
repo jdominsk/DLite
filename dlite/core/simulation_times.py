@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any
 
 from .project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, record, utc_stamp
@@ -10,7 +11,7 @@ from .restart import attempt_id
 from .run_evidence import current_job_id, run_state
 
 
-def event_stamp(value: Any) -> str | None:
+def event_stamp(value: Any, *, now: datetime | None = None) -> str | None:
     """Accept explicit time zones and the SQLite UTC timestamp used by worker tables."""
     if not isinstance(value, str):
         return None
@@ -19,7 +20,7 @@ def event_stamp(value: Any) -> str | None:
         stamp = utc_stamp(value, sqlite=sqlite)
     except OverflowError:
         return None
-    if stamp and stamp <= utc_stamp((datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()):
+    if stamp and stamp <= utc_stamp(((now or datetime.now(timezone.utc)) + timedelta(minutes=5)).isoformat()):
         return stamp
     return None
 
@@ -34,22 +35,25 @@ def same_execution(metadata: dict, status: str, evidence: dict) -> bool:
                 or (attempt and other_attempt and attempt != str(other_attempt)))
 
 
-def execution_event(status: str, evidence: dict) -> tuple[str | None, str | None]:
+def execution_event(
+    status: str, evidence: dict, *, now: datetime | None = None,
+) -> tuple[str | None, str | None]:
     """Prefer an explicit end to a status timestamp. Never date an execution from a poll."""
+    timestamp = partial(event_stamp, now=now or datetime.now(timezone.utc))
     if not isinstance(status, str):
         return None, None
     if evidence.get("activity_source") in ("End of attempt", "Recorded progress", "Start of attempt",
                                            "Status transition", "Submission"):
-        if retained := event_stamp(evidence.get("activity_at")):
+        if retained := timestamp(evidence.get("activity_at")):
             return retained, evidence["activity_source"]
     state = run_state(status)
-    end = (event_stamp(evidence.get("finished_at")) or event_stamp(evidence.get("finished_at_utc"))
-           or event_stamp(evidence.get("last_attempt_end_utc")))
-    start = (event_stamp(evidence.get("started_at")) or event_stamp(evidence.get("started_at_utc"))
-             or event_stamp(evidence.get("start_time_utc")) or event_stamp(evidence.get("last_attempt_start_utc")))
-    progress = None if evidence.get("unchanged_progress") else event_stamp(evidence.get("progress_at"))
-    change = None if evidence.get("status_time_source") == "updated_at" else event_stamp(evidence.get("status_at"))
-    checked = event_stamp(evidence.get("observed_at"))
+    end = (timestamp(evidence.get("finished_at")) or timestamp(evidence.get("finished_at_utc"))
+           or timestamp(evidence.get("last_attempt_end_utc")))
+    start = (timestamp(evidence.get("started_at")) or timestamp(evidence.get("started_at_utc"))
+             or timestamp(evidence.get("start_time_utc")) or timestamp(evidence.get("last_attempt_start_utc")))
+    progress = None if evidence.get("unchanged_progress") else timestamp(evidence.get("progress_at"))
+    change = None if evidence.get("status_time_source") == "updated_at" else timestamp(evidence.get("status_at"))
+    checked = timestamp(evidence.get("observed_at"))
     terminal = state in {"completed", "attention"} or status.casefold() == "archived"
     if checked:
         if start and start > checked:
@@ -74,13 +78,16 @@ def execution_event(status: str, evidence: dict) -> tuple[str | None, str | None
     if state == "pending" and change and (evidence.get("source") == "polaris"
                                          or evidence.get("evidence") == "Slurm working directory"):
         return change, "Submission"
-    if submitted := event_stamp(evidence.get("submitted_at")):
+    if submitted := timestamp(evidence.get("submitted_at")):
         return submitted, "Submission"
     return None, None
 
 
-def simulation_times(row, metadata: dict, *, attempts=(), recovered=None) -> dict:
+def simulation_times(row, metadata: dict, *, attempts=(), recovered=None, now: datetime | None = None) -> dict:
     """Derive dates for existing records without rewriting the project or its history."""
+    now = now or datetime.now(timezone.utc)
+    timestamp = partial(event_stamp, now=now)
+    execution_time = partial(execution_event, now=now)
     status = row["status"]
     sync = record(metadata.get(STATUS_SYNC_OBSERVATION))
     if sync.get("local_status") != status or not same_execution(metadata, status, sync):
@@ -89,23 +96,23 @@ def simulation_times(row, metadata: dict, *, attempts=(), recovered=None) -> dic
                       utc_stamp(metadata.get("last_status_check")),
                       utc_stamp(metadata.get("remote_status_checked_at")),
                       utc_stamp(record(metadata.get("scheduler")).get("pbs_record_checked_at"))])
-    activity, source = execution_event(status, sync)
+    activity, source = execution_time(status, sync)
     execution = record(metadata.get("execution"))
     if not activity:
         # Packet imports may leave a previous finish in top-level metadata.
         # Use only the current attempt when a verified observation is present.
         if sync:
-            activity, source = execution_event(status, {"started_at": metadata.get("started_at")})
+            activity, source = execution_time(status, {"started_at": metadata.get("started_at")})
         else:
-            activity, source = execution_event(status, metadata)
+            activity, source = execution_time(status, metadata)
             if same_execution(metadata, status, execution):
-                dated, label = execution_event(status, execution)
+                dated, label = execution_time(status, execution)
                 if dated and dated > (activity or ""):
                     activity, source = dated, label
     if not activity:
         for attempt in attempts:
             if same_execution(metadata, status, attempt):
-                activity, source = execution_event(attempt.get("status"), attempt)
+                activity, source = execution_time(attempt.get("status"), attempt)
                 if activity:
                     break
     updated = utc_stamp(row["updated_at"], sqlite=True)
@@ -113,7 +120,7 @@ def simulation_times(row, metadata: dict, *, attempts=(), recovered=None) -> dic
     if recovered:
         checked = latest([checked, utc_stamp(recovered.get("observed_at"))])
         updated = latest([updated, utc_stamp(recovered.get("recorded_at"))])
-        stamp = event_stamp(recovered.get("activity_at"))
+        stamp = timestamp(recovered.get("activity_at"))
         if stamp and (not activity or (not recovered.get("estimated") and stamp > activity)):
             activity, source = stamp, recovered.get("activity_source")
             estimated = bool(recovered.get("estimated"))
@@ -121,8 +128,8 @@ def simulation_times(row, metadata: dict, *, attempts=(), recovered=None) -> dic
         # Use recorded output metadata only. Never stat user files on dashboard refresh.
         remote = record(metadata.get("remote_metadata"))
         families = record(remote.get("output_families"))
-        last_seen = event_stamp(remote.get("checked_at"))
-        modified = latest([event_stamp(record(record(family).get("latest")).get("modified_at"))
+        last_seen = timestamp(remote.get("checked_at"))
+        modified = latest([timestamp(record(record(family).get("latest")).get("modified_at"))
                            for family in families.values()])
         if modified and last_seen and modified <= last_seen:
             activity, source, estimated = modified, "Output modification (estimate)", True

@@ -309,13 +309,23 @@ read. The commands below return JSON and leave the catalog unchanged.
 | Question | Command after `python3 -m dlite.cli` |
 |---|---|
 | Which registered projects match this name? | `find-projects [query]` |
+| Which simulations were active most recently? | `recent-runs` |
+| Which AGIK pools or standalone runs were active on Aurora? | `recent-runs --machine aurora --code AGIK --group-by pool` |
 | How many simulations succeeded and how old are the observations? | `project-summary --project-uid UID` |
 | Which cases in this pool have status `failed`? | `find-runs --project-uid UID --pool-uid POOL --state failed` |
 | What evidence is recorded for this case? | `entity-evidence --project-uid UID --entity CASE --topic archive` |
 
-Other topics are `failure`, `restart`, `files` and `lineage`. A profile can
-replace the UID selector. Compact reads exclude private projects. A recorded
-job, checkpoint or archive path alone cannot confirm current progress or
+`recent-runs` searches registered projects or accepts one exact `--project-uid`.
+It ranks by recorded execution activity. Use `--order-by observed_at` for
+status checks or `--order-by updated_at` for catalog edits. With `--group-by pool`,
+the latest matching case sets the activity date. The badge and counts cover
+all visible cases in that pool. Check `unavailable` for incomplete searches.
+Pass `--cursor N` with the returned `next_cursor` to continue any paged read.
+
+Other evidence topics are `failure`, `restart`, `files` and `lineage`. A profile
+can replace the UID selector for the single-project commands. Compact reads
+exclude private projects. A recorded job, checkpoint or archive path alone
+cannot confirm current progress or
 availability. See [scope and pagination](docs/ARCHITECTURE.md#compact-agent-reads)
 and the [workflow comparison](tests/benchmarks/README.md#phase-3-results).
 

@@ -72,6 +72,13 @@ reports an error instead of truncating identifiers or paths.
 - `find-projects` matches a substring of a UID or name, returning up to five
   candidates and the total. It searches the registry without inferring
   ownership from a working directory or selecting a default.
+- [`recent-runs`](../dlite/core/recent_runs.py) searches public registrations
+  or a single exact `--project-uid`. It opens one read-only snapshot per
+  resolved database and deduplicates shared entities within that database.
+  `project_uid` is the first visible owner in UID order. Shared rows also
+  include `project_uids`. The query skips private project rows and lists
+  unavailable registrations by UID only. A project filter limits membership
+  before any pool group is built.
 - `project-summary` counts all visible entity types. Operational and
   scientific counts cover only runs, simulations and simulation segments.
   The ten most frequent labels per group are shown. A corresponding
@@ -91,9 +98,43 @@ reports an error instead of truncating identifiers or paths.
   checks recorded HPSS source and verification evidence using the dashboard
   rules. A historical archive can exclude restart files.
 
-Run and evidence pages have up to ten rows. Repeat the same query with
+Project discovery returns five rows per page. Run and evidence pages default
+to ten. For `recent-runs`, `--limit` accepts 1–50. A page can be shorter to
+fit the byte budget. A single oversized row is an error. Repeat the same query with
 `--cursor` set to the returned `next_cursor` until it is null. Each page
 uses a new snapshot, so concurrent changes can shift offsets.
+
+### Recent activity and pool summaries
+
+`recent-runs` sorts newest first by `activity_at`. Estimates carry
+`activity_estimated` and `activity_source`. Use `--order-by observed_at` to
+rank status checks or `--order-by updated_at` for catalog changes. Unknown
+dates come last. Ties use the project and entity UIDs. A status poll or
+metadata edit alone cannot raise a run in the default order.
+
+`--machine`, `--code` and `--state` filter runs case-insensitively. State
+matches the recorded operational label. The [shared reader](../dlite/core/simulation_summary.py)
+uses recorded execution sites, including explicit laptop targets. A single
+visible parent pool can supply a missing machine. A pool hint alone never
+adds a membership. `job_id` may be historical. `current_job_id` excludes
+last-job hints.
+
+With `--group-by pool`, standalone runs retain their own rows. Each populated
+pool with matches gets one row. A member linked to several visible pools
+contributes once to each. `matched_count` and the three latest dates cover
+matching cases. The case supplying the activity date also supplies its
+source and estimate flag. `total`, raw `counts`, `stale_count`, `dismissed_count`
+and sorted `machines` and `codes` cover the full visible pool. Unknown sites
+and codes are omitted from the lists.
+
+The CLI, web view and Mac dashboard keep `recorded_status` separate from
+the member badge and scheduler state. Dismissed and stale members have
+distinct badges. A current running member wins. Otherwise all badges
+must agree in state and title, or the result is mixed. Success synonyms
+share a badge. Interrupted and crashed cases have different titles.
+A pool without visible cases has no derived badge. The dashboard merges
+members across selected projects by database and UID before display filters.
+These summaries never write status transitions or scientific decisions.
 
 ### Packet imports
 

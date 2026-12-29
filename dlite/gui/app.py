@@ -31,6 +31,8 @@ from dlite.core.project_use_map import (
 )
 from dlite.core.display_titles import display_group_for_object, display_title_for_object, metadata_from_json
 from dlite.core.repository import LiteRepository
+from dlite.core.run_evidence import POOL_TYPES, RUN_TYPES
+from dlite.core.simulation_summary import catalog_runs
 from dlite.gui import DEFAULT_HOST, DEFAULT_PORT
 
 
@@ -155,6 +157,12 @@ def _render_index(
     source: CatalogSource, *, selected_uid: str | None, view: str | None, lineage_sort: str | None,
 ) -> str:
     db_path, profile_config, project_uid = source.database, source.profile, source.project_uid
+    if selected_uid or view == "objects":
+        active_view = "object"
+    elif view in {"project", "campaign"}:
+        active_view = "project"
+    else:
+        active_view = "lineage"
     with source.open() as repo:
         entities = repo.list_entities(project_uid=project_uid)
         status = build_project_status(repo, project_uid=project_uid)
@@ -171,17 +179,22 @@ def _render_index(
         artifacts = repo.artifacts_for_entity(selected_id)
         metrics = repo.metrics_for_entity(selected_id)
         notes = repo.notes_for_entity(selected_id)
+        runs, pools = {}, {}
+        if active_view != "project":
+            # Only the visible pools and the opened run need simulation clocks.
+            run_ids = {link["source_entity_id"] for link in relations
+                       if link["relation_type"] == "member_of" and link["target_type"] in POOL_TYPES
+                       and link["source_type"] in RUN_TYPES}
+            if active_view == "object" and selected["type"] in RUN_TYPES:
+                run_ids.add(selected_id)
+            if run_ids:
+                rows = [row for row in entities if row["type"] in POOL_TYPES or row["id"] in run_ids]
+                runs, pools = catalog_runs(repo, rows)
 
-    if selected_uid or view == "objects":
-        active_view = "object"
-    elif view in {"project", "campaign"}:
-        active_view = "project"
-    else:
-        active_view = "lineage"
     if active_view == "lineage":
         body = f"""
         {_render_topbar(db_path, active_view)}
-        {_render_lineage(entities, relations, project_type, sort_mode=lineage_sort)}
+        {_render_lineage(entities, relations, project_type, pools=pools, sort_mode=lineage_sort)}
         """
         return _page("Datamak Lite - Simulations", body)
     if active_view == "project":
@@ -195,10 +208,11 @@ def _render_index(
     {_render_topbar(db_path, active_view)}
     <main class="layout">
       <aside class="sidebar">
-        {_render_entity_nav(entities, selected['uid'], selected['type'], project_type)}
+        {_render_entity_nav(entities, selected['uid'], selected['type'], project_type, pools)}
       </aside>
       <section class="details">
-        {_render_entity_header(selected, project_type)}
+        {_render_entity_header(selected, project_type, pools.get(selected['uid']))}
+        {_render_simulation_times(runs.get(selected['uid']) or pools.get(selected['uid']))}
         {_render_figure_preview(selected, artifacts, db_path)}
         {_render_relation_grid(selected, outgoing, incoming)}
         <div class="two-column">
@@ -423,11 +437,77 @@ def _render_overview2(entities: list[sqlite3.Row], project_type: str | None) -> 
     """
 
 
+def _pool_label(pool: dict) -> str:
+    state = pool["derived_status"]
+    return pool["title"] or {"attention": "Review", "other": "Unknown"}.get(state, state.capitalize())
+
+
+def _pool_badge(pool: dict) -> str:
+    return f'<span class="status-badge status-{_class_token(pool["derived_status"])}">{_e(_pool_label(pool))}</span>'
+
+
+def _pool_counts(pool: dict) -> str:
+    return (
+        f'<div class="chip-row">{_render_count_chips(pool["counts"])}</div>'
+        f'<span class="muted">{pool["total"]} total · {pool["stale_count"]} stale · '
+        f'{pool["dismissed_count"]} dismissed</span>'
+    )
+
+
+def _activity_label(item: dict) -> str:
+    value = item["activity_at"] or "Unknown"
+    return f"{value} (estimate)" if item["activity_estimated"] else value
+
+
+def _render_simulation_pools(pools: dict[str, dict], entities: dict[str, sqlite3.Row]) -> str:
+    populated = [p for p in pools.values() if p["derived_status"]]
+    if not populated:
+        return ""
+    rows = []
+    for pool in sorted(populated, key=lambda p: p["activity_at"] or "", reverse=True):
+        uid = pool["pool_uid"]
+        href = "/?" + urlencode({"entity": uid})
+        rows.append(f"""
+        <tr>
+          <td><a href="{href}">{_e(entities[uid]["name"])}</a></td>
+          <td>{_pool_badge(pool)}</td>
+          <td>{_pool_counts(pool)}</td>
+          <td>{_e(_activity_label(pool))}</td>
+          <td>{_e(pool["recorded_status"])}</td>
+        </tr>
+        """)
+    return f"""
+    <details class="focus-panel pool-list" open>
+      <summary>Simulation pools ({len(rows)})</summary>
+      {_table(["Pool", "Member status", "Visible cases", "Last activity", "Recorded pool status"], rows)}
+    </details>
+    """
+
+
+def _render_simulation_times(item: dict | None) -> str:
+    if not item or item.get("total") == 0:
+        return ""
+    activity = _activity_label(item)
+    if item["activity_source"]:
+        activity += f' · {item["activity_source"]}'
+    return f"""
+    <section class="panel">
+      <h2>{"Member activity" if "derived_status" in item else "Simulation activity"}</h2>
+      <dl class="simulation-times">
+        <div><dt>Last activity</dt><dd>{_e(activity)}</dd></div>
+        <div><dt>Last status check</dt><dd>{_e(item["observed_at"] or "Unknown")}</dd></div>
+        <div><dt>Last catalog change</dt><dd>{_e(item["updated_at"] or "Unknown")}</dd></div>
+      </dl>
+    </section>
+    """
+
+
 def _render_lineage(
     entities: list[sqlite3.Row],
     relations: list[sqlite3.Row],
     project_type: str | None,
     *,
+    pools: dict[str, dict],
     sort_mode: str | None = None,
 ) -> str:
     sort_mode = "latest" if sort_mode == "latest" else "default"
@@ -541,6 +621,7 @@ def _render_lineage(
     )
     return f"""
     <main class="overview-page lineage-page">
+      {_render_simulation_pools(pools, entity_by_uid)}
       <section class="focus-panel lineage-panel">
         <h2>Simulations</h2>
         <p class="panel-help">{_e(_lineage_help_text(project_type))}</p>
@@ -924,7 +1005,7 @@ def _lineage_subtitle(entity: sqlite3.Row) -> str:
             pieces.append(time_step)
     status = str(entity["status"] or "")
     if status and status != "unknown":
-        pieces.append(status)
+        pieces.append(f"Recorded pool status · {status}" if entity["type"] in POOL_TYPES else status)
     return " | ".join(piece for piece in pieces if piece)
 
 
@@ -1981,6 +2062,7 @@ def _render_entity_nav(
     selected_uid: str,
     selected_type: str,
     project_type: str | None,
+    pools: dict[str, dict],
 ) -> str:
     groups: dict[str, list[sqlite3.Row]] = {}
     for entity in entities:
@@ -1993,6 +2075,10 @@ def _render_entity_nav(
             active = " active" if entity["uid"] == selected_uid else ""
             source_label = _entity_source_label(entity)
             display = _display_title_for_row(entity, project_type)
+            state = label = entity["status"]
+            pool = pools.get(entity["uid"])
+            if pool and pool["derived_status"]:
+                state, label = pool["derived_status"], _pool_label(pool)
             raw_name = ""
             if display.title != entity["name"]:
                 raw_name = f'<span class="entity-raw-name">{_e(entity["name"])}</span>'
@@ -2002,8 +2088,8 @@ def _render_entity_nav(
                   <span class="entity-name">{_e(display.title)}</span>
                   {raw_name}
                   <span class="entity-meta">
-                    <span class="status-dot status-{_class_token(entity['status'])}"></span>
-                    {_e(entity['status'])} · {_e(entity['scientific_status'])}
+                    <span class="status-dot status-{_class_token(state)}"></span>
+                    {_e(label)} · {_e(entity['scientific_status'])}
                     {source_label}
                   </span>
                 </a>
@@ -2037,13 +2123,18 @@ def _entity_source_label(entity: sqlite3.Row) -> str:
     return ""
 
 
-def _render_entity_header(entity: sqlite3.Row, project_type: str | None) -> str:
+def _render_entity_header(entity: sqlite3.Row, project_type: str | None, pool: dict | None) -> str:
     path = entity["path"] or ""
     display = _display_title_for_row(entity, project_type)
     raw_name = ""
     if display.title != entity["name"]:
         raw_name = f'<div class="raw-title-row"><span>raw name</span><code>{_e(entity["name"])}</code></div>'
     subtitle = f'<p class="description">{_e(display.subtitle)}</p>' if display.subtitle else _render_description(entity['description'])
+    status = f'<span class="status-badge status-{_class_token(entity["status"])}">{_e(entity["status"])}</span>'
+    counts = ""
+    if pool and pool["derived_status"]:
+        status = _pool_badge(pool) + f'<span class="chip">Recorded pool status · {_e(pool["recorded_status"])}</span>'
+        counts = f'<div class="pool-counts">{_pool_counts(pool)}</div>'
     return f"""
     <section class="entity-hero">
       <div class="entity-title-block">
@@ -2053,9 +2144,10 @@ def _render_entity_header(entity: sqlite3.Row, project_type: str | None) -> str:
         <code>{_e(entity['uid'])}</code>
       </div>
       <div class="status-stack">
-        <span class="status-badge status-{_class_token(entity['status'])}">{_e(entity['status'])}</span>
+        {status}
         <span class="status-badge scientific">{_e(entity['scientific_status'])}</span>
       </div>
+      {counts}
       {subtitle}
       {raw_name}
       {_render_path(path)}
@@ -2948,6 +3040,36 @@ h4 {
 
 .focus-panel h2 {
   font-size: 18px;
+}
+
+.pool-list summary {
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pool-list .table-wrapper {
+  max-height: 36vh;
+  margin-top: 10px;
+}
+
+.pool-counts {
+  grid-column: 1 / -1;
+}
+
+.simulation-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0;
+}
+
+.simulation-times dt {
+  color: var(--gui-text-muted);
+}
+
+.simulation-times dd {
+  margin: 0;
 }
 
 .physics-workflow ol {
@@ -3865,6 +3987,7 @@ h4 {
 }
 
 .status-success,
+.status-completed,
 .status-available,
 .status-reference {
   background: #e3fcef;
@@ -3873,6 +3996,7 @@ h4 {
 }
 
 .status-partial,
+.status-mixed,
 .status-partially-available,
 .status-candidate,
 .status-prepared,
@@ -3889,6 +4013,7 @@ h4 {
 }
 
 .status-crashed,
+.status-attention,
 .status-error,
 .status-interrupted,
 .status-suspect {
@@ -3898,6 +4023,7 @@ h4 {
 }
 
 .status-dot.status-success,
+.status-dot.status-completed,
 .status-dot.status-available,
 .status-dot.status-reference {
   background: #22c55e;
@@ -3908,6 +4034,7 @@ h4 {
 }
 
 .status-dot.status-crashed,
+.status-dot.status-attention,
 .status-dot.status-error,
 .status-dot.status-interrupted,
 .status-dot.status-suspect {

@@ -161,12 +161,14 @@ class AgentReadTests(unittest.TestCase):
         for name, params, argv in (
             ("find_projects", {}, []), ("project_summary", {"project_uid": "beta"}, ["--project-uid", "beta"]),
             ("find_runs", {"project_uid": "beta", "state": "running"}, ["--project-uid", "beta", "--state", "running"]),
+            ("recent_runs", {"group_by": "pool", "limit": 1}, ["--group-by", "pool", "--limit", "1"]),
             ("entity_evidence", {"project_uid": "beta", "entity_uid": STALE, "topic": "files"},
              ["--project-uid", "beta", "--entity", STALE, "--topic", "files"]),
         ):
             self.assertEqual(tool_read(self.root, name, params), self.cli(name.replace("_", "-"), *argv))
         with patch("tests.benchmarks.agent_trial.resolve_catalog", side_effect=AssertionError("resolved")):
-            for name, args in (("project_summary", {"project_uid": "hidden"}), ("find_projects", {"config_dir": "/"}),
+            for name, args in (("recent_runs", {"project_uid": "hidden"}),
+                               ("project_summary", {"project_uid": "hidden"}), ("find_projects", {"config_dir": "/"}),
                                ("find_runs", {"project_uid": "beta", "db": "other"}), ("other", {})):
                 with self.assertRaises(ValueError):
                     tool_read(self.root, name, args)

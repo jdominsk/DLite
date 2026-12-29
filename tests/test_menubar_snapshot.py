@@ -400,6 +400,22 @@ class SimulationReviewTests(unittest.TestCase):
         group, = project["pool_groups"]
         self.assertEqual((0, 0), (group["crashed_count"], group["failed_count"]))
 
+    def test_pool_badges_use_the_displayed_check_time_and_full_visible_counts(self):
+        self.make_shared_pool()
+        with LiteRepository(self.database) as repo:
+            repo.upsert_entity(uid="stale", name="stale", type="simulation", status="RUNNING",
+                               metadata={"machine": "Polaris", "remote_status_checked_at": self.now.isoformat()})
+        project = next(p for p in local_snapshot(self.now, self.config)["projects"] if p["uid"] == "project")
+        group, = project["pool_groups"]
+        summary = group["summary"]
+        self.assertEqual(summary["counts"], {"CRASHED": 1, "RUNNING": 2, "SUCCESS": 1})
+        self.assertEqual(summary["machines"], ["perlmutter", "polaris"])
+        self.assertEqual(summary["codes"], ["GX"])
+        self.assertEqual((summary["derived_status"], summary["stale_count"]), ("running", 0))
+        self.assertEqual(project["stale"], 0)
+        run = next(r for r in project["simulations"] if r["uid"] == "stale")
+        self.assertEqual(run["badge"], {"state": "running", "title": None})
+
     def test_pool_machines_use_recorded_location_or_linked_runs(self):
         self.make_shared_pool()
         project, _ = self.snapshot()

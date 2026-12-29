@@ -83,10 +83,10 @@ def has_recorded_activity(status: str, metadata: dict[str, Any]) -> bool:
 
 
 def stale_activity(
-    row: sqlite3.Row, metadata: dict[str, Any], now: datetime, *, jobs: bool = False,
+    row: sqlite3.Row, metadata: dict[str, Any], now: datetime, *, jobs: bool = False, observed_at: str | None = None,
 ) -> bool:
     status = row["status"]
-    observed = observation(metadata, status=status)
+    observed = observed_at or observation(metadata, status=status)
     return bool((entity_location(row, metadata)[0] or observed or jobs)
                 and has_recorded_activity(status, metadata)
                 and (observed is None or datetime.fromisoformat(observed.replace("Z", "+00:00")) < now - FOLLOW_UP_AFTER))
