@@ -13,6 +13,12 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Consistent simulation checks across compact reads.** Project
+  summaries, run pages and restart evidence now include legacy check
+  dates and scoped worker observations, including event-only terminal
+  rows. The 50 focused read, timing and review tests passed on temporary
+  catalogs, including legacy schemas and private neighbors.
+
 - [x] **Keep Dismiss consistent with the status badge.** On 2026-12-29
   the dashboard and review actions began using the same status checks,
   including legacy timestamps and matching worker observations. Single

@@ -106,6 +106,13 @@ uses a new snapshot, so concurrent changes can shift offsets.
 
 ### Recent activity and pool summaries
 
+For simulations, `project-summary`, `find-runs`, restart evidence and
+`recent-runs` use the same last check as the dashboard. This includes
+legacy dates and matching worker observations. Timing receipts are read
+in batches within the selected snapshot. A file modification or catalog
+write alone cannot establish a fresh status check. Packet and restart
+guards still use their own verified evidence.
+
 `recent-runs` sorts newest first by `activity_at`. Estimates carry
 `activity_estimated` and `activity_source`. Use `--order-by observed_at` to
 rank status checks or `--order-by updated_at` for catalog changes. Unknown

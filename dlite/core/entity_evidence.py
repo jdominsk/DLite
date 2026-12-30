@@ -11,7 +11,8 @@ from .attempt_history import attempt_history, progress_fields
 from .project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, utc_stamp
 from .project_read import CatalogSource
 from .repository import ReadOnlyRepository
-from .run_evidence import archive_destination, object_json, recorded_job_id, run_archive_evidence
+from .run_evidence import RUN_TYPES, archive_destination, object_json, recorded_job_id, run_archive_evidence
+from .timing_evidence import recovered_checks
 
 
 TOPICS = ("failure", "archive", "restart", "files", "lineage")
@@ -121,7 +122,7 @@ def entity_evidence(
         project = project_uid if repo.uses_project_scoping(project_uid) else None
         scope, params = repo.project_scope_sql(project)
         row = repo.conn.execute(
-            f"""SELECT e.id, e.uid, e.status, e.path, e.metadata_json
+            f"""SELECT e.id, e.type, e.uid, e.status, e.path, e.metadata_json
                 FROM entity e WHERE e.uid=? {scope}""", (entity_uid, *params),
         ).fetchone()
         if row is None:
@@ -141,7 +142,9 @@ def entity_evidence(
             if topic == "failure":
                 result.update(job_id=recorded_job_id(metadata, row["status"]), cause=None)
             elif topic == "restart":
-                result.update(run_activity(row, metadata, now or datetime.now(timezone.utc)))
+                key = row["id"]
+                checks = recovered_checks(repo.conn, {key: row}, {key: metadata}) if row["type"] in RUN_TYPES else {}
+                result.update(run_activity(row, metadata, now or datetime.now(timezone.utc), worker_check=checks.get(key)))
                 result.update(checkpoint_path=None, saved_step=None)
                 result.update(progress_fields(metadata))
         result["items"] = items[:PAGE_SIZE]

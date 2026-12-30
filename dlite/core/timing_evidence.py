@@ -1,9 +1,11 @@
 """Dated observations recovered without changing the operational run record."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
+from itertools import islice
 import re
 import sqlite3
 
@@ -139,19 +141,42 @@ def corroborates_pool_finish(
     return confirmed
 
 
+def _matching_receipts(
+    conn: sqlite3.Connection, rows: dict[int, sqlite3.Row], metadata: dict[int, dict],
+) -> Iterator[tuple[int, dict, str]]:
+    """Match only selected entities. Compact reads can supply a sparse metadata cache."""
+    if not rows or not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='event'").fetchone():
+        return
+    keys = iter(rows)
+    while batch := tuple(islice(keys, 500)):
+        placeholders = ",".join("?" for _ in batch)
+        for key, raw, created in conn.execute(
+            f"""SELECT entity_id, metadata_json, created_at FROM event
+                WHERE event_type='simulation_timing' AND entity_id IN ({placeholders})
+                ORDER BY entity_id, id""", batch,
+        ):
+            if key not in metadata:
+                metadata[key] = object_json(rows[key]["metadata_json"])
+            fields = object_json(raw)
+            if _matches(rows[key], metadata[key], fields):
+                yield key, fields, created
+
+
+def recovered_checks(
+    conn: sqlite3.Connection, rows: dict[int, sqlite3.Row], metadata: dict[int, dict],
+) -> dict[int, str]:
+    """A worker observation can date a status check. Event creation and output times cannot."""
+    checks = {}
+    for key, fields, _ in _matching_receipts(conn, rows, metadata):
+        if stamp := utc_stamp(fields.get("observed_at")):
+            checks[key] = max(checks.get(key, ""), stamp)
+    return checks
+
+
 def recovered_times(conn: sqlite3.Connection, rows: dict, metadata: dict) -> dict[int, dict]:
-    """Read all matching receipts once per database, keeping estimates below direct evidence."""
+    """Read matching receipts in batches, keeping estimates below direct evidence."""
     result = {}
-    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='event'").fetchone():
-        return result
-    for entity_id, raw, created in conn.execute(
-        "SELECT entity_id,metadata_json,created_at FROM event WHERE event_type='simulation_timing' ORDER BY id"
-    ):
-        if entity_id not in rows:
-            continue
-        fields = object_json(raw)
-        if not _matches(rows[entity_id], metadata[entity_id], fields):
-            continue
+    for entity_id, fields, created in _matching_receipts(conn, rows, metadata):
         item = result.setdefault(entity_id, {})
         item["observed_at"] = latest([item.get("observed_at"), utc_stamp(fields.get("observed_at"))])
         item["recorded_at"] = latest([item.get("recorded_at"), utc_stamp(created, sqlite=True)])

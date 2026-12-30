@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +15,8 @@ from .project_read import CatalogSource
 from .run_evidence import (
     POOL_TYPES, RUN_TYPES, has_recorded_activity, object_json, recorded_job_id, run_state, stale_activity,
 )
+from .simulation_times import simulation_observation
+from .timing_evidence import recovered_checks
 from .user_config import list_registered_projects, private_registration
 
 
@@ -62,10 +65,22 @@ class Activity:
     stale: bool
 
 
-def _activity(row: sqlite3.Row, metadata: dict, now: datetime) -> Activity:
+def _activity(row: sqlite3.Row, metadata: dict, now: datetime, worker_check: str | None) -> Activity:
     status = row["status"]
     active = has_recorded_activity(status, metadata)
-    return Activity(observation(metadata, status=status), active, active and stale_activity(row, metadata, now))
+    observed = (simulation_observation(status, metadata, worker_check=worker_check)
+                if row["type"] in RUN_TYPES else observation(metadata, status=status))
+    return Activity(observed, active, active and stale_activity(row, metadata, now, observed_at=observed))
+
+
+def _summary_rows(cursor: sqlite3.Cursor) -> Iterator[tuple[sqlite3.Row, dict | None, str | None]]:
+    """Load receipt identities before skipping undated rows, with bounded memory."""
+    while batch := cursor.fetchmany(500):
+        runs = {row["id"]: row for row in batch if row["type"] in RUN_TYPES}
+        metadata = {}
+        checks = recovered_checks(cursor.connection, runs, metadata)
+        for row in batch:
+            yield row, metadata.get(row["id"]), checks.get(row["id"])
 
 
 def project_summary(source: CatalogSource, *, now: datetime | None = None) -> dict[str, Any]:
@@ -77,7 +92,7 @@ def project_summary(source: CatalogSource, *, now: datetime | None = None) -> di
     oldest = newest = None
     with source.open() as repo:
         coverage = build_project_coverage(repo, uid)
-        query = "SELECT type, path, status, scientific_status, metadata_json FROM entity"
+        query = "SELECT id, type, path, status, scientific_status, metadata_json FROM entity"
         params = ()
         if not coverage.legacy_fallback:
             # The project was validated above. Start from its direct members instead
@@ -90,7 +105,7 @@ def project_summary(source: CatalogSource, *, now: datetime | None = None) -> di
             )"""
             params = (uid, uid)
         rows = repo.conn.execute(query, params)
-        for row in rows:
+        for row, metadata, worker_check in _summary_rows(rows):
             kind = row["type"]
             types[kind] += 1
             if kind not in RUN_TYPES:
@@ -101,10 +116,10 @@ def project_summary(source: CatalogSource, *, now: datetime | None = None) -> di
             state = run_state(status)
             attention += state == "attention"
             raw = row["metadata_json"]
-            if state not in ("running", "pending") and not may_contain_observation(raw):
+            if not worker_check and state not in ("running", "pending") and not may_contain_observation(raw):
                 undated += 1
                 continue
-            evidence = _activity(row, object_json(raw), now)
+            evidence = _activity(row, metadata if metadata is not None else object_json(raw), now, worker_check)
             active += evidence.active
             stale += evidence.stale
             if stamp := evidence.observed_at:
@@ -131,9 +146,11 @@ def project_summary(source: CatalogSource, *, now: datetime | None = None) -> di
     return result
 
 
-def run_activity(row: sqlite3.Row, metadata: dict, now: datetime) -> dict[str, Any]:
+def run_activity(
+    row: sqlite3.Row, metadata: dict, now: datetime, *, worker_check: str | None = None,
+) -> dict[str, Any]:
     """Recorded identifiers and freshness for a run page or a single progress inquiry."""
-    evidence = _activity(row, metadata, now)
+    evidence = _activity(row, metadata, now, worker_check)
     attempt = metadata.get("attempt_id")
     return {
         "job_id": recorded_job_id(metadata, row["status"]),
@@ -169,12 +186,14 @@ def find_runs(
             params.append(state.strip().lower())
         total = repo.conn.execute(f"SELECT COUNT(*) {query}", params).fetchone()[0]
         rows = repo.conn.execute(
-            f"""SELECT e.uid, e.status, e.scientific_status, e.path, e.metadata_json
+            f"""SELECT e.id, e.type, e.uid, e.status, e.scientific_status, e.path, e.metadata_json
                 {query} ORDER BY e.uid LIMIT ? OFFSET ?""", (*params, PAGE_SIZE, cursor),
-        )
+        ).fetchall()
+        metadata = {row["id"]: object_json(row["metadata_json"]) for row in rows}
+        checks = recovered_checks(repo.conn, {row["id"]: row for row in rows}, metadata)
         runs = [
             {"uid": row["uid"], "status": row["status"], "scientific": row["scientific_status"],
-             **run_activity(row, object_json(row["metadata_json"]), now)}
+             **run_activity(row, metadata[row["id"]], now, worker_check=checks.get(row["id"]))}
             for row in rows
         ]
     return {

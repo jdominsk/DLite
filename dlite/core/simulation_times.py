@@ -83,13 +83,13 @@ def execution_event(
     return None, None
 
 
-def simulation_observation(status: str, metadata: dict, *, recovered: dict | None = None) -> str | None:
+def simulation_observation(status: str, metadata: dict, *, worker_check: str | None = None) -> str | None:
     """Latest status check, including legacy fields and matching worker evidence."""
     return latest([observation(metadata, status=status),
                    utc_stamp(metadata.get("last_status_check")),
                    utc_stamp(metadata.get("remote_status_checked_at")),
                    utc_stamp(record(metadata.get("scheduler")).get("pbs_record_checked_at")),
-                   utc_stamp(record(recovered).get("observed_at"))])
+                   utc_stamp(worker_check)])
 
 
 def simulation_times(row, metadata: dict, *, attempts=(), recovered=None, now: datetime | None = None) -> dict:
@@ -101,7 +101,7 @@ def simulation_times(row, metadata: dict, *, attempts=(), recovered=None, now: d
     sync = record(metadata.get(STATUS_SYNC_OBSERVATION))
     if sync.get("local_status") != status or not same_execution(metadata, status, sync):
         sync = {}
-    checked = simulation_observation(status, metadata, recovered=recovered)
+    checked = simulation_observation(status, metadata, worker_check=record(recovered).get("observed_at"))
     activity, source = execution_time(status, sync)
     execution = record(metadata.get("execution"))
     if not activity:

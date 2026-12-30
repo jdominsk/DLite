@@ -22,7 +22,7 @@ from dlite.core.simulation_summary import (
     simulation_badge, simulation_location,
 )
 from dlite.core.simulation_times import simulation_observation, simulation_times
-from dlite.core.timing_evidence import recovered_times
+from dlite.core.timing_evidence import recovered_checks, recovered_times
 from dlite.core.job_dashboard import JobDashboard
 from dlite.core.job_preparation import registered_preparations
 from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, record, utc_stamp
@@ -77,8 +77,8 @@ def run_observations(
 ) -> dict[int, str | None]:
     """Read status checks together when full simulation details are unavailable."""
     rows = {row["id"]: row for row in runs}
-    recovered = recovered_times(repo.conn, rows, metadata) if rows else {}
-    return {key: simulation_observation(row["status"], metadata[key], recovered=recovered.get(key))
+    checks = recovered_checks(repo.conn, rows, metadata)
+    return {key: simulation_observation(row["status"], metadata[key], worker_check=checks.get(key))
             for key, row in rows.items()}
 
 
