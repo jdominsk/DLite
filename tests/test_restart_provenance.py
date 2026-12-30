@@ -60,6 +60,24 @@ class RestartProvenanceTests(unittest.TestCase):
                 self.assertEqual(self.metadata()["code"], "GX")
         self.assertEqual(self.history(), [])
 
+    def test_protected_progress_replay_preserves_review_and_checkpoint(self):
+        self.apply({
+            **self.current, "last_progress_check_utc": CURRENT, "completed_step": 125,
+            "remote_status_sync": {"local_status": "running", "observed_at": CURRENT, "job_id": "222"},
+            "status_review": {"job_id": "222", "status": "running", "reviewed_at": LATER},
+            "status_disposition": "put_aside", "target_machine": "aurora", "machine": "WEST",
+            "custom_key": "keep",
+        })
+        before = dict(self.repo.get_entity("run"))
+        changes = self.repo.conn.total_changes
+        for stamp in (CURRENT, EARLY):
+            self.apply({"last_progress_check_utc": stamp, "job_id": "222", "attempt_id": "B",
+                        "completed_step": 5, "saved_step": 4, "checkpoint_path": "/old",
+                        "status_disposition": "accepted_failure", "status_review": {}})
+            self.assertEqual(dict(self.repo.get_entity("run")), before)
+            self.assertEqual(self.repo.conn.total_changes, changes)
+            self.assertEqual(self.history(), [])
+
     def test_new_job_replaces_nested_identity_and_retains_previous_checkpoint_once(self):
         old = {**self.current, "scheduler": {"current_job_id": "222", "checked_at": CURRENT, "queue": "debug"},
                "slurm_job_id": "222", "started_at": EARLY}

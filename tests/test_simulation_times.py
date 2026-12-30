@@ -116,6 +116,19 @@ class TimingReceiptTests(unittest.TestCase):
                                path="/scratch/old", metadata={"case_id": "x", "attempt_id": "2"})
         self.assertIsNone(self.details()["activity_at"])
 
+    def test_receipt_may_fill_missing_timing_but_cannot_establish_a_current_job(self):
+        with LiteRepository(self.db) as repo, repo.conn as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            record_timing(conn, repo.get_entity("sim"), self.receipt)
+        details = self.details()
+        self.assertEqual(details["observed_at"], ClockTests.check)
+        self.assertIsNone(details["job_id"])
+        for job, attempt, expected in (("12", "1", ClockTests.check), ("12", "2", None), ("99", "1", None)):
+            with self.subTest(job=job, attempt=attempt), LiteRepository(self.db) as repo:
+                repo.upsert_entity(uid="sim", type="simulation", name="Simulation", status="success",
+                                   path="/scratch/old", metadata={"case_id": "x", "job_id": job, "attempt_id": attempt})
+                self.assertEqual(self.details()["observed_at"], expected)
+
     def test_reject_conflicts_and_rollback(self):
         with self.assertRaises(ValueError), LiteRepository(self.db) as repo, repo.conn as conn:
             row = repo.get_entity("sim")

@@ -76,3 +76,15 @@ class SimulationSummaryTests(unittest.TestCase):
             self.assertEqual(pools["first"]["machines"], ["aurora", "flux"])
             self.assertEqual(pools["first"]["codes"], ["AGIK", "GX"])
             self.assertEqual(pools["second"]["total"], 1)
+
+    def test_local_copy_can_inherit_a_site_but_explicit_laptop_execution_wins(self):
+        with TemporaryDirectory() as directory, LiteRepository(Path(directory) / "db") as repo:
+            repo.upsert_entity(uid="remote", name="Remote", type="pool", metadata={"target_machine": "aurora"})
+            for uid, info in (("copy", {}), ("local", {"target_machine": "laptop", "machine": "WEST"}),
+                              ("local_alias", {"machine": "local"}), ("orphan", {})):
+                repo.upsert_entity(uid=uid, name=uid, type="simulation", path="/Users/me/run", metadata=info)
+                if uid != "orphan":
+                    repo.add_relation(source_uid=uid, relation_type="member_of", target_uid="remote")
+            runs, _ = catalog_runs(repo, repo.list_entities(), now=NOW)
+            self.assertEqual({key: run["machine"] for key, run in runs.items()},
+                             {"copy": "aurora", "local": "laptop", "local_alias": "laptop", "orphan": None})

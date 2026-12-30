@@ -15,7 +15,7 @@ from .run_evidence import (
     POOL_TYPES, RUN_TYPES, current_job_id, entity_location, has_recorded_activity, object_json,
     recorded_job_id, run_presentation, stale_activity,
 )
-from .simulation_times import simulation_times
+from .simulation_times import simulation_observation, simulation_times
 from .timing_evidence import recovered_times
 
 
@@ -133,6 +133,7 @@ def run_display(
     row: sqlite3.Row, metadata: dict, now: datetime, *, observed_at: str | None = None,
 ) -> dict:
     state, disposition = run_presentation(row["status"], metadata)
+    observed_at = observed_at or simulation_observation(row["status"], metadata)
     stale = state in ("running", "pending") and stale_activity(row, metadata, now, observed_at=observed_at)
     return {"state": state, "disposition": disposition, "stale_activity": stale,
             "badge": simulation_badge(row["status"], state, disposition, stale)}

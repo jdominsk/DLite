@@ -86,7 +86,6 @@ def simulation_summary(
     row: sqlite3.Row, kind: str | None, metadata: dict[str, Any], now: datetime,
     *, observed_at: str | None = None,
 ) -> dict[str, Any]:
-    observed_at = observed_at or simulation_observation(row["status"], metadata)
     display = run_display(row, metadata, now, observed_at=observed_at)
     state, disposition = display["state"], display["disposition"]
     can_dismiss = state != "completed" and (
@@ -321,7 +320,8 @@ def project_details(
     stale, active_dates, dates = 0, [], []
     for row in counted:
         info = metadata[row["id"]]
-        observed_at = observations.get(row["id"]) or observation(info, status=row["status"])
+        observed_at = (observations[row["id"]] if row["id"] in observations
+                       else observation(info, status=row["status"]))
         dates.append(observed_at)
         if presentations[row["id"]][0] in ("running", "pending") and has_recorded_activity(row["status"], info):
             active_dates.append(observed_at)

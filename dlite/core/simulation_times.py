@@ -85,7 +85,10 @@ def execution_event(
 
 def simulation_observation(status: str, metadata: dict, *, worker_check: str | None = None) -> str | None:
     """Latest status check, including legacy fields and matching worker evidence."""
-    return latest([observation(metadata, status=status),
+    sync = record(metadata.get(STATUS_SYNC_OBSERVATION))
+    # Without a matching execution, keep independent dates but ignore the nested sync.
+    sync_status = status if not sync or same_execution(metadata, status, sync) else None
+    return latest([observation(metadata, status=sync_status),
                    utc_stamp(metadata.get("last_status_check")),
                    utc_stamp(metadata.get("remote_status_checked_at")),
                    utc_stamp(record(metadata.get("scheduler")).get("pbs_record_checked_at")),

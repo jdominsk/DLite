@@ -191,6 +191,26 @@ class AgentReadTests(unittest.TestCase):
         self.assertEqual(project_summary(self.source, now=NOW), summary)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_different_attempt_sync_cannot_refresh_the_current_attempt(self):
+        for independent in (None, "2026-01-01T13:00:00Z"):
+            with LiteRepository(self.db) as repo:
+                repo.upsert_entity(uid=STALE, type="simulation", name="Retry", status="running", metadata={
+                    "machine": "aurora", "attempt_id": "2", "checked_at": independent,
+                    "remote_status_sync": {"local_status": "running", "attempt_id": "1",
+                                           "observed_at": NOW.isoformat(), "started_at": NOW.isoformat()},
+                })
+            recent, = recent_runs(project_uid="beta", state="running", now=NOW)["runs"]
+            run, = find_runs(self.source, state="running", now=NOW)["runs"]
+            restart = entity_evidence(self.source, STALE, "restart", now=NOW)
+            for result in (recent, run, restart):
+                self.assertEqual((result["observed_at"], result["stale"]), (independent, True))
+            self.assertIsNone(recent["activity_at"])
+            project = next(p for p in local_snapshot(NOW, self.root)["projects"] if p["uid"] == "beta")
+            shown = next(s for s in project["simulations"] if s["uid"] == STALE)
+            self.assertEqual((project["stale"], shown["stale_activity"], shown["can_dismiss"]), (1, True, True))
+            self.assertEqual(project["checked_at"], independent)
+            self.assertEqual(project_summary(self.source, now=NOW)["activity"]["stale"], 1)
+
     def test_summary_preserves_escaped_dates_scheduler_evidence_and_project_scope(self):
         with LiteRepository(self.db) as repo:
             with repo.conn:

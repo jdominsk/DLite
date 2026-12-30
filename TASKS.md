@@ -13,6 +13,13 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Match freshness to the current attempt.** A contradictory sync
+  loses its check time and activity credit. Independent checks survive.
+  Compatible worker receipts can supply dates without claiming a job.
+  Tests cover replay of protected checkpoints, local copies in remote
+  pools and explicit laptop execution. All focused evidence, snapshot
+  and replay checks passed on disposable catalogs.
+
 - [x] **Preserve dismissals when historical job hints change.** New
   reviews record the current job separately from the display ID. A
   historical hint or worker timestamp alone leaves a dismissal in place.
