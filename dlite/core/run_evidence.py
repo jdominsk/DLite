@@ -9,19 +9,12 @@ from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from dlite.tools.dlite_submit import HOSTS
-
+from .hpc_sites import MACHINE_NAMES, catalog_machine_id, machine_id, path_machine
 from .project_metadata import STATUS_SYNC_OBSERVATION, observation, record, utc_stamp
 
 
 RUN_TYPES = {"run", "simulation", "simulation_segment"}
 POOL_TYPES = {"pool", "simulation_pool"}
-MACHINE_NAMES = {"perlmutter": "Perlmutter", "polaris": "Polaris", "aurora": "Aurora", "frontier": "Frontier"}
-# Only collapse explicit aliases. Unrelated sites often share the same first DNS label.
-CATALOG_ALIASES = {
-    **{host: site for site, host in HOSTS.items()},
-    "frontier.olcf.ornl.gov": "frontier", "flux.pppl.gov": "flux",
-}
 LOCAL_PATH_PREFIXES = ("/Users/", "/private/", "/tmp/")
 RUN_STATES = {
     "running": {"running", "running_from_pbs", "r"},
@@ -92,28 +85,6 @@ def stale_activity(
                 and (observed is None or datetime.fromisoformat(observed.replace("Z", "+00:00")) < now - FOLLOW_UP_AFTER))
 
 
-def machine_id(value: Any) -> str | None:
-    """Keep the existing recognition rules for activity, archive checks and status sync."""
-    if not isinstance(value, str):
-        return None
-    host = value.rsplit("@", 1)[-1].strip().lower().split(".", 1)[0]
-    return host if host in MACHINE_NAMES else None
-
-
-def catalog_machine_id(value: Any) -> str | None:
-    """Normalize a recorded machine identifier without resolving or contacting it."""
-    if not isinstance(value, str):
-        return None
-    host = value.strip().rsplit("@", 1)[-1].lower().removesuffix(".")
-    if host in {"local", "localhost", "localhost.localdomain", "unknown", "none", "null", "0.0.0.0"}:
-        return None
-    if host.startswith("127.") or host.endswith(".localhost"):
-        return None
-    if not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?", label) for label in host.split(".")):
-        return None
-    return CATALOG_ALIASES.get(host, host)
-
-
 def remote_location(
     path: Any, metadata: dict[str, Any], *, catalog: bool = False,
 ) -> tuple[str | None, str | None]:
@@ -148,8 +119,7 @@ def remote_location(
             return None, None
         host = explicit or host
         path = match[2]
-    if path.startswith(("/pscratch/", "/global/")):
-        host = host or "perlmutter"
+    host = host or path_machine(path)
     if not host or not path.startswith("/") or path.startswith(LOCAL_PATH_PREFIXES):
         return host, None
     return host, posixpath.normpath(path)
