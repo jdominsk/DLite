@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from dlite.core.agent_usage import usage_enabled
+from dlite.core.db import has_event_table
 from dlite.core.attempt_history import attempt_history
 from dlite.core.simulation_summary import (
     laptop_target, linked_pool_runs, pool_summary, recorded_simulation_kind, run_display, run_identities,
@@ -340,6 +341,7 @@ def project_details(
             "detail": f"{label} recorded as running or queued {verb} no observation in the last 24 hours.",
             "project_uid": entry["uid"],
         }
+    prepared = registered_preparations(repo, entry["uid"]) if has_event_table(repo.conn) else ()
     result = {
         **entry,
         **{key: counts[key] if counted else None for key in RUN_STATES},
@@ -347,7 +349,7 @@ def project_details(
         "simulations": sorted(simulations, key=simulation_order),
         "pool_groups": sorted(groups, key=lambda group: (group["name"].casefold(), group["uid"])),
         "has_perlmutter_pools": any("Perlmutter" in pool_machines(pool) for pool in pools),
-        "prepared_sites": sorted({job.machine for job in registered_preparations(repo, entry["uid"])}),
+        "prepared_sites": sorted({job.machine for job in prepared}),
         "simulation_pools": sorted(simulation_pools, key=simulation_order),
         "catalog_uids": [row["uid"] for row in rows if row["type"] not in catalog_types],
         "machines": machines,

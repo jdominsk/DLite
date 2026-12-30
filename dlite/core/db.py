@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from itertools import islice
 from pathlib import Path
 
 
@@ -22,6 +23,18 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
 def project_entity_type(conn: sqlite3.Connection) -> str:
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     return "project" if version >= PROJECT_ENTITY_SCHEMA_VERSION else "campaign"
+
+
+def has_event_table(conn: sqlite3.Connection) -> bool:
+    """Older catalogs can lack event history. Read-only views must not initialize it."""
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='event'").fetchone() is not None
+
+
+def id_batches(ids: Iterable[int]) -> Iterator[tuple[str, tuple[int, ...]]]:
+    """Yield IN-list placeholders and bindings below SQLite's legacy 999-variable limit."""
+    keys = iter(ids)
+    while batch := tuple(islice(keys, 500)):
+        yield ",".join("?" for _ in batch), batch
 
 
 @contextmanager

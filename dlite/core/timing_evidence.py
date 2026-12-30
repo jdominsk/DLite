@@ -5,10 +5,10 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
-from itertools import islice
 import re
 import sqlite3
 
+from .db import has_event_table, id_batches
 from .project_metadata import OBSERVATION_TIMES, STATUS_SYNC_OBSERVATION, latest, record, utc_stamp
 from .restart import ATTEMPT_FIELDS, attempt_id
 from .run_evidence import RUN_TYPES, current_attempt_metadata, current_job_id, object_json, recorded_job_id
@@ -145,11 +145,9 @@ def _matching_receipts(
     conn: sqlite3.Connection, rows: dict[int, sqlite3.Row], metadata: dict[int, dict],
 ) -> Iterator[tuple[int, dict, str]]:
     """Match only selected entities. Compact reads can supply a sparse metadata cache."""
-    if not rows or not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='event'").fetchone():
+    if not rows or not has_event_table(conn):
         return
-    keys = iter(rows)
-    while batch := tuple(islice(keys, 500)):
-        placeholders = ",".join("?" for _ in batch)
+    for placeholders, batch in id_batches(rows):
         for key, raw, created in conn.execute(
             f"""SELECT entity_id, metadata_json, created_at FROM event
                 WHERE event_type='simulation_timing' AND entity_id IN ({placeholders})

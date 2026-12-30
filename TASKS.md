@@ -13,6 +13,14 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Scope pool and attempt reads to the selected catalog rows.**
+  The [offline SQLite comparison](tests/benchmarks/README.md#sqlite-query-and-index-comparison)
+  found no consistent benefit from either candidate index. Binding only
+  selected IDs reduced the one-case lookup from 4.24 to 1.13 ms in the
+  1,000-case fixture. Tests cover the five-attempt cutoff, direct membership,
+  private neighbors, no-op replay and read-only legacy catalogs without
+  events. Database schema and journal settings are unchanged.
+
 - [x] **Keep reviews and timing receipts tied to the displayed attempt.**
   An older attempt's nested sync can no longer override the displayed job,
   hide a matching worker check or resume polling after Dismiss. The original

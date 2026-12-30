@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from .db import has_event_table, id_batches
 from .project_metadata import STATUS_SYNC_OBSERVATION, latest
 from .repository import LiteRepository
 from .restart import attempt_id
@@ -66,11 +67,12 @@ def linked_pool_runs(
     if not runs or not pool_ids:
         return members
     selected = {row["id"]: row for row in runs}
-    for source, target in repo.conn.execute(
-        "SELECT source_entity_id, target_entity_id FROM relation WHERE relation_type='member_of'"
-    ):
-        if target in pool_ids and source in selected:
-            if projects is None or not projects[source].isdisjoint(projects[target]):
+    for placeholders, batch in id_batches(pool_ids):
+        for source, target in repo.conn.execute(
+            f"""SELECT source_entity_id, target_entity_id FROM relation
+                WHERE relation_type='member_of' AND target_entity_id IN ({placeholders})""", batch,
+        ):
+            if source in selected and (projects is None or not projects[source].isdisjoint(projects[target])):
                 members[target].append(selected[source])
     return members
 
@@ -173,15 +175,18 @@ def pool_summary(pool: sqlite3.Row, members: list[dict]) -> dict:
     }
 
 
-def _attempts(repo: LiteRepository, metadata: dict[int, dict]) -> dict[int, list[dict]]:
-    """Fetch the dashboard's five latest attempts in one pass for synchronized runs."""
-    selected = {key for key, info in metadata.items() if info.get(STATUS_SYNC_OBSERVATION)}
+def _attempts(repo: LiteRepository, selected: list[int]) -> dict[int, list[dict]]:
+    """Keep the dashboard's five latest attempts per synchronized run, newest first."""
     history = defaultdict(list)
-    if selected:
+    if not selected or not has_event_table(repo.conn):
+        return history
+    for placeholders, batch in id_batches(selected):
         for key, raw, status in repo.conn.execute(
-            "SELECT entity_id,metadata_json,status FROM event WHERE event_type='remote_attempt' ORDER BY id DESC"
+            f"""SELECT entity_id, metadata_json, status FROM event
+                WHERE event_type='remote_attempt' AND entity_id IN ({placeholders})
+                ORDER BY entity_id DESC, id DESC""", batch,
         ):
-            if key in selected and len(history[key]) < 5:
+            if len(history[key]) < 5:
                 history[key].append(dict(object_json(raw), status=status))
     return history
 
@@ -198,7 +203,7 @@ def catalog_runs(
     members = linked_pool_runs(repo, runs, {p["id"] for p in pools}, projects=projects)
     identities = run_identities(runs, pools, members, info, projects=projects)
     recovered = recovered_times(repo.conn, {row["id"]: row for row in runs}, info)
-    attempts = _attempts(repo, info)
+    attempts = _attempts(repo, [row["id"] for row in runs if info[row["id"]].get(STATUS_SYNC_OBSERVATION)])
     simulations = {}
     for row in runs:
         key, status = row["id"], row["status"]

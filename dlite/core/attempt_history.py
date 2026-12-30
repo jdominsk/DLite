@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from .db import has_event_table
 from .project_metadata import STATUS_SYNC_OBSERVATION, observation, record, utc_stamp
 from .restart import attempt_changed, attempt_id
 from .run_evidence import current_job_id, object_json, run_state
@@ -28,11 +29,17 @@ def progress_fields(record: dict) -> dict:
 
 def attempt_history(conn: sqlite3.Connection, entity_id: int, *, limit: int = 5) -> list[dict]:
     """Read recent attempts for one already scoped run, newest first."""
-    rows = conn.execute(
-        """SELECT status, metadata_json FROM event
-           WHERE entity_id=? AND event_type='remote_attempt' ORDER BY id DESC LIMIT ?""",
-        (entity_id, limit),
-    )
+    try:
+        rows = conn.execute(
+            """SELECT status, metadata_json FROM event
+               WHERE entity_id=? AND event_type='remote_attempt' ORDER BY id DESC LIMIT ?""",
+            (entity_id, limit),
+        )
+    except sqlite3.OperationalError:
+        # Avoid an extra schema lookup per dashboard run on current catalogs.
+        if not has_event_table(conn):
+            return []
+        raise
     return [dict(object_json(raw), status=status) for status, raw in rows]
 
 

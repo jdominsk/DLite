@@ -77,6 +77,32 @@ class SimulationSummaryTests(unittest.TestCase):
             self.assertEqual(pools["first"]["codes"], ["AGIK", "GX"])
             self.assertEqual(pools["second"]["total"], 1)
 
+    def test_catalog_limits_link_and_attempt_queries_to_selected_pools_and_runs(self):
+        with TemporaryDirectory() as directory, LiteRepository(Path(directory) / "db") as repo:
+            sync = {"remote_status_sync": {"local_status": "success"}}
+            for pool in ("scan", "other"):
+                repo.upsert_entity(uid=pool, name=pool, type="pool", metadata=sync)
+            for uid in ("a", "b", "hidden"):
+                repo.upsert_entity(uid=uid, name=uid, type="run", status="success", metadata=sync)
+                repo.add_relation(source_uid=uid, relation_type="member_of", target_uid="scan")
+            with repo.conn as conn:
+                for i in range(6):
+                    # The sixth newest attempt is outside the five-attempt history.
+                    conn.execute("""INSERT INTO event(entity_id, event_type, status, metadata_json)
+                                    SELECT id, 'remote_attempt', 'success', ? FROM entity WHERE type='run'""",
+                                 ('{"finished_at":"2026-01-01T01:00:00Z"}' if i == 0 else '{}',))
+            rows = [repo.get_entity(uid) for uid in ("scan", "a", "b")]
+            queries = []
+            repo.conn.set_trace_callback(queries.append)
+            runs, pools = catalog_runs(repo, rows, now=NOW)
+            repo.conn.set_trace_callback(None)
+            self.assertEqual(pools["scan"]["total"], 2)
+            self.assertTrue(all(run["activity_at"] is None for run in runs.values()))
+            links, = (q for q in queries if "FROM relation" in q)
+            attempts, = (q for q in queries if "remote_attempt" in q)
+            self.assertIn(f"target_entity_id IN ({rows[0]['id']})", links)
+            self.assertIn(f"entity_id IN ({rows[1]['id']},{rows[2]['id']})", attempts)
+
     def test_local_copy_can_inherit_a_site_but_explicit_laptop_execution_wins(self):
         with TemporaryDirectory() as directory, LiteRepository(Path(directory) / "db") as repo:
             repo.upsert_entity(uid="remote", name="Remote", type="pool", metadata={"target_machine": "aurora"})

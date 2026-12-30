@@ -333,3 +333,9 @@ and event IDs preserved each run's newest-first order without a temporary
 sort. Binding Alpha's pool ID reduced membership rows from 2,008 to one.
 These are selective query results. Whole-catalog reads have a different
 cost profile. No database settings are changed outside the fixtures.
+
+In a follow-up run with the same fixture and existing indexes, restricting
+pool links and attempts to selected IDs reduced the median for Alpha's
+one-case `recent-runs` query from 4.24 to 1.13 ms. The all-project median
+went from 39.91 to 37.40 ms. Both comparisons used five timed reads per
+query after warm-up. These are local measurements on synthetic data.

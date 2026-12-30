@@ -173,6 +173,10 @@ class AgentReadTests(unittest.TestCase):
         self.assertIsNone(entity_evidence(self.source, STALE, "restart", now=NOW)["observed_at"])
 
     def test_checks_are_batched_and_legacy_catalogs_stay_read_only(self):
+        with LiteRepository(self.db) as repo:
+            repo.upsert_entity(uid=STALE, type="simulation", name="Run", status="running",
+                               metadata={"machine": "aurora", "remote_status_sync": {
+                                   "local_status": "running", "observed_at": NOW.isoformat()}})
         queries = []
 
         def traced(path):
@@ -184,11 +188,19 @@ class AgentReadTests(unittest.TestCase):
             page = find_runs(self.source, now=NOW)
             summary = project_summary(self.source, now=NOW)
         self.assertEqual(sum("simulation_timing" in sql for sql in queries), 2)
+        restart = entity_evidence(self.source, STALE, "restart", now=NOW)
+        recent = recent_runs(project_uid="beta", now=NOW)
         with LiteRepository(self.db) as repo, repo.conn as conn:
             conn.execute("ALTER TABLE event RENAME TO legacy_events")
         before = self.db.read_bytes()
         self.assertEqual(find_runs(self.source, now=NOW), page)
         self.assertEqual(project_summary(self.source, now=NOW), summary)
+        self.assertEqual(entity_evidence(self.source, STALE, "restart", now=NOW), restart)
+        self.assertEqual(recent_runs(project_uid="beta", now=NOW), recent)
+        project = next(p for p in local_snapshot(NOW, self.root)["projects"] if p["uid"] == "beta")
+        shown = next(s for s in project["simulations"] if s["uid"] == STALE)
+        self.assertEqual(shown["details"]["attempts"], [])
+        self.assertEqual(shown["details"]["observed_at"], restart["observed_at"])
         self.assertEqual(self.db.read_bytes(), before)
 
     def test_different_attempt_sync_cannot_refresh_the_current_attempt(self):
