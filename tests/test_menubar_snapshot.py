@@ -9,6 +9,7 @@ from dlite.core.repository import LiteRepository
 from dlite.core.timing_evidence import TimingEvidence, record_timing
 from dlite.core.user_config import register_project_profile, save_user_index
 from dlite.menubar.run_review import save_pool_review, save_run_review
+from dlite.menubar.status_sync_plan import CaseSync, poll_eligible
 from dlite.menubar.snapshot import (
     ReadOnlyRepository, project_details, local_snapshot, object_json, review_version, run_presentation, run_state,
 )
@@ -364,6 +365,52 @@ class SimulationReviewTests(unittest.TestCase):
                 repo.conn.execute("UPDATE entity SET metadata_json = ? WHERE uid = 'stale'", (json.dumps(metadata),))
         with self.assertRaisesRegex(ValueError, "current recorded activity"):
             self.save("stale", "put_aside")
+
+    def test_historical_job_hints_do_not_reopen_new_or_legacy_reviews(self):
+        self.save("failed", "accepted_failure")
+        metadata = object_json(self.row("failed")["metadata_json"])
+        review = metadata["status_review"]
+        self.assertIsNone(review["current_job_id"])
+        legacy = {key: value for key, value in review.items() if key != "current_job_id"}
+        for saved in (review, legacy, {**legacy, "job_id": "old"}):
+            for history in ({"last_slurm_job_id": "999"}, {"scheduler": {"last_job_id": "222.server"}},
+                            {"remote_status_sync": {"last_job_id": "333"}}, {}):
+                with self.subTest(saved=saved, history=history):
+                    info = {**metadata, **history, "status_review": saved}
+                    self.assertEqual(run_presentation("CRASHED", info), ("completed", "accepted_failure"))
+                    self.assertEqual(run_presentation("CRASHED", {**info, "pbs_job_id": "123.server"}),
+                                     ("attention", None))
+
+    def test_worker_timestamp_after_dismissal_does_not_resume_polling(self):
+        with patch("dlite.menubar.run_review.datetime") as clock:
+            clock.now.return_value = self.now - timedelta(hours=1)
+            self.save("stale", "put_aside")
+            self.save("failed", "accepted_failure")
+        with LiteRepository(self.database) as repo, repo.conn as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for uid in ("stale", "failed"):
+                record_timing(conn, repo.get_entity(uid),
+                              TimingEvidence("worker_check", "pool.db", observed_at=self.now.isoformat()))
+        project, = local_snapshot(self.now, self.config)["projects"]
+        self.assertEqual((project["state"], project["dismissed"]), ("completed", 2))
+        for run in project["simulations"]:
+            if run["uid"] in ("stale", "failed"):
+                self.assertTrue(run["can_reopen"])
+                self.assertEqual(run["details"]["observed_at"], self.now.isoformat().replace("+00:00", "Z"))
+                row = self.row(run["uid"])
+                case = CaseSync(run["uid"], None, None, row["status"], row["updated_at"], row["metadata_json"])
+                self.assertFalse(poll_eligible(case, "database"))
+
+    def test_review_records_current_identity_separately_from_historical_display(self):
+        with LiteRepository(self.database) as repo:
+            repo.upsert_entity(uid="failed", type="simulation", name="Failed", status="CRASHED",
+                               metadata={"last_slurm_job_id": "999"})
+        self.save("failed", "put_aside")
+        info = object_json(self.row("failed")["metadata_json"])
+        review = info["status_review"]
+        self.assertEqual((review["job_id"], review["current_job_id"]), ("999", None))
+        self.assertEqual(run_presentation("CRASHED", info), ("completed", "put_aside"))
+        self.assertEqual(run_presentation("CRASHED", {**info, "job_id": "999"}), ("attention", None))
 
     def make_shared_pool(self):
         with LiteRepository(self.database) as repo:

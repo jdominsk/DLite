@@ -60,7 +60,11 @@ def run_presentation(status: str, metadata: dict[str, Any]) -> tuple[str, str | 
     if review and "status_disposition" in metadata:
         reviewed_at = utc_stamp(review.get("reviewed_at"))
         observed_at = observation(metadata, status=status)
-        if (review.get("status") != status or review.get("job_id") != recorded_job_id(metadata, status)
+        # Old reviews retained just the displayed job, which could be a last-job hint.
+        # Only a positive current identity can establish a replacement.
+        reviewed_job = _first_job_id(review.get("current_job_id", review.get("job_id")))
+        current = current_job_id(metadata, status)
+        if (review.get("status") != status or (current is not None and current != reviewed_job)
                 or not reviewed_at or (active and observed_at and observed_at >= reviewed_at)):
             return state, None
     elif active:

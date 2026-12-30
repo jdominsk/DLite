@@ -13,6 +13,13 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Preserve dismissals when historical job hints change.** New
+  reviews record the current job separately from the display ID. A
+  historical hint or worker timestamp alone leaves a dismissal in place.
+  A new current job or fresh scheduler evidence still reactivates work.
+  All 13 simulation review tests passed, including legacy records,
+  pool saves and polling eligibility.
+
 - [x] **Share site definitions without changing the login recorder.**
   Local site capabilities now select job, status and quota routes.
   Search-only names carry no managed services. Focused offline tests
