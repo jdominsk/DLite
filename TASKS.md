@@ -13,6 +13,13 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Install the CLI in a virtual environment.** The `datamak-lite`
+  distribution provides `dlite` using the same entry point as
+  `python3 -m dlite.cli`. The offline [packaging check](tests/packaging_check.py)
+  passed for editable and wheel installs outside the checkout, including
+  legacy aliases, database initialization, streamed readers and the
+  pinned standalone job recorder.
+
 - [x] **Consistent simulation checks across compact reads.** Project
   summaries, run pages and restart evidence now include legacy check
   dates and scoped worker observations, including event-only terminal

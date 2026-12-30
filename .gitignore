@@ -1,4 +1,7 @@
 .venv/
+/build/
+/dist/
+/*.egg-info/
 /datamak_data/
 __pycache__/
 *.pyc

@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "datamak-lite"
+dynamic = ["version"]
+description = "SQLite project registry and research provenance tools"
+requires-python = ">=3.10"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.scripts]
+dlite = "dlite.cli:main"
+
+[tool.setuptools]
+packages = [
+    "dlite", "dlite.adapters", "dlite.core", "dlite.gui",
+    "dlite.menubar", "dlite.project_types", "dlite.tools",
+]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = {file = "VERSION"}
+
+[tool.setuptools.package-data]
+dlite = ["schema/dlite_schema.sql"]
+"dlite.tools" = ["dqsub", "submit.sh"]

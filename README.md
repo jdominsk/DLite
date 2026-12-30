@@ -52,6 +52,28 @@ setting on its own. For manual setup, see the
 [agent setup guide](agents/setup.md) and the
 [Mac app instructions](dlite/menubar/README.md#install-and-open-dlite-user).
 
+### Optional command-line installation
+
+To run `dlite` from any directory, install this checkout in a virtual
+environment. Use a separate environment for each checkout so activating
+one selects the intended branch.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+dlite recent-runs --machine aurora --group-by pool
+```
+
+The distribution is named `datamak-lite`. Setuptools is needed only to
+build it. The command and `python3 -m dlite.cli` share the same registry
+and need no `DLITE_ROOT`. For a standalone copy of the HPC acceptance
+tool, use `--dlite-root` or `DLITE_ROOT` to report the correct checkout.
+
+To check both install formats offline, run
+`python3 tests/packaging_check.py /path/to/wheelhouse` with a directory
+containing a setuptools wheel that satisfies [pyproject.toml](pyproject.toml).
+
 ### DLite guides
 
 - `docs/design/design_plan.md`: product direction and data model.
