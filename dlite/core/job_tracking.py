@@ -8,8 +8,8 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 
-from dlite.tools.dlite_submit import HOSTS, site_id
 from dlite.tools.install_recorder import RECORDER_RELEASES
+from .hpc_sites import HOSTS, site_id
 from .user_config import user_index_path
 
 

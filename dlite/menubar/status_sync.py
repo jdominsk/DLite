@@ -16,7 +16,7 @@ from dlite.adapters.codex_usage import codex_usage
 from dlite.core.agent_usage import set_usage_enabled, usage_report
 from dlite.core.hpc_history import history_cursor, history_due, save_history
 from dlite.core.job_dashboard import refresh_jobs
-from dlite.core.hpc_sites import HOSTS, SITES, site_id
+from dlite.core.hpc_sites import HOSTS, SITES, STATUS_MACHINES, site_id
 from dlite.core.job_preparation import PreparedJob, registered_preparations, save_preparation_checks
 from dlite.core.job_tracking import tracking_info
 from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION
@@ -25,7 +25,7 @@ from dlite.core.run_evidence import FOLLOW_UP_AFTER
 from dlite.tools.dlite_submit import SCHEMA as SUBMISSION_SCHEMA
 
 if __package__:
-    from .folder_actions import FOLDER_ACTIONS, history_source, run_folder_action
+    from .folder_actions import FOLDER_ACTIONS, SCHEDULER_READERS, history_source, run_folder_action
     from .job_tracking import TRACKING_ACTIONS, run_tracking_action
     from .snapshot import machine_name, object_json, utc_stamp
     from .remote_quota import (CONNECT_OPTIONS, LOGIN_PYTHON, SSH_OPTIONS, connection_error,
@@ -36,7 +36,7 @@ if __package__:
     from .status_sync_plan import (STATUS_SOURCES, StatusSyncPlan, poll_eligible, registered_project,
                                    resolve_plan, site_project_plan)
 else:
-    from folder_actions import FOLDER_ACTIONS, history_source, run_folder_action
+    from folder_actions import FOLDER_ACTIONS, SCHEDULER_READERS, history_source, run_folder_action
     from job_tracking import TRACKING_ACTIONS, run_tracking_action
     from snapshot import machine_name, object_json, utc_stamp
     from remote_quota import (CONNECT_OPTIONS, LOGIN_PYTHON, SSH_OPTIONS, connection_error,
@@ -46,6 +46,9 @@ else:
     from status_sync_apply import apply_status_sync, preview_status_sync
     from status_sync_plan import (STATUS_SOURCES, StatusSyncPlan, poll_eligible, registered_project,
                                   resolve_plan, site_project_plan)
+
+
+DASHBOARD_SOURCES = tuple(dict.fromkeys((*STATUS_SOURCES, "selection", *STATUS_MACHINES)))
 
 
 @dataclass
@@ -196,7 +199,7 @@ def _program(plan, requests, phase):
         if any(r.get("history") for r in requests):
             readers.append("history")
         else:
-            readers.append("polaris" if scheduler == "pbs" else "slurm")
+            readers.append(SCHEDULER_READERS[scheduler])
     if any("prepared" in r for r in requests):
         if scheduler == "slurm" and not {"slurm", "history"}.intersection(readers):
             readers.append("slurm")
@@ -589,7 +592,7 @@ def process_selection(args, plan):
 def _dashboard_selection(config_dir, request):
     if (not isinstance(request, dict) or type(request.get("automatic")) is not bool
             or not isinstance(request.get("project_uid"), str) or not request["project_uid"]
-            or request.get("source") not in (*STATUS_SOURCES, "selection", "aurora")):
+            or request.get("source") not in DASHBOARD_SOURCES):
         raise ValueError("Invalid status check.")
     source = request["source"]
     args = argparse.Namespace(project_uid=request["project_uid"], config_dir=config_dir, source=source,
@@ -598,9 +601,8 @@ def _dashboard_selection(config_dir, request):
         if not request["automatic"]:
             args.action = "refresh-selection"
         plan = selection_plan(args, request.get("selection"))
-    elif source in SITES or (source == "database" and request["automatic"]):
-        machine = "perlmutter" if source == "database" else source
-        plan = site_project_plan(args.project_uid, machine, config_dir)
+    elif source in STATUS_MACHINES and (source != "database" or request["automatic"]):
+        plan = site_project_plan(args.project_uid, STATUS_MACHINES[source], config_dir)
     else:
         plan = resolve_plan(args.project_uid, config_dir, source=source)
         if not plan.pools and not plan.folders:
@@ -694,14 +696,14 @@ def run(args):
             return process_selection(args, selection_plan(args, json.load(sys.stdin)))
         if (source in SITES and args.action in {"refresh", "poll", "preview", "reconcile", "sync"}
                 or source == "database" and args.action == "poll"):
-            machine = "perlmutter" if source == "database" else source
+            machine = STATUS_MACHINES.get(source, source)
             return process_selection(args, site_project_plan(args.project_uid, machine, args.config_dir))
         if args.action in {"preview", "reconcile", "sync"}:
             raise ValueError("Choose a supported HPC site or --source selection.")
         if source == "selection":
             raise ValueError("A simulation selection is required.")
         if args.action == "connection":
-            return connection_status(source if source in HOSTS else "perlmutter")
+            return connection_status(source if source in HOSTS else STATUS_MACHINES["database"])
         if args.action in {"check", "refresh", "poll"}:
             plan = resolve_plan(args.project_uid, args.config_dir, source=source)
             if args.action == "refresh" and source in {"database", "folders"}:
@@ -757,7 +759,7 @@ def main():
                       "set-agent-usage", "set-codex-usage")
     parser.add_argument("action", choices=(*global_actions, "check", "preview", "reconcile", "sync",
                                            "refresh", "refresh-run", "refresh-selection", "poll", "apply", "review"))
-    parser.add_argument("--source", choices=(*STATUS_SOURCES, "selection", "aurora", "perlmutter"), default="database")
+    parser.add_argument("--source", choices=tuple(dict.fromkeys((*DASHBOARD_SOURCES, *SITES))), default="database")
     parser.add_argument("--recover-folders", action="store_true",
                         help="Allow log and output folder recovery for explicitly selected simulations only.")
     args = parser.parse_args()

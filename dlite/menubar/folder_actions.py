@@ -17,12 +17,14 @@ else:
 
 
 FOLDER_ACTIONS = ("folder-list", "folder-discover", "folder-review", "folder-inspect", "folder-apply")
+# The historically named Polaris reader handles both PBS sites.
+SCHEDULER_READERS = {"pbs": "polaris", "slurm": "slurm"}
 
 
 def history_source(machine):
     """The same scheduler-specific program serves explicit checks and the hourly batch."""
     scheduler = SITES[machine]
-    reader = {"pbs": "status_sync_polaris.py", "slurm": "status_sync_slurm.py"}[scheduler]
+    reader = f"status_sync_{SCHEDULER_READERS[scheduler]}.py"
     parts = [Path(__file__).with_name(reader).read_text(encoding="utf-8")]
     if scheduler == "slurm":
         parts.append(f"SLURM_STARTED_STATES = {sorted(SLURM_STARTED_STATES)!r}")

@@ -13,6 +13,7 @@ from time import perf_counter_ns
 from dlite.adapters.literature_cli import add_literature_commands
 from dlite.core.agent_read import MAX_RESPONSE_BYTES, find_projects, find_runs, project_summary
 from dlite.core.entity_evidence import TOPICS, entity_evidence
+from dlite.core.hpc_sites import SITES
 from dlite.core.project_coverage import build_project_coverage, format_project_coverage
 from dlite.core.project_read import CatalogSource, resolve_catalog
 from dlite.core.db import init_db
@@ -30,7 +31,6 @@ from dlite.core.user_config import (
 from dlite.core.validate import format_issues, has_errors, issues_as_json, validate_packet
 from dlite.demo_seed import FIGURE_UID, seed as seed_demo
 from dlite.gui import DEFAULT_HOST, DEFAULT_PORT
-from dlite.tools.dlite_submit import SITES
 
 
 def _catalog_errors(command):

@@ -152,7 +152,8 @@ fi
 if [[ "$role" == user ]]; then
     /bin/cp "$source_dir/app_update.py" "$contents/Resources/app_update.py"
     # An uncommitted prototype has no source revision the updater can compare.
-    update_paths=(dlite/menubar dlite/tools/dlite_submit.py dlite/tools/install_recorder.py dlite/core/job_tracking.py)
+    update_paths=(dlite/menubar dlite/tools/dlite_submit.py dlite/tools/install_recorder.py
+                  dlite/core/job_tracking.py dlite/core/hpc_sites.py)
     if source_changes=$(/usr/bin/git -C "$repo" status --porcelain --untracked-files=all -- "${update_paths[@]}" 2>/dev/null) &&
        [[ -z "$source_changes" ]] &&
        source_revision=$(/usr/bin/git -C "$repo" log -1 --format=%H -- "${update_paths[@]}" 2>/dev/null) &&

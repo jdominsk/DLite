@@ -16,8 +16,8 @@ import sys
 if not __package__ and Path(__file__).resolve().parent.name == "menubar":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from dlite.core.hpc_sites import HOSTS, MACHINE_NAMES, QUOTA_ROUTES
 from dlite.core.job_tracking import tracking_info
-from dlite.tools.dlite_submit import HOSTS
 
 
 CONNECT_OPTIONS = ("-M", "-o", "ControlPath=~/.ssh/datamak-%C")
@@ -36,11 +36,6 @@ LOGIN_PYTHON = (
     '"$py" -IB -c "import sqlite3,sys; sys.exit(sys.version_info < (3, 9))" 2>/dev/null '
     '&& exec "$py" -IB -; done; exit 127'
 )
-QUOTA_COMMANDS = {
-    "aurora": "LC_ALL=C myquota; LC_ALL=C myprojectquotas",
-    "perlmutter": "LC_ALL=C showquota; LC_ALL=C showquota --no-default-fs --hpss || :",
-    "polaris": "LC_ALL=C myquota",
-}
 UNITS = {letter: 1024**power for power, letter in enumerate("BKMGTPE")}
 HPSS_CHARGE = re.compile(r"(\S+) usage on HPSS charged to (\S+)")
 SPACE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([BKMGTPE])(i?B)?\*?", re.IGNORECASE)
@@ -107,6 +102,13 @@ def parse_nersc(stdout: str) -> list[dict]:
     return list(quotas.values())
 
 
+QUOTA_READERS = {
+    "alcf": ("LC_ALL=C myquota", parse_alcf),
+    "alcf-projects": ("LC_ALL=C myquota; LC_ALL=C myprojectquotas", parse_alcf),
+    "nersc": ("LC_ALL=C showquota; LC_ALL=C showquota --no-default-fs --hpss || :", parse_nersc),
+}
+
+
 def ssh(arguments: tuple[str, ...], timeout: int) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["/usr/bin/ssh", *SSH_OPTIONS, *arguments],
@@ -129,7 +131,7 @@ def connection_options(host: str) -> tuple[str, ...]:
 
 def connection_status(machine: str) -> dict:
     host = HOSTS[machine]
-    label = machine.capitalize()
+    label = MACHINE_NAMES[machine]
     response = {"ssh_host": host, "connect_args": [*CONNECT_OPTIONS, host]}
     try:
         options = _active_connection_options(host)
@@ -157,20 +159,23 @@ def connection_error(machine: str, stderr: str) -> tuple[str, str]:
 
 
 def refresh_quota(machine: str) -> dict:
+    route = QUOTA_ROUTES.get(machine)
+    if route is None:
+        raise ValueError("Choose a supported quota site.")
+    quota_command, parser = QUOTA_READERS[route]
     host = HOSTS[machine]
     response = {
         "state": "unavailable", "message": "", "ssh_host": host,
         "connect_args": [*CONNECT_OPTIONS, host], "quotas": [],
     }
-    parser = parse_nersc if machine == "perlmutter" else parse_alcf
     try:
-        command = 'printf "DLITE_OWNER=%s\\n" "$(id -un)"; ' + QUOTA_COMMANDS[machine]
+        command = 'printf "DLITE_OWNER=%s\\n" "$(id -un)"; ' + quota_command
         connection = ssh((*connection_options(host), host, command), timeout=25)
     except subprocess.TimeoutExpired as error:
         # Perlmutter reports disk quotas first. Preserve any finished rows if
         # the HPSS request reaches the timeout.
         partial = error.stdout or b""
-        output = partial.decode("utf-8", errors="replace") if machine == "perlmutter" else ""
+        output = partial.decode("utf-8", errors="replace") if route == "nersc" else ""
         response["message"] = "The SSH quota check timed out."
     except OSError as error:
         return {**response, "message": f"Could not run SSH: {error}"}
@@ -195,7 +200,7 @@ def refresh_quota(machine: str) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--machine", required=True, choices=HOSTS)
+    parser.add_argument("--machine", required=True, choices=QUOTA_ROUTES)
     print(json.dumps(refresh_quota(parser.parse_args().machine)))
 
 

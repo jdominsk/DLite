@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from dlite.core.hpc_sites import SITES, login_host, site_id
+from dlite.core.hpc_sites import SITES, STATUS_MACHINES, login_host, site_id
 from dlite.core.repository import LiteRepository
 from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, normalize_project_fields
 from dlite.core.run_evidence import current_job_id, run_presentation
@@ -73,7 +73,7 @@ class StatusSyncPlan:
     pbs_jobs: tuple[CaseSync, ...] = ()
     run_uid: str | None = None
     run_uids: frozenset[str] | None = None
-    machine: str = 'perlmutter'
+    machine: str = STATUS_MACHINES['database']
     host: str | None = None
     pbs: bool = False
     reserved_jobs: frozenset[str] = frozenset()
@@ -210,7 +210,7 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
             if isinstance(parent, str) and parent:
                 member_of[entity_id].add(pools_by_uid.get(parent))
 
-    target = 'polaris' if source == 'polaris' else 'perlmutter'
+    target = STATUS_MACHINES.get(source, STATUS_MACHINES['database'])
     host = None
     pbs = False
 

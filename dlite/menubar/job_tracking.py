@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 import subprocess
 
+from dlite.core.hpc_sites import HOSTS
 from dlite.core.job_tracking import TrackingAccount
 from dlite.tools import dlite_submit, install_recorder
-from dlite.tools.dlite_submit import HOSTS
 
 if __package__:
     from .remote_quota import LOGIN_PYTHON, SSH_OPTIONS, connection_options

@@ -13,6 +13,12 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Share site definitions without changing the login recorder.**
+  Local site capabilities now select job, status and quota routes.
+  Search-only names carry no managed services. Focused offline tests
+  checked aliases, quota formats, isolated reader source, Swift routing,
+  recorder integrity and the two app update path lists.
+
 - [x] **Install the CLI in a virtual environment.** The `datamak-lite`
   distribution provides `dlite` using the same entry point as
   `python3 -m dlite.cli`. The offline [packaging check](tests/packaging_check.py)
