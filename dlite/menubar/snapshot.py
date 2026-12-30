@@ -30,7 +30,7 @@ from dlite.core.repository import LiteRepository, ReadOnlyRepository
 from dlite.core.run_evidence import (
     FOLLOW_UP_AFTER, GX_FINGERPRINT_METHOD, MACHINE_NAMES, POOL_TYPES, QUEUED_STATUSES,
     RUN_STATES, RUN_TYPES, STATUS_DISPOSITIONS, archive_destination, archive_reports_completion,
-    directory_fingerprint, entity_location,
+    current_attempt_metadata, directory_fingerprint, entity_location,
     full_directory_revision, has_recorded_activity, machine_id, object_json, recorded_job_id,
     remote_location, run_archive_evidence, run_presentation, run_state, stale_activity,
 )
@@ -152,8 +152,10 @@ def simulation_details(
     if scientific_status.casefold() in {"", "candidate", "unknown", "not_evaluated"}:
         scientific_status = None
     files, file_count = recorded_simulation_files(repo, row["id"])
+    has_sync = bool(record(metadata.get(STATUS_SYNC_OBSERVATION)))
+    attempts = attempt_history(repo.conn, row["id"], limit=5) if has_sync else []
+    metadata = current_attempt_metadata(metadata)
     remote_status = record(metadata.get(STATUS_SYNC_OBSERVATION))
-    attempts = attempt_history(repo.conn, row["id"], limit=5) if remote_status else []
     return {
         "machine_id": machine,
         "machine": machine_name(machine) if machine else None,

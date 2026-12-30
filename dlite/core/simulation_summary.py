@@ -12,7 +12,7 @@ from .project_metadata import STATUS_SYNC_OBSERVATION, latest
 from .repository import LiteRepository
 from .restart import attempt_id
 from .run_evidence import (
-    POOL_TYPES, RUN_TYPES, current_job_id, entity_location, has_recorded_activity, object_json,
+    POOL_TYPES, RUN_TYPES, current_attempt_metadata, current_job_id, entity_location, has_recorded_activity, object_json,
     recorded_job_id, run_presentation, stale_activity,
 )
 from .simulation_times import simulation_observation, simulation_times
@@ -202,7 +202,7 @@ def catalog_runs(
     simulations = {}
     for row in runs:
         key, status = row["id"], row["status"]
-        identity, metadata = identities[key], info[key]
+        identity, metadata = identities[key], current_attempt_metadata(info[key])
         times = simulation_times(row, metadata, attempts=attempts.get(key, ()), recovered=recovered.get(key), now=now)
         simulations[row["uid"]] = {
             "uid": row["uid"], "status": status, "scientific": row["scientific_status"],

@@ -13,6 +13,12 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Keep reviews and timing receipts tied to the displayed attempt.**
+  An older attempt's nested sync can no longer override the displayed job,
+  hide a matching worker check or resume polling after Dismiss. The original
+  sync stays recorded. Both new regressions and the packet, restart, clock,
+  compact read, pool and dashboard tests passed.
+
 - [x] **Record the execution site on newly recovered catalog entries.** Folder
   recovery now records the verified site as `target_machine` alongside the
   legacy field on new pools and cases. Existing metadata is untouched and

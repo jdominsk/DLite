@@ -13,7 +13,8 @@ from .project_coverage import build_project_coverage
 from .project_metadata import may_contain_observation, observation
 from .project_read import CatalogSource
 from .run_evidence import (
-    POOL_TYPES, RUN_TYPES, has_recorded_activity, object_json, recorded_job_id, run_state, stale_activity,
+    POOL_TYPES, RUN_TYPES, current_attempt_metadata, has_recorded_activity, object_json, recorded_job_id,
+    run_state, stale_activity,
 )
 from .simulation_times import simulation_observation
 from .timing_evidence import recovered_checks
@@ -150,6 +151,8 @@ def run_activity(
     row: sqlite3.Row, metadata: dict, now: datetime, *, worker_check: str | None = None,
 ) -> dict[str, Any]:
     """Recorded identifiers and freshness for a run page or a single progress inquiry."""
+    if row["type"] in RUN_TYPES:
+        metadata = current_attempt_metadata(metadata)
     evidence = _activity(row, metadata, now, worker_check)
     attempt = metadata.get("attempt_id")
     return {

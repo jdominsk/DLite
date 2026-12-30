@@ -7,8 +7,7 @@ from functools import partial
 from typing import Any
 
 from .project_metadata import STATUS_SYNC_OBSERVATION, latest, observation, record, utc_stamp
-from .restart import attempt_id
-from .run_evidence import current_job_id, run_state
+from .run_evidence import current_attempt_metadata, current_job_id, matches_attempt, run_state
 
 
 def event_stamp(value: Any, *, now: datetime | None = None) -> str | None:
@@ -28,11 +27,8 @@ def event_stamp(value: Any, *, now: datetime | None = None) -> str | None:
 def same_execution(metadata: dict, status: str, evidence: dict) -> bool:
     """Reject contradictory identities even if one job runs several attempts."""
     job = current_job_id(metadata, status)
-    attempt = attempt_id(metadata)
     other_job = evidence.get("job_id")
-    other_attempt = evidence.get("attempt_id", evidence.get("attempt"))
-    return not ((job and other_job and job != str(other_job))
-                or (attempt and other_attempt and attempt != str(other_attempt)))
+    return matches_attempt(metadata, evidence) and not (job and other_job and job != str(other_job))
 
 
 def execution_event(
@@ -85,10 +81,7 @@ def execution_event(
 
 def simulation_observation(status: str, metadata: dict, *, worker_check: str | None = None) -> str | None:
     """Latest status check, including legacy fields and matching worker evidence."""
-    sync = record(metadata.get(STATUS_SYNC_OBSERVATION))
-    # Without a matching execution, keep independent dates but ignore the nested sync.
-    sync_status = status if not sync or same_execution(metadata, status, sync) else None
-    return latest([observation(metadata, status=sync_status),
+    return latest([observation(current_attempt_metadata(metadata), status=status),
                    utc_stamp(metadata.get("last_status_check")),
                    utc_stamp(metadata.get("remote_status_checked_at")),
                    utc_stamp(record(metadata.get("scheduler")).get("pbs_record_checked_at")),
@@ -101,6 +94,7 @@ def simulation_times(row, metadata: dict, *, attempts=(), recovered=None, now: d
     timestamp = partial(event_stamp, now=now)
     execution_time = partial(execution_event, now=now)
     status = row["status"]
+    metadata = current_attempt_metadata(metadata)
     sync = record(metadata.get(STATUS_SYNC_OBSERVATION))
     if sync.get("local_status") != status or not same_execution(metadata, status, sync):
         sync = {}

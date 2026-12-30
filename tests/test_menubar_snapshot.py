@@ -381,6 +381,26 @@ class SimulationReviewTests(unittest.TestCase):
                     self.assertEqual(run_presentation("CRASHED", {**info, "pbs_job_id": "123.server"}),
                                      ("attention", None))
 
+    def test_previous_attempt_cannot_undo_dismissal_or_resume_polling(self):
+        sync = {"local_status": "running", "attempt": 1, "observed_at": self.now.isoformat(), "job_id": "A"}
+        with LiteRepository(self.database) as repo:
+            repo.upsert_entity(uid="stale", type="simulation", name="Retry", status="running", metadata={
+                "machine": "aurora", "attempt_id": "2", "job_id": "B", "remote_status_sync": sync,
+            })
+        with patch("dlite.menubar.run_review.datetime") as clock:
+            clock.now.return_value = self.now - timedelta(minutes=10)
+            self.save("stale", "put_aside")
+        project, _ = self.snapshot()
+        self.assertEqual(project["dismissed"], 1)
+        row = self.row("stale")
+        case = CaseSync("stale", None, None, row["status"], row["updated_at"], row["metadata_json"])
+        self.assertFalse(poll_eligible(case, "database"))
+        info = object_json(row["metadata_json"])
+        self.assertEqual(info["status_review"]["current_job_id"], "B")
+        self.assertEqual(info["remote_status_sync"], sync)
+        info["remote_status_sync"].update(attempt=2, job_id="B")
+        self.assertEqual(run_presentation("running", info), ("running", None))
+
     def test_worker_timestamp_after_dismissal_does_not_resume_polling(self):
         with patch("dlite.menubar.run_review.datetime") as clock:
             clock.now.return_value = self.now - timedelta(hours=1)

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 
-from dlite.core.run_evidence import current_job_id, recorded_job_id
+from dlite.core.run_evidence import current_attempt_metadata, current_job_id, recorded_job_id
 
 if __package__:
     from .snapshot import (POOL_TYPES, RUN_TYPES, linked_pool_runs, pool_review_version,
@@ -77,9 +77,10 @@ def _save_decision(repo: _WritableRepository, item: _Review, now: datetime, deci
         if not summary["can_dismiss"]:
             raise ValueError("The simulation has current recorded activity.")
         metadata["status_disposition"] = decision
+        current = current_attempt_metadata(metadata)
         metadata["status_review"] = {"decision": decision, "status": status,
-                                     "current_job_id": current_job_id(metadata, status),
-                                     "job_id": recorded_job_id(metadata, status), "reviewed_at": timestamp,
+                                     "current_job_id": current_job_id(current, status),
+                                     "job_id": recorded_job_id(current, status), "reviewed_at": timestamp,
                                      "note": note.strip()}
     repo.conn.execute("UPDATE entity SET metadata_json = ? WHERE id = ?",
                       (json.dumps(metadata, sort_keys=True), row["id"]))

@@ -5,19 +5,12 @@ import json
 import sqlite3
 
 from .project_metadata import STATUS_SYNC_OBSERVATION, observation, record, utc_stamp
-from .run_evidence import current_job_id
+from .run_evidence import attempt_id, current_job_id
 
 
 CHECKPOINT_FIELDS = {"checkpoint_path", "saved_step"}
 PROGRESS_FIELDS = {"completed_step", *CHECKPOINT_FIELDS}
 ATTEMPT_FIELDS = {"attempt_id", "started_at", "last_progress_check_utc", *PROGRESS_FIELDS}
-
-
-def attempt_id(metadata: dict) -> str | None:
-    value = metadata.get("attempt_id")
-    if type(value) in (str, int):
-        return str(value).strip() or None
-    return None
 
 
 def newer_matching_progress(previous: dict, incoming: dict, status: str, incoming_status: str) -> str | None:

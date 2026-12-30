@@ -6,7 +6,6 @@ import posixpath
 import re
 import sqlite3
 from datetime import datetime, timedelta
-from types import EllipsisType
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -49,6 +48,27 @@ def run_state(status: str) -> str:
     return _STATE_BY_LABEL.get(status.strip().lower(), "other")
 
 
+def attempt_id(metadata: dict) -> str | None:
+    value = metadata.get("attempt_id")
+    if type(value) in (str, int):
+        return str(value).strip() or None
+    return None
+
+
+def matches_attempt(metadata: dict, evidence: dict) -> bool:
+    attempt = attempt_id(metadata)
+    other = evidence.get("attempt_id", evidence.get("attempt"))
+    return not (attempt and other and attempt != str(other))
+
+
+def current_attempt_metadata(metadata: dict) -> dict:
+    """Ignore an earlier attempt's sync for display and review, without editing the saved evidence."""
+    sync = metadata.get(STATUS_SYNC_OBSERVATION)
+    if isinstance(sync, dict) and not matches_attempt(metadata, sync):
+        return {k: v for k, v in metadata.items() if k != STATUS_SYNC_OBSERVATION}
+    return metadata
+
+
 def run_presentation(status: str, metadata: dict[str, Any]) -> tuple[str, str | None]:
     """Group explicit review decisions separately from operational status."""
     state = run_state(status)
@@ -59,6 +79,7 @@ def run_presentation(status: str, metadata: dict[str, Any]) -> tuple[str, str | 
     review = record(metadata.get("status_review"))
     active = has_recorded_activity(status, metadata)
     if review and "status_disposition" in metadata:
+        metadata = current_attempt_metadata(metadata)
         reviewed_at = utc_stamp(review.get("reviewed_at"))
         observed_at = observation(metadata, status=status)
         # Old reviews retained just the displayed job, which could be a last-job hint.
@@ -77,16 +98,15 @@ def has_recorded_activity(status: str, metadata: dict[str, Any]) -> bool:
     scheduler = record(metadata.get(STATUS_SYNC_OBSERVATION))
     return (run_state(status) == "running" or status.strip().casefold() in QUEUED_STATUSES
             or (run_state(status) == "pending" and scheduler.get("local_status") == status
-                and scheduler.get("job_state") in ("PENDING", "Q", "W")))
+                and scheduler.get("job_state") in ("PENDING", "Q", "W") and matches_attempt(metadata, scheduler)))
 
 
 def stale_activity(
     row: sqlite3.Row, metadata: dict[str, Any], now: datetime, *, jobs: bool = False,
-    observed_at: str | None | EllipsisType = ...,
+    observed_at: str | None = None,
 ) -> bool:
     status = row["status"]
-    # Explicit None means the caller resolved the clock and found no matching check.
-    observed = observation(metadata, status=status) if observed_at is ... else observed_at
+    observed = observed_at or observation(current_attempt_metadata(metadata), status=status)
     return bool((entity_location(row, metadata)[0] or observed or jobs)
                 and has_recorded_activity(status, metadata)
                 and (observed is None or datetime.fromisoformat(observed.replace("Z", "+00:00")) < now - FOLLOW_UP_AFTER))

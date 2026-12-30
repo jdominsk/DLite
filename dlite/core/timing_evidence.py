@@ -11,7 +11,7 @@ import sqlite3
 
 from .project_metadata import OBSERVATION_TIMES, STATUS_SYNC_OBSERVATION, latest, record, utc_stamp
 from .restart import ATTEMPT_FIELDS, attempt_id
-from .run_evidence import RUN_TYPES, current_job_id, object_json, recorded_job_id
+from .run_evidence import RUN_TYPES, current_attempt_metadata, current_job_id, object_json, recorded_job_id
 from .simulation_times import same_execution
 
 
@@ -158,7 +158,7 @@ def _matching_receipts(
             if key not in metadata:
                 metadata[key] = object_json(rows[key]["metadata_json"])
             fields = object_json(raw)
-            if _matches(rows[key], metadata[key], fields):
+            if _matches(rows[key], current_attempt_metadata(metadata[key]), fields):
                 yield key, fields, created
 
 
