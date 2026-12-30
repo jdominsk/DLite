@@ -120,6 +120,10 @@ class FolderRecoveryTests(unittest.TestCase):
             self.assertEqual(len(repo.list_entities(project_uid="study")), 4)
             self.assertEqual(repo.get_entity("two")["status"], "unknown")
             self.assertEqual(repo.get_entity("one")["status"], "unknown")
+            for uid in ("scan", "one", "two"):
+                info = json.loads(repo.get_entity(uid)["metadata_json"])
+                self.assertEqual((info["target_machine"], info["machine"]), ("polaris", "polaris"))
+                self.assertNotIn("job_id", info)
             events = repo.conn.execute("SELECT * FROM event").fetchall()
             self.assertEqual(len(events), 1)
             self.assertEqual(events[0]["entity_id"], repo.get_entity("one")["id"])
@@ -317,6 +321,7 @@ class FolderRecoveryTests(unittest.TestCase):
                 row = repo.get_entity(machine + "y")
                 info = json.loads(row["metadata_json"])
                 self.assertEqual((info["machine"], info["owner"], info["scheduler"]["type"]), (machine, owner, scheduler))
+                self.assertEqual(info["target_machine"], machine)
                 self.assertEqual(row["status"], "unknown")
                 raw, = repo.conn.execute("SELECT metadata_json FROM event WHERE entity_id=?", (row["id"],)).fetchone()
                 event = json.loads(raw)

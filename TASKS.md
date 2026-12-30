@@ -13,6 +13,11 @@ This file is the prioritized engineering backlog and working upgrade log for the
 
 ## Upgrade Intake Log
 
+- [x] **Record the execution site on newly recovered catalog entries.** Folder
+  recovery now records the verified site as `target_machine` alongside the
+  legacy field on new pools and cases. Existing metadata is untouched and
+  historical job IDs stay in events. Folder recovery and restart tests passed.
+
 - [x] **Match freshness to the current attempt.** A contradictory sync
   loses its check time and activity credit. Independent checks survive.
   Compatible worker receipts can supply dates without claiming a job.

@@ -166,7 +166,9 @@ def _insert(db, project, evidence, plan, folder):
             keys[uid] = db.execute("SELECT id FROM entity WHERE uid=?", (uid,)).fetchone()[0]
             continue
         info = {k: target[k] for k in ("case_id", "code", "pool_uid", "pool_db") if target.get(k)}
-        info.update(project_uid=project, machine=folder["machine"], owner=folder["owner"],
+        # Record the verified execution site even if a later packet uses machine for the device.
+        info.update(project_uid=project, target_machine=folder["machine"],
+                    machine=folder["machine"], owner=folder["owner"],
                     scheduler={"type": SITES[folder["machine"]]}, source="folder_recovery")
         if target.get("input_path"):
             info["input_path"] = str(PurePosixPath(evidence["root"]) / target["input_path"])
