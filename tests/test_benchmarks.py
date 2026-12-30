@@ -9,10 +9,25 @@ from unittest.mock import patch
 
 from tests.benchmarks.__main__ import run, summary
 from tests.benchmarks.catalog import agent_checks
+from tests.benchmarks.sqlite_reads import run as compare_sqlite_reads
 from tests.benchmarks.workloads import measure, scope_rejection
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_sqlite_reads_preserve_scope_and_replay(self):
+        report = compare_sqlite_reads(size=12, repeat=1)
+        self.assertEqual(set(report["variants"]), {"existing", "membership", "events"})
+        for label, variant in report["variants"].items():
+            with self.subTest(label=label):
+                sql = variant["sql"]
+                self.assertEqual(sql["timing_full"]["rows"], 14)
+                self.assertEqual(sql["timing_grouped"]["rows"], 10)
+                self.assertEqual(sql["attempts_grouped"]["rows"], 60)
+                self.assertTrue(sql["attempts_grouped"]["plan"])
+                self.assertEqual(sql["links_scoped"]["rows"], 1)
+                self.assertEqual(variant["components"]["visible_rows"], 15)
+                self.assertEqual(variant["writes"]["import.replay_changes"], 0)
+
     def test_disposable_catalog_and_evidence(self):
         with tempfile.TemporaryDirectory() as parent:
             registry = Path(parent) / "projects.json"

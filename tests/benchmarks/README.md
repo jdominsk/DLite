@@ -295,3 +295,41 @@ reasoning effort. Record the answer, first lookup, wrong-project selections,
 missing evidence, writes, retries, calls, elapsed time and cached and uncached
 usage. The Phase 0 checks exercise software behavior. End-to-end cost and
 automatic skill selection still need a host-level trial.
+
+## SQLite query and index comparison
+
+Run the offline comparison from the checkout. It prints JSON and uses
+temporary databases, profiles and a private registry.
+
+```sh
+python3 -m tests.benchmarks.sqlite_reads --size 100 --repeat 5
+python3 -m tests.benchmarks.sqlite_reads --size 1000 --repeat 5
+```
+
+Each variant starts with the same Beta cases, a one-case Alpha pool, a
+private case linked to Beta's pool, and a separate legacy public database.
+Each shared simulation has six attempts, a worker check and an unrelated
+event. The harness checks output equality across index variants, scope,
+event order, no-op packet replay and unchanged legacy database contents.
+It times in-process reads after warm-up. The SQL times include fetching
+rows. Visibility, entity JSON decoding and sorting are separate probes
+and should not be summed. Each write trial imports and replays a 100-case
+packet. A separate measurement commits batches of 100 events.
+
+On macOS with SQLite 3.51.3 and 1,000 Beta cases, the five-sample medians
+below were measured after the compact freshness fix, before narrowing the
+pool and attempt queries. Each candidate index was added separately.
+
+| Shared catalog | Project summary (ms) | All recent runs, first page (ms) | Shared file (bytes) |
+|---|---:|---:|---:|
+| Existing indexes | 12.40 | 39.12 | 1,728,512 |
+| `relation(relation_type,target_entity_id,source_entity_id)` | 12.37 | 38.69 | 1,777,664 |
+| `event(event_type,entity_id,id)` | 12.21 | 41.34 | 1,978,368 |
+
+Neither candidate consistently improved the end-to-end reads. With existing
+indexes, limiting the attempt query to ten IDs reduced fetched rows from
+6,012 to 60 and time from 1.96 to 0.03 ms. Ordering by descending entity
+and event IDs preserved each run's newest-first order without a temporary
+sort. Binding Alpha's pool ID reduced membership rows from 2,008 to one.
+These are selective query results. Whole-catalog reads have a different
+cost profile. No database settings are changed outside the fixtures.
