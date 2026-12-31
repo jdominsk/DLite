@@ -40,6 +40,29 @@ This file is the prioritized engineering backlog and working upgrade log for the
   next routine update. Check task completion and preservation of local
   guidance on the existing desktop. A fresh installation is outside this trial.
 
+- [x] **Bugfix · Separate restart lineage from execution-pool membership.**
+  Recorded 2026-12-30 (`dlite_change_status_sync_pool_lineage`).
+  In [`_read_plan`](dlite/menubar/status_sync_plan.py), a simulation's
+  typed `member_of` pool relation and `pool_uid` agree on its current
+  execution pool, while `parent_pool_uid` identifies the restart donor.
+  At `flowcept` revision `7e71602`, counting the donor as a second pool
+  caused refresh to skip a running case. Ignoring the donor in memory
+  restored the correct database and a PENDING → RUNNING preview.
+
+  The planner now accepts one in-project pool from the typed relation
+  or explicit current UID. Both must agree when present. Conflicting or
+  unresolved references block worker, folder and PBS checks. No legacy
+  marker distinguishes a donor-only record from an execution assignment,
+  so that record stays unresolved. Standalone runs retain their own checks.
+  Status names and apply-time revalidation are unchanged.
+
+  On `flowcept`, 85 status-sync and Slurm tests and 10 related checks passed offline.
+  [Disposable catalogs](tests/test_dlite_status_sync_plan.py) cover donors
+  in the same or another project, unregistered and identical donors, and
+  invalid membership. Manual and hourly checks use the current pool's
+  site, SSH account, database and worker. Preview and apply confirmed
+  PENDING → RUNNING while preserving the donor UID.
+
 - [x] **Scope pool and attempt reads to the selected catalog rows.**
   The [offline SQLite comparison](tests/benchmarks/README.md#sqlite-query-and-index-comparison)
   found no consistent benefit from either candidate index. Binding only

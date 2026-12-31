@@ -14,6 +14,11 @@ for this attempt. Distinguish the completed step from the last saved step
 and checkpoint path. Check the `files` and `lineage` topics for the input
 and donor. Preserve the donor's history separately from the current run.
 
+For a pooled run, check that its direct `member_of` pool link, `pool_uid`
+and worker database agree. Preserve `parent_pool_uid` as restart lineage,
+even if the donor belongs to another project. The status planner skips
+conflicting pool assignments and cases with only a donor reference.
+
 An ended job with a running claim may be stale. Check the matching exit
 event and checkpoint before proposing recovery. Leave claims, catalogs
 and jobs unchanged during a status check.

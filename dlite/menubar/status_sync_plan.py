@@ -195,14 +195,10 @@ def _marker_candidate(root: str, case_id: str | None, directory: str | None, dec
     return posixpath.dirname(posixpath.normpath(posixpath.join(root, deck))) == directory
 
 
-def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: str,
-               run_uids: frozenset[str] | None, machine: str | None) -> StatusSyncPlan:
-    rows = {row['id']: row for row in repo.list_entities(project_uid=project_uid)}
-    if not any(row['uid'] == project_uid and row['type'] == repo.project_entity_type for row in rows.values()):
-        raise ValueError('The registered project is missing from its local database.')
-
-    metadata = {entity_id: object_json(row['metadata_json']) for entity_id, row in rows.items()}
-    pool_ids = {entity_id for entity_id, row in rows.items() if row['type'] in POOL_TYPES}
+def _execution_pools(
+    repo: LiteRepository, rows: dict[int, sqlite3.Row], metadata: dict[int, dict[str, Any]], pool_ids: set[int],
+) -> tuple[dict[int, int], set[int]]:
+    """Resolve current pools and keep unresolved workers out of standalone checks."""
     member_of = defaultdict(set)
     for relation in repo.conn.execute(
         """SELECT r.source_entity_id, r.target_entity_id FROM relation r
@@ -213,10 +209,34 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
             member_of[relation['source_entity_id']].add(relation['target_entity_id'])
 
     pools_by_uid = {rows[pool_id]['uid']: pool_id for pool_id in pool_ids}
+    resolved = {}
+    unresolved = set()
     for entity_id, info in metadata.items():
-        for parent in (info.get('parent_pool_uid'), info.get('pool_uid')):
-            if isinstance(parent, str) and parent:
-                member_of[entity_id].add(pools_by_uid.get(parent))
+        uid = info.get('pool_uid')
+        if uid is not None:
+            # An unknown current UID invalidates even an otherwise unique link.
+            if not isinstance(uid, str) or uid not in pools_by_uid:
+                unresolved.add(entity_id)
+                continue
+            member_of[entity_id].add(pools_by_uid[uid])
+        candidates = member_of.get(entity_id)
+        if candidates and len(candidates) == 1 and candidates <= pool_ids:
+            resolved[entity_id] = next(iter(candidates))
+        elif candidates or info.get('parent_pool_uid'):
+            # A restart donor alone cannot establish where the case runs.
+            unresolved.add(entity_id)
+    return resolved, unresolved
+
+
+def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: str,
+               run_uids: frozenset[str] | None, machine: str | None) -> StatusSyncPlan:
+    rows = {row['id']: row for row in repo.list_entities(project_uid=project_uid)}
+    if not any(row['uid'] == project_uid and row['type'] == repo.project_entity_type for row in rows.values()):
+        raise ValueError('The registered project is missing from its local database.')
+
+    metadata = {entity_id: object_json(row['metadata_json']) for entity_id, row in rows.items()}
+    pool_ids = {entity_id for entity_id, row in rows.items() if row['type'] in POOL_TYPES}
+    execution_pool, unresolved = _execution_pools(repo, rows, metadata, pool_ids)
 
     target = STATUS_MACHINES.get(source, STATUS_MACHINES['database'])
     host = None
@@ -229,12 +249,17 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
             raise ValueError('The simulation and its pool have conflicting SSH destinations.')
         return next(iter(endpoints), None)
 
+    def site_pool(i):
+        pool = execution_pool.get(i)
+        if pool is not None and entity_location(rows[pool], metadata[pool], catalog=True)[0] == target:
+            return pool
+        return None
+
     def common_host(indices):
         hosts = set()
         for i in indices:
-            parents = {p for p in member_of[i] if p in pool_ids
-                       and entity_location(rows[p], metadata[p], catalog=True)[0] == target}
-            hosts.add(destination({i} | parents))
+            pool = site_pool(i)
+            hosts.add(destination((i, pool) if pool is not None else (i,)))
         if len(hosts) > 1:
             raise ValueError('The selected simulations have conflicting SSH destinations.')
         return next(iter(hosts), None)
@@ -246,17 +271,15 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
         return replace(plan, host=common_host(i for i, row in rows.items() if row['uid'] in uids))
 
     if source == 'polaris':
-        return project_route(_pbs_plan(project_uid, database, rows, metadata, target, None))
+        return project_route(_pbs_plan(project_uid, database, rows, metadata, unresolved, target, None))
     if source == 'selection':
         # Only inherit an execution site from one uniquely linked pool.
-        for i, parents in member_of.items():
-            if len(parents) != 1 or entity_location(rows[i], metadata[i], catalog=True)[0]:
+        for i, parent in execution_pool.items():
+            if entity_location(rows[i], metadata[i], catalog=True)[0]:
                 continue
-            parent = next(iter(parents))
-            if parent in pool_ids:
-                site, _ = entity_location(rows[parent], metadata[parent], catalog=True)
-                if site:
-                    metadata[i] = {**metadata[i], 'machine': site}
+            site, _ = entity_location(rows[parent], metadata[parent], catalog=True)
+            if site:
+                metadata[i] = {**metadata[i], 'machine': site}
         # A project check also includes standalone PBS job records. Apply
         # resolves this same frozen set under the catalog write lock.
         types = PBS_ENTITY_TYPES if SITES.get(machine) == 'pbs' else RUN_TYPES
@@ -264,7 +287,7 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
             run_uids = frozenset(
                 row['uid'] for i, row in rows.items()
                 if row['type'] in types and entity_location(row, metadata[i], catalog=True)[0] == machine
-                and (_needs_check(row, None) or (member_of[i] and row['status'].strip().lower() == 'interrupted'))
+                and (_needs_check(row, None) or (i in execution_pool and row['status'].strip().lower() == 'interrupted'))
             )
             if not run_uids:
                 return StatusSyncPlan(project_uid, database, (), 0, 'selection',
@@ -276,16 +299,15 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
         if len(sites) != 1 or None in sites or (machine is not None and machine not in sites):
             raise ValueError('The selected execution site is missing or changed. Reload the catalog.')
         target, = sites
-        scope = selected | {parent for i in selected for parent in member_of[i]
-                            if parent in pool_ids and entity_location(rows[parent], metadata[parent], catalog=True)[0] == target}
-
-        host = common_host(selected)
+        routable = selected - unresolved
+        scope = routable | {pool for i in routable if (pool := site_pool(i)) is not None}
+        host = common_host(routable)
         pbs = SITES[target] == 'pbs' if target in SITES else any(_uses_pbs(metadata[i]) for i in scope)
 
     pool_paths, undeclared = _pool_paths(repo, rows, metadata, pool_ids, target)
     if source == 'folders':
         return project_route(_folder_plan(project_uid, database, repo, rows, metadata, pool_ids, pool_paths,
-                                          member_of, target))
+                                          execution_pool, unresolved, target))
     candidates = defaultdict(list)
     markers = defaultdict(set)
     same_destination = set()
@@ -295,16 +317,12 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
             continue
         info = metadata[entity_id]
         machine, run_dir = entity_location(row, info, catalog=True)
-        memberships = member_of[entity_id]
-        if machine is None and not memberships.intersection(pool_paths):
+        pool_id = execution_pool.get(entity_id)
+        if machine is None and pool_id not in pool_paths:
             continue
         if machine not in {None, target}:
             continue
-        if len(memberships) != 1:
-            skipped += 1
-            continue
-        pool_id = next(iter(memberships))
-        if pool_id not in pool_ids:
+        if pool_id is None:
             skipped += 1
             continue
         raw_case_id = info.get('case_id')
@@ -385,12 +403,12 @@ def _read_plan(project_uid: str, database: Path, repo: LiteRepository, source: s
     jobs, folders = (), ()
     reserved = frozenset()
     if remaining and pbs:
-        direct = _pbs_plan(project_uid, database, rows, metadata, target, remaining)
+        direct = _pbs_plan(project_uid, database, rows, metadata, unresolved, target, remaining)
         jobs, reserved = direct.pbs_jobs, direct.reserved_jobs
         remaining = remaining.difference(case.uid for case in jobs)
     if remaining:
         directory_plan = _folder_plan(project_uid, database, repo, rows, metadata, pool_ids, pool_paths,
-                                      member_of, target, remaining)
+                                      execution_pool, unresolved, target, remaining)
         # A registered standalone directory may have a new submission but no log yet.
         folders = tuple(case for case in directory_plan.folders if case.logs or (
             not pbs and case.job_id and re.fullmatch(r'[0-9]+(?:_[0-9]+)?', case.job_id))
@@ -435,7 +453,7 @@ def _current_pbs_ids(info: dict[str, Any], status: str, directory: str | None, m
 
 
 def _pbs_plan(project_uid: str, database: Path, rows: dict[int, sqlite3.Row],
-              metadata: dict[int, dict[str, Any]], target: str,
+              metadata: dict[int, dict[str, Any]], unresolved: set[int], target: str,
               run_uids: frozenset[str] | None) -> StatusSyncPlan:
     candidates = []
     identities = Counter()
@@ -447,7 +465,7 @@ def _pbs_plan(project_uid: str, database: Path, rows: dict[int, sqlite3.Row],
         if machine != target:
             continue
         current_ids = _current_pbs_ids(info, row['status'], directory, target)
-        job_id = next(iter(current_ids)) if len(current_ids) == 1 else None
+        job_id = next(iter(current_ids)) if len(current_ids) == 1 and entity_id not in unresolved else None
         identities.update(current_ids)
         if _needs_check(row, run_uids):
             candidates.append(CaseSync(row['uid'], None, directory, row['status'], row['updated_at'],
@@ -460,7 +478,7 @@ def _pbs_plan(project_uid: str, database: Path, rows: dict[int, sqlite3.Row],
 def _folder_plan(project_uid: str, database: Path, repo: LiteRepository,
                  rows: dict[int, sqlite3.Row], metadata: dict[int, dict[str, Any]],
                  pool_ids: set[int], pool_paths: dict[int, str],
-                 member_of: dict[int, set[int | None]], target: str,
+                 execution_pool: dict[int, int], unresolved: set[int], target: str,
                  run_uids: frozenset[str] | None = None) -> StatusSyncPlan:
     shared = {posixpath.dirname(path) for path in pool_paths.values()}
     for pool_id in pool_ids:
@@ -491,13 +509,13 @@ def _folder_plan(project_uid: str, database: Path, repo: LiteRepository,
     cases = []
     manifests = {}
     for entity_id, (directory, is_deck) in selected.items():
-        if not directory or directory == '/' or PurePosixPath(directory).suffix in DATABASE_SUFFIXES:
+        if (entity_id in unresolved or not directory or directory == '/'
+                or PurePosixPath(directory).suffix in DATABASE_SUFFIXES):
             continue
         row, info = rows[entity_id], metadata[entity_id]
         case_id, job_id = None, None
         stdout_log, stderr_log = None, None
-        memberships = member_of[entity_id]
-        pool_id = next(iter(memberships)) if len(memberships) == 1 else None
+        pool_id = execution_pool.get(entity_id)
         if directory in shared:
             raw_id = info.get('case_id')
             pool_path = pool_paths.get(pool_id)
@@ -524,7 +542,7 @@ def _folder_plan(project_uid: str, database: Path, repo: LiteRepository,
             started_at=utc_stamp(info.get('started_at')), stdout_log=stdout_log, stderr_log=stderr_log,
             # An exact PBS ID would have taken the job route. A remaining
             # ID is ambiguous and must not authorize directory discovery.
-            standalone=not memberships and not is_deck and (
+            standalone=pool_id is None and not is_deck and (
                 target == 'perlmutter' or not _current_pbs_ids(info, row['status'], directory, target)),
         ))
     return StatusSyncPlan(project_uid, database, (), len(selected) - len(cases), 'folders',
