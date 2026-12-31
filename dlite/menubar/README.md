@@ -38,6 +38,16 @@ sign-in, use **Connect** and retry that status check. The CLI
 [`doctor` command](../../README.md#checking-the-desktop-setup) uses the same
 local checks and can focus on one simulation.
 
+After a Mac app update, **Check DLite** may find the CLI but report that it
+lacks the newer diagnostic. You can keep using the app. Its updater leaves
+the separate checkout and assistant skills in place. To bring them up to
+date, give your assistant this request.
+
+> Follow the [DLite setup guide](../../agents/setup.md#6-verify-and-hand-off).
+> Update my existing DLite checkout and shared skills. Keep my local changes
+> and personal instructions. Run `doctor` again and confirm the app and CLI
+> can read the same project.
+
 ### Scheduler jobs in Simulations
 
 **By project** summarizes all simulations in a pool across the selected
