@@ -16,7 +16,8 @@ from dlite.core.attempt_history import attempt_history, progress_fields
 from dlite.core.project_coverage import build_project_coverage
 from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, record
 from dlite.core.project_read import CatalogSource, resolve_catalog
-from dlite.core.run_evidence import RUN_TYPES, run_state, stale_activity
+from dlite.core.run_evidence import RUN_TYPES, run_state
+from dlite.core.simulation_summary import run_display
 from dlite.core.simulation_times import same_execution, simulation_times
 from dlite.core.timing_evidence import recovered_times
 
@@ -31,7 +32,7 @@ def review_flags(row: sqlite3.Row, metadata: dict, times: dict, now: datetime) -
     """Return observations to investigate, never proposed replacement statuses."""
     status = row["status"]
     flags = []
-    if stale_activity(row, metadata, now):
+    if run_display(row, metadata, now, observed_at=times["observed_at"])["stale_activity"]:
         flags.append("stale_activity")
     if status.strip().casefold() == "prepared" and times["activity_source"] == "Worker end time":
         flags.append("prepared_with_worker_end")
@@ -92,7 +93,7 @@ def audit(source: CatalogSource, *, entity: str | None = None, finding: str | No
             if key in info:
                 metadata = info[key]
                 attempts = attempt_history(repo.conn, key) if record(metadata.get(STATUS_SYNC_OBSERVATION)) else []
-                times = simulation_times(row, metadata, attempts=attempts, recovered=recovered.get(key))
+                times = simulation_times(row, metadata, attempts=attempts, recovered=recovered.get(key), now=now)
                 flags = review_flags(row, metadata, times, now)
             else:
                 times, flags = {}, ["invalid_metadata"]

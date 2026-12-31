@@ -150,6 +150,18 @@ struct PoolActivity: Decodable, Identifiable {
     var id: String { uid }
 }
 
+struct DoctorReport: Decodable, Sendable {
+    let state: String
+    let checks: [Check]
+
+    struct Check: Decodable, Sendable {
+        let key: String
+        let state: String
+        let message: String
+        let action: String
+    }
+}
+
 struct StatusSyncResult: Decodable {
     let state: String
     var message: String
@@ -221,6 +233,7 @@ final class StatusSyncStore: ObservableObject {
         let note: String
     }
     private let script: URL?
+    private let doctorScript: URL?
     private let python: String
     private let liteRoot: String
     private let configDirectory: String?
@@ -229,6 +242,7 @@ final class StatusSyncStore: ObservableObject {
     init(bundle: Bundle, python: String, liteRoot: String, configDirectory: String?, onRecorded: @escaping () -> Void) {
         let script = bundle.url(forResource: "status_sync", withExtension: "py")
         self.script = script
+        doctorScript = bundle.url(forResource: "doctor", withExtension: "py")
         self.python = python
         self.liteRoot = liteRoot
         self.configDirectory = configDirectory
@@ -358,6 +372,20 @@ final class StatusSyncStore: ObservableObject {
         return try await Task.detached(priority: .userInitiated) {
             try Self.run(AgentUsageReport.self, action: "agent-usage", source: .database,
                          script: script, python: python, liteRoot: root, configDirectory: directory)
+        }.value
+    }
+
+    func checkDLite(_ uid: String) async throws -> DoctorReport {
+        let (script, python, root, directory) = (doctorScript, self.python, liteRoot, configDirectory)
+        // Report prior sign-in requests only for this project. Never open an SSH connection here.
+        let signIn = results[uid]?.values.contains { $0.state == "connect_required" } == true
+            || runChecks[uid]?.result?.state == "connect_required"
+            || batch?.results.contains { $0.key.projectUID == uid && $0.value.state == "connect_required" } == true
+        let arguments = ["--project-uid", uid] + (signIn ? ["--sign-in-required"] : [])
+        return try await Task.detached(priority: .userInitiated) {
+            let data = try Self.helperOutput(script: script, python: python, liteRoot: root,
+                                             configDirectory: directory, arguments: arguments, timeout: 20)
+            return try JSONDecoder().decode(DoctorReport.self, from: data)
         }.value
     }
 
@@ -550,18 +578,36 @@ final class StatusSyncStore: ObservableObject {
         script: URL?, python: String, liteRoot: String, configDirectory: String? = nil,
         request: Data? = nil, timeout: TimeInterval = 60, recoverFolders: Bool = false
     ) throws -> Response {
+        var arguments = [String]()
+        if let projectUID { arguments += ["--project-uid", projectUID] }
+        if recoverFolders { arguments.append("--recover-folders") }
+        arguments += [action, "--source", source.rawValue]
+        let data = try helperOutput(script: script, python: python, liteRoot: liteRoot,
+                                    configDirectory: configDirectory, arguments: arguments,
+                                    request: request, timeout: timeout)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let result = try? decoder.decode(response, from: data) else {
+            if action.hasPrefix("folder-"), let failure = try? decoder.decode(StatusSyncResult.self, from: data) {
+                throw SyncError.folderUnavailable(failure.message)
+            }
+            throw SyncError.invalidResponse
+        }
+        return result
+    }
+
+    private nonisolated static func helperOutput(
+        script: URL?, python: String, liteRoot: String, configDirectory: String?,
+        arguments: [String], request: Data? = nil, timeout: TimeInterval
+    ) throws -> Data {
         guard let script else { throw SyncError.helperUnavailable }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
-        var arguments = ["-B", script.path]
-        if let projectUID {
-            arguments += ["--project-uid", projectUID]
-        }
+        var prefix = ["-B", script.path]
         if let configDirectory, !configDirectory.isEmpty {
-            arguments += ["--config-dir", configDirectory]
+            prefix += ["--config-dir", configDirectory]
         }
-        if recoverFolders { arguments.append("--recover-folders") }
-        process.arguments = arguments + [action, "--source", source.rawValue]
+        process.arguments = prefix + arguments
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONPATH"] = liteRoot
         environment["DLITE_ROOT"] = liteRoot
@@ -591,15 +637,7 @@ final class StatusSyncStore: ObservableObject {
         let data = standardOutput.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         guard process.terminationReason != .uncaughtSignal else { throw SyncError.interrupted }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let result = try? decoder.decode(response, from: data) else {
-            if action.hasPrefix("folder-"), let failure = try? decoder.decode(StatusSyncResult.self, from: data) {
-                throw SyncError.folderUnavailable(failure.message)
-            }
-            throw SyncError.invalidResponse
-        }
-        return result
+        return data
     }
 
     private enum SyncError: LocalizedError {

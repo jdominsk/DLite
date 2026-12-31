@@ -5,9 +5,9 @@ This file defines persistent rules and conventions for AI/code agents working in
 ## First-Time Setup With An AI Assistant
 
 When a user asks to install or set up DLite, start with `agents/setup.md`.
-Reuse the active `dlite` skill and preserve its local guidance and links.
-For a new installation, adapt `skills/dlite/SKILL.md` and its references to
-the assistant’s supported skill location using verified local paths. Keep
+Reuse active `dlite` and `dlite-audit` skills. Preserve local guidance and
+links. For a new installation, point the assistant's skill entries to the
+guides and references in this checkout using verified local paths. Keep
 retired skills disabled.
 
 During setup, offer both persistent rules from section 4 of the guide and

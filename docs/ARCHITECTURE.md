@@ -59,6 +59,32 @@ remain database-wide. Visibility controls discovery. Local file permissions
 govern access. An explicit UID or profile can select a private project in
 the full CLI. Discovery uses the registered visibility when a profile is offline.
 
+### Desktop checks and project writes
+
+[`doctor`](../dlite/core/doctor.py) returns local checks and suggested
+actions to the CLI and the [Mac adapter](../dlite/menubar/doctor.py).
+It uses project summaries or single-record evidence. It omits paths and
+identifiers, skips private catalog contents and makes no network requests.
+The app can supply a previous sign-in failure for the selected project.
+An overall `ok` means no local action was flagged. Individual checks can
+still be `unknown`.
+
+Profile refreshes resolve relative sources from the physical profile.
+Project report exports recheck registration and resolve links before
+creating directories. An intentional external export needs
+`--allow-external-output`. Profiles, registered databases and the index
+remain protected. These checks apply to DLite commands. Other programs
+control their own file writes.
+
+[`import-packet --project-uid`](../dlite/core/packet.py) requires an
+existing catalog. A preview checks targets and membership read-only.
+An import checks registration and ownership again in the write transaction.
+Only exclusive members may be edited, and new records need direct project
+membership. Shared targets can be referenced for lineage. Legacy catalogs
+that require a migration need a separate upgrade. The bare database command
+retains catalog-wide scope. A profile refresh imports its configured
+sources and its dry run counts those sources.
+
 ### Compact agent reads
 
 The [agent reads](../dlite/core/agent_read.py) and

@@ -9,6 +9,7 @@ from typing import Any
 from .attempt_history import record_attempt
 from .db import migrate_project_entities, write_transaction
 from .project_metadata import OBSERVATION_TIMES, STATUS_SYNC_OBSERVATION, normalize_project_fields, observation, utc_stamp
+from .project_read import resolve_catalog
 from .repository import LiteRepository
 from .restart import ATTEMPT_FIELDS, PROGRESS_FIELDS, newer_matching_progress, prepare_run_update
 from .run_evidence import RUN_TYPES
@@ -27,15 +28,20 @@ _OBSERVATION_FIELDS = {
 }
 
 
-def import_packet(repo: LiteRepository, packet_path: str | Path, *, remote: bool = False) -> str:
-    """Validate and apply one complete sidecar. Return its root UID."""
-    path = Path(packet_path)
+def _read_packet(path: Path) -> dict[str, Any]:
     packet = json.loads(path.read_text())
     if not isinstance(packet, dict):
         raise ValueError("Packet root must be a JSON object.")
     issues = validate_packet_data(packet)
     if has_errors(issues):
         raise ValueError(format_issues(issues).strip())
+    return packet
+
+
+def import_packet(repo: LiteRepository, packet_path: str | Path, *, remote: bool = False) -> str:
+    """Validate and apply one complete sidecar. Return its root UID."""
+    path = Path(packet_path)
+    packet = _read_packet(path)
     if remote:
         for record in [*packet["entities"], *packet.get("artifacts", [])]:
             value = record.get("path")
@@ -44,13 +50,76 @@ def import_packet(repo: LiteRepository, packet_path: str | Path, *, remote: bool
 
     with write_transaction(repo.conn):
         migrate_project_entities(repo.conn)
-        _check_targets(repo, packet)
-        protected = set()
-        for entity in packet["entities"]:
-            if _import_entity(repo, entity, packet["schema_version"], path.parent):
-                protected.add(entity["uid"])
-        _import_details(repo, packet, path.parent, protected)
+        _apply_packet(repo, packet, path.parent)
     return packet.get("root_uid") or packet["entities"][0]["uid"]
+
+
+def _apply_packet(repo: LiteRepository, packet: dict[str, Any], directory: Path) -> None:
+    _check_targets(repo, packet)
+    protected = set()
+    for entity in packet["entities"]:
+        if _import_entity(repo, entity, packet["schema_version"], directory):
+            protected.add(entity["uid"])
+    _import_details(repo, packet, directory, protected)
+
+
+def _check_project_scope(repo: LiteRepository, packet: dict[str, Any], project_uid: str) -> None:
+    """A scoped import may modify only exclusive members and add new direct members."""
+    if repo.project_entity_type != "project":
+        raise ValueError("This legacy database needs a separate catalog-wide upgrade before a scoped import.")
+    if not repo.uses_project_scoping(project_uid) and repo.conn.execute(
+        "SELECT 1 FROM entity WHERE uid<>? LIMIT 1", (project_uid,)
+    ).fetchone():
+        raise ValueError("Review legacy project membership before adding direct links to this catalog.")
+    if any(note.get("relation_id") is not None for note in packet.get("notes", [])):
+        raise ValueError("Use a note on a packet entity or relation instead of a database relation ID.")
+    direct = set()
+    for rel in packet.get("relations", []):
+        if rel["relation_type"] != "member_of":
+            continue
+        if rel["target_uid"] == project_uid:
+            direct.add(rel["source_uid"])
+        elif repo.conn.execute("SELECT 1 FROM entity WHERE uid=? AND type=?",
+                               (rel["target_uid"], repo.project_entity_type)).fetchone():
+            raise ValueError("This packet assigns records to another project.")
+    for entity in packet["entities"]:
+        uid = entity["uid"]
+        if entity["type"] in {"project", "campaign"} or uid == project_uid:
+            raise ValueError("Reference the registered project as an external target in the packet.")
+        info = normalize_project_fields(entity.get("metadata", {}))
+        if info.get("project_uid", project_uid) != project_uid:
+            raise ValueError(f"Record {uid!r} names another project.")
+        row = repo.conn.execute("SELECT id FROM entity WHERE uid=?", (uid,)).fetchone()
+        if row is None:
+            if uid not in direct:
+                raise ValueError(f"New record {uid!r} needs a direct member_of link to the selected project.")
+            continue
+        owners = {owner for owner, in repo.conn.execute(
+            """SELECT p.uid FROM relation r JOIN entity p ON p.id=r.target_entity_id
+               WHERE r.source_entity_id=? AND r.relation_type='member_of' AND p.type=?""",
+            (row["id"], repo.project_entity_type))}
+        if owners != {project_uid}:
+            raise ValueError(f"Record {uid!r} is shared or outside this project. Review its membership first.")
+
+
+def import_project_packet(project_uid: str, path: Path, *, config_dir: Path | None = None,
+                          dry_run: bool = False) -> dict[str, Any]:
+    """Preview or import one packet against the current registered destination."""
+    packet = _read_packet(path)
+    source = resolve_catalog(project_uid=project_uid, config_dir=config_dir)
+    if dry_run:
+        with source.open() as repo:
+            _check_project_scope(repo, packet, project_uid)
+            _check_targets(repo, packet)
+    else:
+        with LiteRepository(source.database, existing_only=True) as repo, write_transaction(repo.conn):
+            if resolve_catalog(project_uid=project_uid, config_dir=config_dir) != source:
+                raise ValueError("The project registration changed. Review the destination again.")
+            _check_project_scope(repo, packet, project_uid)
+            _apply_packet(repo, packet, path.parent)
+    return {"state": "preview" if dry_run else "imported", "project_uid": project_uid,
+            "database": str(source.database), "root_uid": packet.get("root_uid") or packet["entities"][0]["uid"],
+            "entities": len(packet["entities"])}
 
 
 def _check_targets(repo: LiteRepository, packet: dict[str, Any]) -> None:

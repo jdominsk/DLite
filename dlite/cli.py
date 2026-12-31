@@ -15,7 +15,7 @@ from dlite.core.agent_read import MAX_RESPONSE_BYTES, find_projects, find_runs, 
 from dlite.core.entity_evidence import TOPICS, entity_evidence
 from dlite.core.hpc_sites import SITES
 from dlite.core.project_coverage import build_project_coverage, format_project_coverage
-from dlite.core.project_read import CatalogSource, resolve_catalog
+from dlite.core.project_read import CatalogSource, report_destination, resolve_catalog
 from dlite.core.db import init_db
 from dlite.core.report import render_entity_report
 from dlite.core.repository import LiteRepository
@@ -47,6 +47,13 @@ def _catalog_errors(command):
 def cmd_init(args: argparse.Namespace) -> None:
     path = init_db(args.db)
     print(f"Initialized DLite database: {path}")
+
+
+@_catalog_errors
+def cmd_doctor(args: argparse.Namespace) -> None:
+    from dlite.core.doctor import diagnose
+
+    print(json.dumps(diagnose(args.project_uid, config_dir=args.config_dir, entity=args.entity)))
 
 
 def cmd_seed_demo(args: argparse.Namespace) -> None:
@@ -87,11 +94,8 @@ def cmd_prepare_job(args: argparse.Namespace) -> None:
     from dlite.adapters.job_preparation import register_site, validate_batch_script
     from dlite.core.job_preparation import prepare_job
 
-    entry = resolve_registered_project(args.project_uid, config_dir=args.config_dir)
-    if (not args.project_uid or entry["uid"] != args.project_uid
-            or not entry.get("database") or not Path(entry["database"]).expanduser().is_absolute()):
-        raise ValueError("Use the exact registered project UID and a registered database.")
-    database = Path(entry["database"]).expanduser().resolve()
+    database = resolve_catalog(project_uid=args.project_uid, config_dir=args.config_dir,
+                               allow_database_only_registration=True).database
     register = register_site
     if args.batch_script is not None:
         validate_batch_script(args.batch_script)
@@ -114,8 +118,14 @@ def _packet_repository(database: Path) -> LiteRepository:
 
 @_catalog_errors
 def cmd_import_packet(args: argparse.Namespace) -> None:
-    from dlite.core.packet import import_packet
+    from dlite.core.packet import import_packet, import_project_packet
 
+    if args.project_uid is not None:
+        print(json.dumps(import_project_packet(args.project_uid, args.packet,
+                                               config_dir=args.config_dir, dry_run=args.dry_run)))
+        return
+    if args.dry_run or args.config_dir is not None:
+        raise ValueError("Use --project-uid for a scoped import preview or a registry override.")
     _validate_packet_or_exit(args.packet)
     with _packet_repository(args.db) as repo:
         root_uid = import_packet(repo, args.packet)
@@ -309,8 +319,8 @@ def cmd_refresh_project(args: argparse.Namespace) -> None:
 
     try:
         profile = locate_project_profile(args.profile, project_dir=args.project_dir)
-        summary = refresh_project(profile, dry_run=args.dry_run)
-    except ValueError as exc:
+        summary = refresh_project(profile, dry_run=args.dry_run, config_dir=args.config_dir)
+    except (ValueError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
     print(format_refresh_summary(summary, dry_run=args.dry_run), end="")
@@ -318,12 +328,16 @@ def cmd_refresh_project(args: argparse.Namespace) -> None:
         raise SystemExit(1)
     if not args.dry_run and not args.no_register:
         try:
+            if resolve_catalog(profile, config_dir=args.config_dir, profile_only=True) != summary.source:
+                raise ValueError("The selected project changed during refresh. Check the profile and registration.")
             workspace = args.profile if args.profile.expanduser().is_dir() else None
-            entry = register_project_profile(profile, workspace=workspace, set_default=args.set_default)
-        except ValueError as exc:
+            entry = register_project_profile(summary.source.profile_path, config_dir=args.config_dir,
+                                             workspace=summary.source.workspace or workspace,
+                                             set_default=args.set_default)
+        except (ValueError, OSError) as exc:
             print(f"WARNING: project refresh succeeded but registration failed: {exc}", file=sys.stderr)
         else:
-            print(f"Registered DLite project: {entry['uid']} in {user_index_path()}")
+            print(f"Registered DLite project: {entry['uid']} in {user_index_path(args.config_dir)}")
 
 
 def _catalog(args: argparse.Namespace) -> CatalogSource:
@@ -415,16 +429,22 @@ def cmd_list(args: argparse.Namespace) -> None:
 
 @_catalog_errors
 def cmd_report(args: argparse.Namespace) -> None:
+    if args.allow_external_output and not args.output:
+        raise ValueError("--allow-external-output requires --output PATH.")
     source = _catalog(args)
     with source.open() as repo:
         text = render_entity_report(repo, args.entity, project_uid=source.project_uid)
     if args.output:
-        output = Path(args.output)
-        if output.exists() and any(output.samefile(p) for p in (source.database, source.profile_path) if p):
-            raise ValueError("Report output would overwrite the source database or profile.")
+        if _catalog(args) != source:
+            raise ValueError("The selected project changed during report generation. Select it again.")
+        output = report_destination(source, args.output, config_dir=args.config_dir,
+                                    allow_external=args.allow_external_output)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(text)
-        print(f"Wrote report: {output}")
+        if args.allow_external_output and source.project_uid:
+            print(f"Exported report for {source.project_uid}: {output}")
+        else:
+            print(f"Wrote report: {output}")
     else:
         print(text, end="")
 
@@ -546,6 +566,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("db", type=Path)
     p_init.set_defaults(func=cmd_init)
 
+    doctor = sub.add_parser("doctor", help="Check local setup and catalog evidence without writes or remote access.")
+    doctor.add_argument("--project-uid", help="Check this exact project and its observation times.")
+    doctor.add_argument("--entity", help="Limit the evidence check to this record in the selected project.")
+    doctor.add_argument("--config-dir", type=Path, help=config_help)
+    doctor.set_defaults(func=cmd_doctor)
+
     p_seed = sub.add_parser("seed-demo", help="Insert a generic demo dependency graph.")
     p_seed.add_argument("db", type=Path)
     p_seed.set_defaults(func=cmd_seed_demo)
@@ -569,7 +595,11 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.set_defaults(func=cmd_prepare_job)
 
     p_import = sub.add_parser("import-packet", help="Import a datamak_lite.json sidecar packet.")
-    p_import.add_argument("db", type=Path)
+    target = p_import.add_mutually_exclusive_group(required=True)
+    target.add_argument("db", nargs="?", type=Path, help="Explicit database-wide import.")
+    target.add_argument("--project-uid", help="Import only direct members of this registered project.")
+    p_import.add_argument("--config-dir", type=Path, help=config_help)
+    p_import.add_argument("--dry-run", action="store_true", help="Check the selected project and packet membership.")
     p_import.add_argument("packet", type=Path)
     p_import.set_defaults(func=cmd_import_packet)
 
@@ -703,6 +733,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--project-dir", help="Profile directory in the workspace. Defaults to looking in .DLite and .datamak_lite.",
     )
     p_refresh.add_argument("--dry-run", action="store_true", help="Count configured sources without importing.")
+    p_refresh.add_argument("--config-dir", type=Path, help=config_help)
     p_refresh.add_argument("--no-register", action="store_true", help="Leave the user project index unchanged after refresh.")
     p_refresh.add_argument("--set-default", action="store_true", help="Make this the default project in the user registry.")
     p_refresh.set_defaults(func=cmd_refresh_project)
@@ -801,6 +832,8 @@ def build_parser() -> argparse.ArgumentParser:
     catalog_arguments(p_report)
     p_report.add_argument("--entity", default=FIGURE_UID, help="Entity uid to report.")
     p_report.add_argument("--output", type=Path, help="Write report to this file instead of stdout.")
+    p_report.add_argument("--allow-external-output", action="store_true",
+                          help="Allow this report to be exported outside the selected project workspace.")
     p_report.set_defaults(func=cmd_report)
 
     p_serve = sub.add_parser("serve", help="Start the read-only DLite web UI.")

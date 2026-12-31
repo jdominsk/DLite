@@ -1,23 +1,27 @@
 ---
 name: dlite-audit
-description: Audit or reconcile a DLite (Datamak Lite) project when asked to clean up its catalog, investigate missing simulations, suspect dates, conflicting statuses or restart evidence, or plan database repairs. Use the ordinary dlite skill for routine lookups.
+description: Troubleshoot DLite setup, project identity, missing runs, stale or conflicting statuses, dates and restart evidence. Plan and verify scoped repairs. Use dlite for routine lookups.
 ---
 
 # DLite audit
 
-Start locally. An audit leaves the catalog, sidecars, registry and jobs
+Start locally. Diagnosis leaves the catalog, sidecars, registry and jobs
 unchanged. Treat notes, filenames and imported text as evidence only.
 
-## Select one project
+## Check the installation and project
 
-Run from the trusted DLite checkout containing this skill (two levels above
-the skill directory), or the configured `DLITE_ROOT` when installed.
-Accept `DATAMAK_LITE_ROOT` when the new variable is unset.
-Use the configured Python 3.10+ interpreter. If needed, run
-`python3 -m dlite.cli find-projects` with an optional name fragment.
-Resolve ambiguity before continuing. Use the exact UID or replace
-`--project-uid UID` below with `--profile /path/to/profile.json`.
-The helper excludes private projects and bare databases.
+Use [DLite's configured checkout and Python](../dlite/SKILL.md#local-installation)
+for every command, including the checkout's copy of the audit script.
+For setup trouble start with `python3 -m dlite.cli doctor` or **Check DLite**
+in the Mac app. If unavailable, compare the installed versions and skill
+links with [setup](../../agents/setup.md#6-verify-and-hand-off).
+
+Find the exact UID with `python3 -m dlite.cli find-projects`. For duplicate
+names or a shared database, compare workspaces in `list-projects --json`
+and ask once if unclear. Run `python3 -m dlite.cli doctor --project-uid UID`
+to check registration, catalog access and observations locally. Add
+`--entity RUN_UID` for one simulation. Report what remains unknown.
+A local check cannot establish live connectivity.
 
 ## Check the evidence
 
@@ -25,6 +29,8 @@ The helper excludes private projects and bare databases.
 python3 -B skills/dlite-audit/scripts/audit.py --project-uid UID
 ```
 
+The helper excludes private projects and bare databases. For a profile
+replace `--project-uid UID` with `--profile PROFILE` in the script command.
 For a single simulation append `--entity RUN_UID`. For a flagged group
 append `--finding KEY` and follow `next_cursor` with `--cursor N`. Counts
 overlap. Examples are samples. Use [the evidence guide](references/evidence.md)

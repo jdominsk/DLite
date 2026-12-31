@@ -18,7 +18,7 @@ from .run_evidence import (
 )
 from .simulation_times import simulation_observation
 from .timing_evidence import recovered_checks
-from .user_config import list_registered_projects, private_registration
+from .user_config import list_registered_projects, private_registration, project_folder
 
 
 PAGE_SIZE = 10
@@ -53,9 +53,16 @@ def find_projects(
         if term not in uid.casefold() and term not in name.casefold():
             continue
         if not private_registration(entry):
-            matches.append({"uid": uid, "name": name})
+            matches.append((uid, name, project_folder(entry)))
     end = cursor + 5
-    return {"matches": matches[cursor:end], "total": len(matches), "ambiguous": len(matches) > 1,
+    names = Counter(name.casefold() for _, name, _ in matches)
+    page = []
+    for uid, name, folder in matches[cursor:end]:
+        item = {"uid": uid, "name": name}
+        if folder and names[name.casefold()] > 1:
+            item["folder"] = folder
+        page.append(item)
+    return {"matches": page, "total": len(matches), "ambiguous": len(matches) > 1,
             "next_cursor": end if end < len(matches) else None}
 
 

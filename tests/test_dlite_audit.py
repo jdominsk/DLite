@@ -1,4 +1,5 @@
 """Exercise the distributed audit skill from a disposable research workspace."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -6,9 +7,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from dlite.core.repository import LiteRepository
 from dlite.core.timing_evidence import TimingEvidence, record_timing
+from dlite.menubar.snapshot import local_snapshot
 from tests.benchmarks.catalog import seed_catalog
 
 
@@ -87,6 +90,42 @@ class AuditSkillTests(unittest.TestCase):
         self.profile.write_text(json.dumps({**json.loads(self.profile.read_text()), "visibility": "private"}))
         self.read("--profile", self.profile, reject=True)
         self.read("--project-uid", "beta", reject=True)
+
+    def test_freshness_matches_dashboard_across_retries_and_review(self):
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        checked = now.isoformat().replace("+00:00", "Z")
+        with LiteRepository(self.db) as repo:
+            def running(uid, attempt=1, **fields):
+                repo.upsert_entity(uid=uid, type="simulation", name=uid, status="running", metadata={
+                    "machine": "aurora", "job_id": "123", "attempt_id": attempt, **fields,
+                })
+
+            running("case_00001")
+            running("case_00002")
+            with repo.conn as conn:
+                conn.execute("BEGIN")
+                for uid in ("case_00001", "case_00002"):
+                    record_timing(conn, repo.get_entity(uid),
+                                  TimingEvidence("worker_check", "pool.db", observed_at=checked))
+            # The job and path can stay the same across retries.
+            running("case_00002", attempt=2, remote_status_sync={
+                "local_status": "running", "attempt_id": 1, "observed_at": checked,
+            })
+            running("case_00003", last_status_check=checked)
+            running("case_00004", status_disposition="put_aside", status_review={
+                "status": "running", "current_job_id": "123", "reviewed_at": checked,
+            })
+        before = self.db.read_bytes()
+        with patch.dict(os.environ, HOME=str(self.home), DLITE_HOME=str(self.home), CODEX_HOME=str(self.home)):
+            project = next(p for p in local_snapshot(now, self.home)["projects"] if p["uid"] == "beta")
+        shown = {s["uid"]: s for s in project["simulations"]}
+        self.assertEqual([uid for uid, s in shown.items() if s["stale_activity"]], ["case_00002"])
+        for uid in ("case_00001", "case_00002", "case_00003", "case_00004"):
+            item = self.read("--project-uid", "beta", "--entity", uid)["simulation"]
+            self.assertEqual(item["observed_at"], shown[uid]["details"]["observed_at"])
+            self.assertEqual("stale_activity" in item["flags"], shown[uid]["stale_activity"])
+            self.assertEqual("attempt_conflict" in item["flags"], uid == "case_00002")
+        self.assertEqual(self.db.read_bytes(), before)
 
     def test_file_estimate_and_unreadable_metadata_do_not_establish_finishes(self):
         with LiteRepository(self.db) as repo, repo.conn as conn:

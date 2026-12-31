@@ -1,0 +1,89 @@
+{
+  "schema_version": 2,
+  "root_uid": "dlite_change_desktop_autonomy",
+  "entities": [
+    {
+      "uid": "dlite_component_desktop_workflows",
+      "type": "development_component",
+      "name": "Desktop workflows and shared skills",
+      "status": "active"
+    },
+    {
+      "uid": "dlite_change_desktop_autonomy",
+      "type": "development_change",
+      "name": "Let researchers use DLite without debugging it",
+      "status": "implemented",
+      "description": "Make setup, monitoring, provenance queries and common recovery tasks work with the distributed DLite skills alone. Adapt general DLite procedures from personal guidance and keep solver knowledge, site policy and personal settings separate. Identify gaps on the existing desktop with disposable catalogs and repeat the checks after the next routine update.",
+      "metadata": {
+        "recorded_at": "2026-12-31T02:06:02-05:00",
+        "priority": "high",
+        "code_repository": "https://github.com/jdominsk/DLite",
+        "branch": "flowcept",
+        "base_revision": "c4507c5b156e3cf0ecf02135bfd5adc3164191d9",
+        "follow_up": "Repeat the walkthrough through the app and assistant on the existing desktop after the next routine update. Verify skill loading and preservation of local additions."
+      }
+    },
+    {
+      "uid": "dlite_desktop_workflows_offline_20261231",
+      "type": "development_verification",
+      "name": "Desktop project selection, diagnosis and offline recovery",
+      "status": "success",
+      "description": "All 114 targeted tests passed. The selected project recorded one worker observation after simulated sign-in recovery. Replay recorded no duplicate and the other catalog stayed unchanged. The temporary Developer build passed signature verification and its diagnostic helper matched the CLI. Graphical interaction, live sign-in and post-update skill loading remain unverified.",
+      "metadata": {
+        "recorded_at": "2026-12-31T02:46:46-05:00",
+        "code_repository": "https://github.com/jdominsk/DLite",
+        "branch": "flowcept",
+        "base_revision": "c4507c5b156e3cf0ecf02135bfd5adc3164191d9",
+        "candidate": "Local working tree during development",
+        "execution_context": "Existing macOS desktop with Python 3.14, disposable registries and catalogs, simulated remote responses and an isolated Developer build",
+        "input": "One interrupted run and two same-name projects with matching run identifiers",
+        "tests_passed": 114,
+        "source": [
+          "dlite/core/doctor.py diagnose",
+          "dlite/core/project_read.py resolve_catalog and report_destination",
+          "dlite/core/packet.py import_project_packet",
+          "tests/test_desktop_workflows.py DesktopWorkflows",
+          "tests/test_desktop_recovery.py DesktopRecoveryTests"
+        ]
+      }
+    }
+  ],
+  "relations": [
+    {
+      "source_uid": "dlite_component_desktop_workflows",
+      "relation_type": "member_of",
+      "target_uid": "project_dlite_development",
+      "metadata": {"external_target": true, "target_type": "project"}
+    },
+    {
+      "source_uid": "dlite_change_desktop_autonomy",
+      "relation_type": "member_of",
+      "target_uid": "dlite_component_desktop_workflows"
+    },
+    {
+      "source_uid": "dlite_change_desktop_autonomy",
+      "relation_type": "member_of",
+      "target_uid": "project_dlite_development",
+      "metadata": {"external_target": true, "target_type": "project"}
+    },
+    {
+      "source_uid": "dlite_desktop_workflows_offline_20261231",
+      "relation_type": "member_of",
+      "target_uid": "dlite_change_desktop_autonomy"
+    },
+    {
+      "source_uid": "dlite_desktop_workflows_offline_20261231",
+      "relation_type": "member_of",
+      "target_uid": "project_dlite_development",
+      "metadata": {"external_target": true, "target_type": "project"}
+    }
+  ],
+  "artifacts": [
+    {
+      "entity_uid": "dlite_change_desktop_autonomy",
+      "kind": "design_document",
+      "path": "../../../../docs/design/desktop_autonomy.md",
+      "format": "markdown"
+    }
+  ]
+}

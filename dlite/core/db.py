@@ -11,9 +11,11 @@ DEFAULT_SCHEMA = Path(__file__).resolve().parents[1] / "schema" / "dlite_schema.
 PROJECT_ENTITY_SCHEMA_VERSION = 1
 
 
-def connect(db_path: str | Path) -> sqlite3.Connection:
+def connect(db_path: str | Path, *, existing_only: bool = False) -> sqlite3.Connection:
     """Open a Datamak Lite SQLite database with useful defaults."""
-    conn = sqlite3.connect(Path(db_path))
+    path = Path(db_path)
+    conn = (sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)
+            if existing_only else sqlite3.connect(path))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 5000")

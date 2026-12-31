@@ -120,6 +120,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
     | /usr/bin/tar -C "$contents/Resources" -xf -
 if ! "$demo"; then
     /bin/cp "$source_dir/remote_quota.py" "$source_dir/status_sync.py" "$source_dir/run_review.py" \
+        "$source_dir/doctor.py" \
         "$source_dir/job_tracking.py" "$source_dir/folder_actions.py" "$source_dir/folder_inspection.py" \
         "$source_dir/status_sync_plan.py" "$source_dir/status_sync_apply.py" \
         "$source_dir/status_sync_remote.py" "$source_dir/status_sync_folders.py" \
@@ -153,7 +154,7 @@ if [[ "$role" == user ]]; then
     /bin/cp "$source_dir/app_update.py" "$contents/Resources/app_update.py"
     # An uncommitted prototype has no source revision the updater can compare.
     update_paths=(dlite/menubar dlite/tools/dlite_submit.py dlite/tools/install_recorder.py
-                  dlite/core/job_tracking.py dlite/core/hpc_sites.py)
+                  dlite/core/job_tracking.py dlite/core/hpc_sites.py dlite/core/doctor.py)
     if source_changes=$(/usr/bin/git -C "$repo" status --porcelain --untracked-files=all -- "${update_paths[@]}" 2>/dev/null) &&
        [[ -z "$source_changes" ]] &&
        source_revision=$(/usr/bin/git -C "$repo" log -1 --format=%H -- "${update_paths[@]}" 2>/dev/null) &&

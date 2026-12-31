@@ -11,7 +11,7 @@ the runs that produced them. Your data stays in its existing locations.
 - [`docs/`](docs/) includes the [wiki](docs/wiki/Home.md) and design notes.
 - [`examples/`](examples/) provides sample project profiles and pool packets.
 - [`agents/`](agents/) and [`skills/`](skills/) provide the setup guides and
-  installable DLite skill.
+  installable DLite and DLite Audit skills.
 - [`tests/`](tests/README.md) contains the test suite and runner.
 
 ## Start Here
@@ -39,14 +39,14 @@ workspace path. For a full Mac setup with Codex, this request authorizes
 Personalization and Open at Login.
 
 > Read `AGENTS.md` and `agents/setup.md`. Set up DLite for my
-> research workspace and install or adapt the `$dlite` skill. I authorize adding
+> research workspace and install or adapt `$dlite` and `$dlite-audit`. I authorize adding
 > both DLite rules from section 4 to my personal Codex instructions on this Mac.
 > Keep my existing instructions and reuse any DLite rules already present.
 > Install and open DLite User and enable Open at Login for my macOS account.
 > Verify Personalization, the app and its project list, and login registration.
 > Tell me what still needs my attention.
 
-For a minimal setup, ask for the CLI and skill only. You can request project-only
+For a minimal setup, ask for the CLI and skills only. You can request project-only
 instructions, install the Mac app separately, or authorize either persistent
 setting on its own. For manual setup, see the
 [agent setup guide](agents/setup.md) and the
@@ -351,6 +351,23 @@ cannot confirm current progress or
 availability. See [scope and pagination](docs/ARCHITECTURE.md#compact-agent-reads)
 and the [workflow comparison](tests/benchmarks/README.md#phase-3-results).
 
+#### Checking the desktop setup
+
+Ask the assistant to check DLite for a specific project. On a Mac, open
+**Projects**, select the project and expand **Project details → Check DLite**.
+The CLI also supports a check of one record.
+
+```bash
+python3 -m dlite.cli doctor
+python3 -m dlite.cli doctor --project-uid UID --entity RUN_UID
+```
+
+The first command checks the installation, skill files and local index.
+Add `--project-uid UID` to check the registration, catalog and observation
+times. An `unknown` check identifies a limit on the evidence. For example,
+DLite can see a skill file without knowing whether the assistant loaded it.
+The check leaves data unchanged and never signs in or checks remote files.
+
 #### Auditing a project
 
 For occasional cleanup, point the assistant to
@@ -359,6 +376,14 @@ For example, ask “Audit my project locally. Explain why old simulations look
 recent, check missing pool cases and propose corrections without changing
 anything.” The skill includes a read-only checker that reports counts and
 sample IDs. It keeps live checks and repairs separate.
+
+For an authorized correction, follow the
+[project import guide](skills/dlite/references/maintenance.md#import-into-a-registered-project).
+`import-packet --project-uid UID PACKET --dry-run` checks the destination,
+membership and references. Compare the affected reports with the packet
+before applying it. The preview does not show individual field changes.
+Project reports written with `--output PATH` normally stay in the selected
+workspace. Use `--allow-external-output` only for an intentional export.
 
 #### Optional local usage report
 

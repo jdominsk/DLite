@@ -4,7 +4,7 @@
 
 On macOS 14 or later with Python 3.10 or later and the Xcode Command Line Tools,
 run this from the root of your local DLite clone. Use the
-[setup guide](../../agents/setup.md) to register a project and install the agent skill.
+[setup guide](../../agents/setup.md) to register a project and install the agent skills.
 If DLite User is already running, right-click its **D** and choose **Quit DLite**
 before reinstalling, including when moving from an older checkout bundle.
 
@@ -24,6 +24,19 @@ After rebuilding DLite, use **Restart** beside **Hide** to quit and reopen the s
 - **Projects** lists registered projects. Open one to browse its simulations, figures, analyses, presentations, papers, and other cataloged objects. Expand a simulation to see its files and linked results. Use the open button beside an available figure or document to view it.
 - **Simulations** lists runs across projects, newest first by default. Run and pool rows show the supercomputer when known. Newly finished runs are highlighted in green. Pool members share one collapsed row. When sorted by date, the pool uses the latest activity of its matching runs. Open it to see matching runs on a tinted background. Choose **Warning** to see runs that need review. Use **Projects** and **HPC** to filter by project and supercomputer. In either list, check several entries, choose **Only** for one, or choose **All** to clear that filter. **Advanced** filters by code or an inclusive range of simulation activity dates. **Mark seen** clears the completion highlights and green menu bar icon.
 - **Storage** shows quota, remote run, and archive records by machine. Click **Filesystem** or **Archives** to expand the relevant records.
+
+### Check DLite
+
+In **Projects**, choose a registered project and expand **Project details**.
+Select **Check DLite** to check the local installation, skill files,
+registration, catalog and recorded observation times. **Copy report**
+copies the findings and suggested actions without paths, project IDs or
+account details. It sends nothing.
+
+The check makes no remote requests. If the previous status check requested
+sign-in, use **Connect** and retry that status check. The CLI
+[`doctor` command](../../README.md#checking-the-desktop-setup) uses the same
+local checks and can focus on one simulation.
 
 ### Scheduler jobs in Simulations
 

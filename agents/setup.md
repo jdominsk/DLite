@@ -1,7 +1,7 @@
 # Set up DLite with an AI assistant
 
 This guide is for Codex, Claude Code, and other assistants helping a new user
-adopt DLite. Set up the local CLI and skill in the requested scope. Offer
+adopt DLite. Set up the local CLI and skills in the requested scope. Offer
 persistent instructions and, for a Mac app installation, Open at Login. Apply
 and verify the choices the user authorizes.
 
@@ -15,8 +15,9 @@ Read this checkout's `AGENTS.md`, [Lite overview](../docs/lite_overview.md), and
 checkout and the user's research workspace.
 
 Inspect the active skill roots and instructions before installing anything.
-Reuse the existing `dlite` skill, including a symlink to a user-maintained
-repository. Preserve local guidance and keep retired skills disabled.
+Reuse active `dlite` and `dlite-audit` skills, including symlinks to
+user-maintained repositories. Preserve local guidance and keep retired
+skills disabled.
 
 For an existing installation, use `DLITE_ROOT` and `DLITE_PYTHON` first,
 then their legacy equivalents `DATAMAK_LITE_ROOT` and `DATAMAK_PYTHON`.
@@ -30,7 +31,7 @@ Choose Python 3.10 or later and run this from the checkout:
 python3 -m dlite.cli --help
 ```
 
-Use the actual interpreter path in the installed skill. The local CLI and
+Use the actual interpreter path in the installed skills. The local CLI and
 read-only GUI use the Python standard library. Local setup requires neither
 HPC access nor scheduler tests. Install additional dependencies only for
 features the user requests. Run commands from the checkout without changing
@@ -87,39 +88,41 @@ Reuse the existing profile for later refreshes. For existing projects, inspect
 the configured sources before refreshing, especially remote sources. Avoid
 broad filesystem scans or raw simulation-data imports as an installation step.
 
-## 3. Create or adapt the reusable skill
+## 3. Connect the shared skills
 
-Install `skills/dlite/SKILL.md` and the adjacent `references/` directory
-together. When updating an existing skill, merge the changes and preserve
-local guidance in both the entry file and its references. Use the location
-supported by the user's assistant.
+For a DLite setup, connect [dlite](../skills/dlite/SKILL.md) for routine
+work and [dlite-audit](../skills/dlite-audit/SKILL.md) for troubleshooting.
+Respect narrower requests. Use one active location per skill.
 
-For users preparing HPC jobs, keep the [job registration instructions](../skills/dlite/references/pools.md)
-and verify the configured checkout supports `prepare-job --batch-script`.
-The Mac updater leaves the assistant's checkout and skill files alone.
-
-| Assistant | Project skill | Personal skill |
+| Assistant | Project skill root | Personal skill root |
 | --- | --- | --- |
-| Codex | `.agents/skills/dlite/SKILL.md` | `~/.agents/skills/dlite/SKILL.md` |
-| Claude Code | `.claude/skills/dlite/SKILL.md` | `~/.claude/skills/dlite/SKILL.md` |
+| Codex | `.agents/skills` | `~/.agents/skills` |
+| Claude Code | `.claude/skills` | `~/.claude/skills` |
 
-For a project skill, use the research workspace where the assistant will run.
-Honor the user's chosen scope and configured skill roots. For example, if
-Codex already loads `~/.codex/skills/dlite`, update that installation in
-place. Avoid creating a second copy under `~/.agents/skills`. For another
-assistant or version, check its supported convention. Install in one scope
-by default.
+Use the user's configured root first, including an existing Codex
+installation under `$CODEX_HOME/skills`. For project scope, use the research
+workspace. For another assistant, check its supported convention.
 
-Replace **Local installation** with the verified checkout, Python path
-and CLI invocation. Keep the relative links to the references intact and
-verify both resolve from the installed skill. The maintenance reference
-points to the checkout's packet and figure guides. Use the user index for
-discovery. Avoid embedding a permanent target project in the skill. Preserve
-an existing registry default unless the user requests a change (the first
-registered project becomes the default automatically). Preserve the skill's
-normal automatic discovery.
-If the assistant has no skill mechanism, propose the same concise workflow
-in its supported project instructions instead.
+1. For each new skill, create `NAME/SKILL.md` in the active root. Use its
+   checkout entry's name and description in the front matter. Point the
+   body to the shared instructions as shown below. Substitute the verified
+   lookup settings and actual skill name. Keep local additions separate.
+
+   > Read `CHECKOUT/skills/NAME/SKILL.md` first. Resolve its links from the
+   > checkout files that contain them. Use `PYTHON -m dlite.cli` from
+   > `CHECKOUT`. Run any requested audit there. Load only relevant guides.
+
+2. For existing skills, retain the original links, settings, local text
+   and references. Reuse equivalent instructions. When an update is
+   authorized, merge only missing guidance and preserve local overrides.
+   Flag conflicting versions or broken links before changing them.
+3. Verify that both entries reach the intended checkout. Keep the audit
+   script there with its DLite modules. Discover projects through the index
+   and preserve the registry default. If the assistant lacks skills, offer
+   the two checkout references in its supported instructions instead.
+
+For users preparing HPC jobs, verify the checkout supports
+`prepare-job --batch-script` as described in [job registration](../skills/dlite/references/pools.md).
 
 ## 4. Configure persistent instructions
 
@@ -194,14 +197,23 @@ explain that the app opens when they sign in, including after a Mac restart.
 
 ## 6. Verify and hand off
 
-Use the smallest local check: list the registered project, resolve its
-database, and inspect one existing entity report if available. Report an
-empty new project as ready for its first records; do not insert demo data
-into a research database. Confirm that the assistant discovers the installed
-skill, or explain how to reload its skill list. No simulation or scheduler
-job is needed.
+Run these small local checks during setup and after a requested update.
+The Mac updater leaves the assistant's checkout and skill files alone.
 
-Tell the user the checkout, interpreter, skill location, project profile and
+1. Run `python3 -m dlite.cli doctor` using the selected interpreter. For a
+   registered project, add `--project-uid PROJECT_UID`, resolve its database,
+   and inspect one existing entity report if available. When the Mac app
+   is installed, compare **Check DLite** and its project list with the CLI.
+   An empty project is ready for its first records. Leave it empty.
+2. Verify the assistant discovers both requested entries and can open the shared
+   guides. File detection alone cannot verify loading. Check the audit
+   helper with `python3 -B skills/dlite-audit/scripts/audit.py --help`.
+   Confirm local instructions and links survived any update.
+3. Report any difference in available actions, skills or project selection
+   and the smallest next step, such as reloading the assistant's skill list.
+   No live connection, job or research data change is needed.
+
+Tell the user the checkout, interpreter, skill locations, project profile and
 database. Include an outcome for each relevant setup choice.
 
 - **Persistent instructions** — state the chosen scope and effective file.

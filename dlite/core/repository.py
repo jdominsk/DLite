@@ -17,11 +17,11 @@ def _json(data: dict[str, Any] | None) -> str:
 class LiteRepository:
     """Small repository wrapper around the code-agnostic Datamak Lite schema."""
 
-    def __init__(self, db_path: str | Path):
+    def __init__(self, db_path: str | Path, *, existing_only: bool = False):
         self.db_path = Path(db_path)
-        if not self.db_path.exists():
+        if not existing_only and not self.db_path.exists():
             init_db(self.db_path)
-        self.conn = connect(self.db_path)
+        self.conn = connect(self.db_path, existing_only=existing_only)
 
     def close(self) -> None:
         self.conn.close()

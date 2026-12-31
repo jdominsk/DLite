@@ -16,18 +16,47 @@ in the relevant sidecar and import them when project maintenance is authorized.
 Preserve identifiers and existing relations. Ask before an ambiguous update.
 Report unresolved gaps explicitly and leave uncertain fields unset.
 
-Use the maintained CLI for production writes. Verify the packet belongs to
-the selected project and confirm the database path before importing.
+## Import into a registered project
+
+1. Run `resolve-project PROJECT_UID --json`. Check the exact UID, workspace,
+   resolved profile and database against the intended destination. Repeat
+   after any switch. A bare database includes all projects in that file.
+2. In a shared catalog, verify direct `member_of` relations to each project.
+   Pool membership alone cannot establish case ownership. Check gaps with
+   `project-coverage --project-uid PROJECT_UID --json`. For an existing
+   target outside a packet, verify its UID in the destination before setting
+   `metadata.external_target = true` on the relation. Reference the project
+   itself this way. Scoped imports may update only this project's exclusive
+   members or add new direct members. Reference shared or foreign targets
+   for lineage without editing them. Attach notes to packet entities or
+   relations. Leave database relation IDs out of the packet.
+3. Read the scoped `report` for each affected existing UID. Compare evidence,
+   revisions and decisions with the incoming packet, especially after a branch
+   change. Resolve conflicting history before importing. Preserve negative
+   results. Resolve any shared or legacy membership gaps before proceeding.
+   If a catalog-wide upgrade is needed, leave it for a separately authorized
+   operation. Never switch to a bare database import to bypass a scope error.
+4. For an authorized collection, start with one representative packet.
+   Validate it and preview the project and packet targets. The preview
+   does not compare all fields. Import it and inspect the resulting report
+   before continuing. Verify evidence and membership after each batch.
 
 ```bash
-python3 -m dlite.cli validate-packet /path/to/datamak_lite.json
-python3 -m dlite.cli import-packet /path/to/project.sqlite /path/to/datamak_lite.json
+python3 -m dlite.cli validate-packet PACKET
+python3 -m dlite.cli import-packet --project-uid PROJECT_UID PACKET --dry-run
+python3 -m dlite.cli import-packet --project-uid PROJECT_UID PACKET
 python3 -m dlite.cli report --project-uid PROJECT_UID --entity ROOT_UID
 ```
 
+Prefer report output on screen. For a requested export, verify the physical
+destination before using `--output PATH`. Show the destination and use
+`--allow-external-output` only for an authorized export outside the workspace.
+
 Use `refresh-project PROFILE` for an established profile workflow after
-checking its sources. Use `sync-packet` for an authorized small remote sidecar
-transfer. Report the packet path, the database updated, and remaining uncertainty.
+checking its sources. A dry run counts sources. If any could replay stale
+records, import only the verified packet. `sync-packet` copies a small
+remote sidecar and imports it database-wide. Use it only when authorized
+for that scope. Report the packet path, database updated and remaining uncertainty.
 If write access or authorization is unavailable, provide the update to apply
 instead of claiming it was recorded.
 

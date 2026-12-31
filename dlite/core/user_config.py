@@ -132,6 +132,7 @@ def locate_project_profile(path: Path, *, project_dir: str | None = None) -> Pat
 
 def read_profile_identity(profile_file: Path) -> tuple[dict[str, Any], Path]:
     """Read the project and database from the same version of a profile."""
+    profile_file = profile_file.expanduser().resolve()
     profile = _load_profile(profile_file)
     _required_string(profile, "project_uid", profile_file)
     database = _required_string(profile, "database", profile_file)
@@ -164,7 +165,7 @@ def register_project_profile(
         "project_type": str(profile.get("project_type") or ""),
         "profile": str(profile_file),
         "database": str(database),
-        "workspace": str(_resolve_workspace(profile_file, workspace)),
+        "workspace": str(project_workspace(profile_file, workspace)),
         "overview": str(profile.get("overview") or ""),
         "local_only": bool(profile.get("local_only", False)),
         "packet_roots": [
@@ -190,6 +191,16 @@ def register_project_profile(
         index["default_project_uid"] = project_uid
     save_user_index(index, config_dir)
     return entry
+
+
+def project_folder(entry: dict[str, Any]) -> str:
+    """Give a short local label for disambiguation without exposing a full path."""
+    workspace, profile = entry.get("workspace"), entry.get("profile")
+    if isinstance(workspace, str) and workspace:
+        return Path(workspace).name
+    if isinstance(profile, str) and profile:
+        return Path(profile).parent.name
+    return ""
 
 
 def resolve_registered_project(
@@ -222,8 +233,9 @@ def resolve_registered_project(
     if len(exact) == 1:
         return dict(exact[0])
     if len(exact) > 1:
-        matches = ", ".join(str(item.get("uid")) for item in exact)
-        raise ValueError(f"Project selector {key!r} is ambiguous: {matches}")
+        matches = ", ".join(f"{item.get('uid')} ({folder})" if (folder := project_folder(item))
+                            else str(item.get("uid")) for item in exact)
+        raise ValueError(f"Project selector {key!r} is ambiguous: {matches}. Choose the exact project UID.")
     raise ValueError(f"Project selector {key!r} was not found in {user_index_path(config_dir)}")
 
 
@@ -283,7 +295,7 @@ def _resolve_profile_path(path: str, base_dir: Path) -> Path:
     return (base_dir / expanded).resolve()
 
 
-def _resolve_workspace(profile_file: Path, workspace: str | Path | None) -> Path:
+def project_workspace(profile_file: Path, workspace: str | Path | None = None) -> Path:
     if workspace is not None:
         return Path(workspace).expanduser().resolve()
     for parent in profile_file.parents:

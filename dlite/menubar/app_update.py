@@ -21,7 +21,7 @@ import time
 SOURCE = Path("dlite/menubar")
 # Keep in sync with the User bundle revision in launch.sh.
 UPDATE_PATHS = (str(SOURCE), "dlite/tools/dlite_submit.py", "dlite/tools/install_recorder.py",
-                "dlite/core/job_tracking.py", "dlite/core/hpc_sites.py")
+                "dlite/core/job_tracking.py", "dlite/core/hpc_sites.py", "dlite/core/doctor.py")
 REVISION = "DatamakSourceRevision"
 UPDATE_CHECKOUT = "DLiteUpdateCheckout"
 GIT = "/usr/bin/git"

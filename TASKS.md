@@ -1,6 +1,6 @@
 # DLite Task Backlog
 
-Last updated: 2026-12-29
+Last updated: 2026-12-31
 
 This file is the prioritized engineering backlog and working upgrade log for the repository.
 
@@ -12,6 +12,33 @@ This file is the prioritized engineering backlog and working upgrade log for the
 - For each upgrade, capture the motivation, likely files, workflow/status contracts touched, and validation plan.
 
 ## Upgrade Intake Log
+
+- [ ] **Priority · Let researchers use DLite without debugging it.**
+  Recorded 2026-12-31 (`dlite_change_desktop_autonomy`). A researcher
+  using only the distributed skills should be able to set up DLite, find
+  the right project, monitor work, trace files and recover from common
+  problems without reading source code or editing a database.
+  Adapt only DLite procedures from personal guidance. Keep solver
+  expertise, scientific interpretation, site policies and local settings
+  outside the shared skills.
+
+  **Implemented locally on 2026-12-31.** The shared skills and
+  [setup guide](agents/setup.md) now cover both routine use and audits.
+  Project selection, report destinations and scoped packet imports check
+  the intended project. The CLI `doctor` and Mac **Check DLite** use the
+  same local diagnostics. Job submission stays with the operator.
+
+  **Verification on `flowcept`.** All 114 targeted tests passed, including the
+  [desktop trials](docs/design/desktop_autonomy.md#results-on-the-existing-desktop).
+  A temporary Developer build passed signature verification and the bundled
+  diagnostic matched the CLI. A one-run `project-summary` response (363 bytes)
+  plus the shared skill (2,758 bytes) cost about 892 input tokens using
+  the local 3.5 bytes per token estimate, down from 914. The CLI path adds
+  no DLite tool definitions. This excludes assistant host instructions.
+
+  **Remaining.** Repeat the trial through the app and assistant after the
+  next routine update. Check task completion and preservation of local
+  guidance on the existing desktop. A fresh installation is outside this trial.
 
 - [x] **Scope pool and attempt reads to the selected catalog rows.**
   The [offline SQLite comparison](tests/benchmarks/README.md#sqlite-query-and-index-comparison)

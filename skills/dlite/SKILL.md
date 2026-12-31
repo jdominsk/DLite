@@ -7,47 +7,46 @@ description: Use DLite first for project discovery, HPC job and pool preparation
 
 ## Local installation
 
-Use `DLITE_ROOT` for the checkout and `DLITE_PYTHON` for the interpreter.
-When unset, accept `DATAMAK_LITE_ROOT` and `DATAMAK_PYTHON` during migration.
-Read installation preferences from `~/.config/dlite/lite.json`, falling back
-to `~/.config/datamak/lite.json` only if the new file is absent. Use its
-`checkout` and `python` for settings the environment leaves unspecified.
+Use `DLITE_ROOT` and `DLITE_PYTHON`, then legacy `DATAMAK_LITE_ROOT` and
+`DATAMAK_PYTHON`. Fill gaps from `checkout` and `python` in
+`~/.config/dlite/lite.json` (or `~/.config/datamak/lite.json` if absent).
+Use the selected Python to run `-m dlite.cli` from the checkout. Default
+to `python3` and this checkout, two levels above the skill directory.
+Let the CLI discover the registry.
 
-Otherwise run `python3 -m dlite.cli` from the checkout two levels above
-this source file. Record verified paths at installation. Let the CLI resolve
-`DLITE_HOME` and discover existing registries.
-
-## Catalog reads
+## Read the catalog
 
 Compact reads exclude private projects and bare databases.
-For recent activity across projects, use `recent-runs [--machine SITE]
-[--code CODE] [--state STATUS] [--group-by pool]`. Check `unavailable`.
-Filters rank matching cases by execution activity. Counts cover whole visible pools.
-
-For one project, use `find-projects [fragment]` if the UID is unknown.
-Ask on ambiguity. Pass `--project-uid UID` (exact) or a profile path.
+Use `find-projects [fragment]` for discovery. For a shared database,
+match `list-projects --json` entries by database and workspace. If still
+ambiguous, show distinguishing folders and ask once. Keep the exact
+`--project-uid UID` or profile path on every single-project read.
 
 - `project-summary` counts simulations and stale activity.
-- `find-runs [--pool-uid POOL] [--state STATUS]` filters by recorded status.
-- `entity-evidence --entity UID --topic TOPIC` accepts failure, archive,
-  files, lineage or restart (job, stale flag and saved step).
+- `find-runs [--pool-uid POOL] [--state STATUS]` filters recorded labels.
+- `entity-evidence --entity RUN --topic restart` gives job, attempt, last
+  check, checkpoint path and saved step. Use `files` for inputs, `lineage`
+  for linked UIDs, `archive` for coverage and `failure` for log paths.
 
-Pass `next_cursor` as `--cursor N` for another page. For gaps use scoped
-`project-coverage` or `report --entity UID`.
+For cross-project activity use `recent-runs [--machine SITE] [--code CODE]
+[--state STATUS] [--group-by pool]`. Check `unavailable`. Matching cases
+rank pools while counts cover all visible members. Page with `--cursor`
+and the returned `next_cursor`.
 
-Keep status requests read-only. Flag stale or missing evidence. Paths alone
-cannot confirm availability. Distinguish scientific status, catalog, current
-worker attempt and scheduler. Verify progress beyond restart from saved steps
-or time. Check only necessary files and respect transfer limits.
+Keep status checks read-only. Flag missing or stale evidence. Distinguish
+planned paths, recorded paths and verified files. Check only necessary
+files within transfer limits. Compare [attempts and checkpoints](references/pools.md#read-a-live-pool)
+before reporting progress. Keep scientific judgments separate.
+For gaps, check scoped `project-coverage` or `report --entity UID`.
+For conflicts or recovery, use [dlite-audit](../dlite-audit/SKILL.md)
+and `doctor [--project-uid UID]`.
 
-For new checkpointable pools and operator requests to switch one worker,
-follow [individual handoffs](references/pools.md#prepare-workers-for-individual-handoffs).
+## Other tasks
 
-For PBS or Slurm preparations, follow [job registration](references/pools.md#register-a-prepared-job).
-Register the target in the project and site databases as part of preparation.
-For new batches, stage `./submit.sh` with `prepare-job --batch-script` and
-leave submission to the human operator.
-
-For authorized updates or figures read [maintenance](references/maintenance.md).
-Preserve IDs and relations. Setup and maintenance never authorize job changes
-or launches. For papers or PDFs read [literature](references/literature.md).
+- For authorized imports, figures or code changes use [maintenance](references/maintenance.md).
+- For checkpointable pools or worker switches use
+  [individual handoffs](references/pools.md#prepare-workers-for-individual-handoffs).
+  [Register prepared jobs](references/pools.md#register-a-prepared-job)
+  in project and site catalogs. Stage `./submit.sh` for new batches with
+  `prepare-job --batch-script`. Only the operator submits.
+- For papers and PDFs use [literature](references/literature.md).

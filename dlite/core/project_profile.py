@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -11,7 +10,7 @@ from dlite.adapters.folder_inventory import import_folder_inventory, read_invent
 
 from .db import init_db
 from .packet import import_packet
-from .project_metadata import normalize_project_fields
+from .project_read import CatalogSource, resolve_catalog
 from .repository import LiteRepository
 from .sync import PacketSyncError, PacketValidationError, sync_and_import_packet
 
@@ -21,7 +20,7 @@ PROFILE_SCHEMA_VERSION = 1
 
 @dataclass
 class RefreshSummary:
-    database: Path
+    source: CatalogSource
     packets: int = 0
     remote_packets: int = 0
     registries: int = 0
@@ -32,23 +31,29 @@ class RefreshSummary:
     imported_roots: list[str] = field(default_factory=list)
 
     @property
+    def database(self) -> Path:
+        return self.source.database
+
+    @property
     def ok(self) -> bool:
         return not self.errors
 
 
-def refresh_project(profile_path: str | Path, *, dry_run: bool = False) -> RefreshSummary:
-    profile_file = Path(profile_path).expanduser()
-    profile = _load_profile(profile_file)
-    base_dir = profile_file.parent
+def refresh_project(
+    profile_path: str | Path, *, dry_run: bool = False, config_dir: Path | None = None,
+) -> RefreshSummary:
+    source = resolve_catalog(profile_path, config_dir=config_dir, profile_only=True)
+    profile = source.profile
+    base_dir = source.profile_path.parent
 
     version = profile.get("schema_version")
     if version != PROFILE_SCHEMA_VERSION:
         raise ValueError(f"Unsupported profile schema_version={version!r}; expected {PROFILE_SCHEMA_VERSION}")
 
-    project_uid = _required(profile, "project_uid")
+    project_uid = source.project_uid
     project_name = str(profile.get("project_name") or project_uid)
-    db_path = _resolve_path(_required(profile, "database"), base_dir)
-    summary = RefreshSummary(database=db_path)
+    db_path = source.database
+    summary = RefreshSummary(source=source)
 
     if dry_run:
         _collect_dry_run_summary(profile, base_dir, summary)
@@ -146,18 +151,6 @@ def format_refresh_summary(summary: RefreshSummary, *, dry_run: bool = False) ->
     return "\n".join(lines) + "\n"
 
 
-def _load_profile(profile_path: Path) -> dict[str, Any]:
-    try:
-        data = json.loads(profile_path.read_text())
-    except FileNotFoundError as exc:
-        raise ValueError(f"Project profile does not exist: {profile_path}") from exc
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"Invalid project profile JSON: {exc}") from exc
-    if not isinstance(data, dict):
-        raise ValueError("Project profile root must be a JSON object")
-    return normalize_project_fields(data)
-
-
 def _collect_dry_run_summary(profile: dict[str, Any], base_dir: Path, summary: RefreshSummary) -> None:
     summary.registries = len(_path_list(profile, "registries", base_dir))
     summary.packets = len(_discover_local_packets(profile, base_dir))
@@ -203,10 +196,3 @@ def _resolve_path(path: str, base_dir: Path) -> Path:
     if expanded.is_absolute():
         return expanded
     return (base_dir / expanded).resolve()
-
-
-def _required(profile: dict[str, Any], key: str) -> str:
-    value = profile.get(key)
-    if not isinstance(value, str) or not value:
-        raise ValueError(f"Project profile must define string field {key!r}")
-    return value

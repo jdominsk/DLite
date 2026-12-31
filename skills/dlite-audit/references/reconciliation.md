@@ -1,58 +1,72 @@
 # Verification and scoped repairs
 
-## Live checks
+## Start locally
 
-When the request covers a project-wide live check, DLite can read remote
-metadata and return a local preview. Use only the applicable source.
+Use `python3 -m dlite.cli doctor --project-uid UID` for the registered
+project. For a missing record, check membership and the original sidecar
+with [the evidence guide](evidence.md). For an old observation, identify
+the affected run and last matching check. Neither finding establishes
+that a job stopped or a login expired.
 
-```bash
+## Preview an authorized live check
+
+Check the exact project, database, site and run UIDs. Recheck after a
+switch. For selected runs, use the registered database from
+`python3 -m dlite.cli resolve-project UID --field database` and the
+recorded machine ID. Supply the selection on standard input yourself.
+
+```sh
+python3 -m dlite.menubar.status_sync preview --project-uid UID --source selection
+```
+
+```json
+{"database_path":"ABSOLUTE_DATABASE_PATH","machine":"SITE","run_uids":["RUN_UID"]}
+```
+
+The preview reads remote metadata. The site summary can also include
+project registration checks and cached observations for other cases.
+Report the selected UIDs separately. This summary has no apply payload.
+Avoid `refresh-selection` for a limited repair because it can also import
+other observations. The app's refresh actions, `poll`, `sync` and
+`reconcile` can write data.
+
+Only for a requested project-wide check, use the applicable supported
+source. For example, this checks the default worker database source.
+
+```sh
 python3 -m dlite.menubar.status_sync check --project-uid UID --source database
 ```
 
-`database` reads registered Perlmutter worker pools across solvers.
-`folders` checks eligible Perlmutter directories, logs and Slurm evidence.
-`polaris` checks recorded PBS job IDs. These commands cover the project.
-For a narrower request, select the requested cases from the resolved plan
-before calling the reader. Keep the full project's ambiguity checks. If the
-scope cannot be isolated, report that limitation.
-
-Check the returned state, skipped counts, unreadable pools and unverified
-worker activity. A worker claim alone cannot verify a running job. Do not
-infer individual outcomes from an allocation's exit. Summarize locally and
-keep full previews out of the conversation. The app's status buttons,
-`refresh` and `poll` can **write** observations.
+Inspect the returned state, skipped counts, unreadable pools and unverified
+worker activity. On `connect_required`, ask the user to sign in through
+their usual connection and repeat the same preview. Never request a
+credential. For `unavailable`, report the missing evidence and the message.
+A claim alone cannot establish progress. Keep full previews local.
 
 For a prepared case whose finish predates a catalog edit, DLite needs a
 saved worker end and a later fresh check agreeing on pool, case, run path,
 attempt, job identity and finish, with a dated start and exit code zero.
 Both checks must follow the edit. Leave cases blocked by a retry, review,
-checkpoint, ambiguity or insufficient evidence unresolved. Never change
-timestamps to make a preview pass.
+checkpoint, ambiguity or insufficient evidence unresolved.
 
-## Corrections
+## Apply only an authorized correction
 
-1. Identify the exact project, database, shared impact, approved UIDs and
-   changes. Separate local catalog fixes from sidecar, registry and remote
-   changes. If the request covers only diagnosis, stop after the proposal.
-   Follow local backup instructions. For a shared bulk repair, offer a
-   timestamped SQLite online backup if one has not already been agreed.
-   Verify an authorized backup before proceeding.
-2. For verified statuses, use DLite's preview and apply workflow. Inspect
-   every `preview.records` UID, including unchanged labels that would save a
-   new observation. Retain only approved records with their original evidence
-   and row versions. Pass the scoped preview JSON on standard input to
+1. Confirm the affected UIDs, shared impact and intended changes. Stop after
+   the proposal for a diagnostic request. Never widen a check to get a repair.
+2. If `check` returned a `preview`, inspect every `preview.records` UID,
+   including unchanged labels that would save observations. Retain only
+   approved records, preserving their original evidence and row versions.
+   Pass that scoped preview on standard input to
    `python3 -m dlite.menubar.status_sync apply --project-uid UID --source database`
-   using the preview's source. Recheck skipped rows before any retry.
-3. For dates alone, use the checkout's `dlite.core.timing_evidence` helper
-   with a scoped, current row and verified source in a transaction. Keep
-   estimates labeled. A timing event should leave the operational row intact.
-   For missing provenance, follow `agents/maintenance_protocol.md`. Confirm
-   ownership and current evidence, validate the targeted packet with
-   `python3 -m dlite.cli validate-packet PACKET` and review its full impact
-   before an authorized import. A project refresh dry run counts sources
-   only. Avoid replaying stale packets or editing production SQL by hand.
-4. Re-run the same audit. Compare IDs, statuses, dates, attempt history,
-   checkpoint fields, scientific assessments and relations with the baseline.
-   Verify only intended records changed and report the actual counts,
-   remaining gaps and any backup location. No simulation launch, file
-   cleanup, job change or scientific reclassification is part of an audit.
+   using the original source. Recheck skipped rows before retrying.
+3. For missing provenance, follow the [packet import guide](../../dlite/references/maintenance.md#import-into-a-registered-project).
+   Avoid hand edits to SQL or dates, replaying stale packets and broad refreshes.
+4. Re-run the same audit. Compare UIDs, statuses, dates, attempt history,
+   checkpoint fields and relations against the baseline. Report records
+   saved separately from labels changed. Leave jobs and scientific judgments
+   untouched.
+
+If no supported correction fits the authorized scope, leave the data intact.
+Offer a short report with aliases for projects, sites and runs, the check,
+observed time, discrepancy, unknowns and next step. Omit personal details,
+absolute paths, credentials and raw logs. Let the user review it before sharing.

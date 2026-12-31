@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from dlite.core.hpc_sites import SITES, STATUS_MACHINES, login_host, site_id
+from dlite.core.user_config import read_profile_identity
 from dlite.core.repository import LiteRepository
 from dlite.core.project_metadata import STATUS_SYNC_OBSERVATION, normalize_project_fields
 from dlite.core.run_evidence import current_job_id, run_presentation
@@ -117,6 +118,13 @@ def registered_project(project_uid: str, config_dir: Path | None) -> tuple[dict[
     if not database.is_absolute() and isinstance(profile, str) and profile:
         database = Path(profile).expanduser().parent / database
     database = database.resolve()
+    if profile:
+        # Match the dashboard's registration check, including legacy relative database paths.
+        if not isinstance(profile, str):
+            raise ValueError('The selected project profile is invalid.')
+        identity, catalog = read_profile_identity(Path(profile))
+        if identity['project_uid'] != project_uid or catalog != database:
+            raise ValueError('The selected project registration changed. Reload the catalog.')
     if not database.is_file():
         raise ValueError('The selected project database is unavailable.')
     return entry, database

@@ -127,6 +127,112 @@ class ProjectReadTests(unittest.TestCase):
             self.cli("report", "--project-uid", "beta", "--entity", "chart", "--output", path, error=True)
             self.assertEqual(path.read_bytes(), before)
 
+    def test_linked_profile_uses_physical_sources_and_preserves_registered_workspace(self):
+        workspace = self.root / "A space"
+        folder = workspace / "config"
+        folder.mkdir(parents=True)
+        profile = folder / "local.json"
+        profile.write_text(json.dumps({
+            "schema_version": 1, "project_uid": "local", "database": "local.sqlite",
+            "folder_inventories": ["inventory.txt"],
+        }))
+        (folder / "inventory.txt").write_text(str(workspace / "entry") + "\n")
+        self.cli("register-project", profile, "--workspace", workspace)
+        link = self.root / "alpha" / "link.json"
+        link.symlink_to(profile)
+        database = resolve_catalog(link).database
+        self.assertEqual(database, folder / "local.sqlite")
+        before = self.db.read_bytes()
+        self.assertIn(str(database), self.cli("refresh-project", link, "--dry-run"))
+        self.assertFalse(database.exists())
+        self.assertIn(str(database), self.cli("refresh-project", link))
+        self.assertTrue(database.is_file())
+        self.assertFalse((link.parent / "local.sqlite").exists())
+        self.assertEqual(self.cli("list", link), self.cli("list", "--project-uid", "local"))
+        self.assertEqual(self.cli("resolve-project", "local", "--field", "workspace").strip(), str(workspace))
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_profile_drift_stops_refresh_and_preparation_before_writes(self):
+        original = json.loads(self.profile.read_text())
+        registered = load_user_index()
+        with LiteRepository(self.db) as repo:
+            repo.upsert_entity(uid="scan", type="pool", name="Scan", path="/grand/scan",
+                               metadata={"machine": "polaris"})
+        before = self.db.read_bytes()
+        prepare = ("prepare-job", "--project-uid", "beta", "--pool-uid", "scan")
+        preview = json.loads(self.cli(*prepare, "--dry-run"))
+        self.assertEqual((preview["project_uid"], preview["database"]), ("beta", str(self.db)))
+        with (patch.dict(os.environ, DLITE_HOME=str(self.root / "empty")),
+              patch("dlite.core.job_preparation.prepare_job", side_effect=AssertionError("prepared stale project")),
+              patch("dlite.core.project_profile.init_db", side_effect=AssertionError("opened wrong database"))):
+            for drift in ({"database": "moved.sqlite"}, {"project_uid": "moved"}):
+                self.profile.write_text(json.dumps({**original, **drift}))
+                for options in ([], ["--dry-run"]):
+                    extra = ["--config-dir", self.root, *options]
+                    self.cli("refresh-project", self.profile, *extra, error=True)
+                    self.cli(*prepare, *extra, error=True)
+        self.assertEqual(load_user_index(), registered)
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertFalse((self.profile.parent / "moved.sqlite").exists())
+
+    def test_same_name_candidates_include_only_folder_labels(self):
+        index = load_user_index()
+        for project, folder in zip(index["projects"], ("First scan", "Replay")):
+            project.update(name="Twin", workspace=str(self.root / folder))
+        save_user_index(index)
+        result = json.loads(self.cli("find-projects", "Twin"))
+        self.assertTrue(result["ambiguous"])
+        self.assertEqual([m["folder"] for m in result["matches"]], ["First scan", "Replay"])
+        self.assertNotIn(str(self.root), str(result))
+        message = self.cli("resolve-project", "Twin", error=True)
+        self.assertIn("alpha (First scan)", message)
+        self.assertIn("beta (Replay)", message)
+
+    def test_scoped_report_checks_physical_destination_and_explicit_export(self):
+        local, other = self.profile.parent, self.root / "alpha"
+        link = local / "shortcut"
+        link.symlink_to(other, target_is_directory=True)
+        args = ("report", "--project-uid", "beta", "--entity", "chart")
+        contents = self.cli(*args)
+        before = self.db.read_bytes()
+        self.cli(*args, "--output", local / "summary.md")
+        self.assertEqual((local / "summary.md").read_text(), contents)
+        for parent in (other, link, self.root / "outside"):
+            dest = parent / "reports" / "chart.md"
+            self.assertIn("--allow-external-output", self.cli(*args, "--output", dest, error=True))
+            self.assertFalse(dest.parent.exists())
+        for protected in (other / "profile.json", self.profile, self.db, self.root / "projects.json"):
+            self.cli(*args, "--output", protected, "--allow-external-output", error=True)
+        (other / "existing.md").write_text("original")
+        (local / "alias.md").hardlink_to(other / "existing.md")
+        self.cli(*args, "--output", local / "alias.md", error=True)
+        self.assertEqual((other / "existing.md").read_text(), "original")
+        exported = self.cli(*args, "--output", link / "export.md", "--allow-external-output")
+        self.assertIn(str(other / "export.md"), exported)
+        self.assertEqual((other / "export.md").read_text(), contents)
+        self.cli("report", self.db, "--entity", "control", "--output", self.root / "all.md")
+        self.assertIn("entire database", (self.root / "all.md").read_text())
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_report_stops_on_nested_workspace_or_changed_registration(self):
+        index = load_user_index()
+        nested = self.profile.parent / "foreign"
+        index["projects"][0]["workspace"] = str(nested)
+        save_user_index(index)
+        args = ("report", self.profile, "--entity", "chart", "--output")
+        self.cli(*args, nested / "result.md", error=True)
+        self.assertFalse(nested.exists())
+
+        def switch(*args, **kwargs):
+            index["projects"][1]["workspace"] = str(self.root)
+            save_user_index(index)
+            return "old report"
+
+        path = self.profile.parent / "result.md"
+        with patch("dlite.cli.render_entity_report", side_effect=switch):
+            self.assertIn("changed", self.cli(*args, path, error=True))
+        self.assertFalse(path.exists())
+
     def test_private_discovery_requires_explicit_selection(self):
         index = load_user_index()
         index["projects"][0]["visibility"] = "private"

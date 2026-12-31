@@ -779,6 +779,68 @@ struct SnapshotAlert: Decodable, Equatable, Identifiable {
     let projectUid: String?
 }
 
+private struct ProjectDoctor: View {
+    let uid: String
+    let store: StatusSyncStore
+    @DashboardState private var report: DoctorReport?
+    @DashboardState private var checking = false
+    @DashboardState private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Button("Check DLite") {
+                    checking = true
+                    failed = false
+                    report = nil
+                    Task {
+                        defer { checking = false }
+                        do { report = try await store.checkDLite(uid) }
+                        catch { failed = true }
+                    }
+                }
+                .disabled(checking)
+                .help("Check this Mac’s DLite installation and the selected project without contacting a remote site.")
+                if checking {
+                    ProgressView("Checking local records…").controlSize(.small)
+                } else if let report {
+                    Text(report.state == "ok" ? "Local checks complete" : "Review local checks")
+                    Spacer()
+                    Button("Copy report") {
+                        let text = report.checks.map { check in
+                            [check.message, check.action].filter { !$0.isEmpty }.joined(separator: " ")
+                        }.joined(separator: "\n")
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                    }
+                    .help("Copy the redacted checks and suggested actions for review.")
+                }
+            }
+            .controlSize(.small)
+            if failed {
+                Text("DLite couldn’t run the local checks. Ask your assistant to verify the DLite and Python installation.")
+                    .foregroundStyle(.orange)
+            }
+            if let report {
+                ForEach(report.checks, id: \.key) { check in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: check.state == "ok" ? "checkmark.circle" :
+                                check.state == "attention" ? "exclamationmark.triangle" : "questionmark.circle")
+                            .foregroundStyle(check.state == "attention" ? Color.orange : Color.secondary)
+                            .accessibilityLabel(check.state)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(check.message)
+                            if !check.action.isEmpty { Text(check.action).foregroundStyle(.secondary) }
+                        }
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct Dashboard: View {
     static let defaultSize = NSSize(width: 468, height: 564)
     private static let simulationRowHeight: CGFloat = 38
@@ -1331,6 +1393,10 @@ struct Dashboard: View {
             }
             DisclosureGroup("Project details") {
                 VStack(alignment: .leading, spacing: 8) {
+                    if !isDemo {
+                        ProjectDoctor(uid: project.uid, store: statusSync)
+                            .id(project.simulationKey(project.uid))
+                    }
                     if let date = displayDate(project.updatedAt) { detailLine("Last record update", date) }
                     if let size = project.databaseBytes {
                         detailLine(project.databaseShared == true ? "Shared database size" : "Database size", bytes(size))

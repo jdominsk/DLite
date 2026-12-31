@@ -1,5 +1,23 @@
 # Simulation pools and provenance
 
+## Read a live pool
+
+Start with `find-runs --project-uid UID --pool-uid POOL` and page through the
+requested cases. For one simulation use
+`entity-evidence --project-uid UID --entity RUN --topic restart`.
+Report the observation time and any gaps before checking other sources.
+
+Match case, segment, worker, attempt and job. A scheduler acceptance
+confirms submission. A worker claim can still be waiting for resources.
+Report progress only from a new step or time beyond the loaded restart
+for this attempt. Distinguish the completed step from the last saved step
+and checkpoint path. Check the `files` and `lineage` topics for the input
+and donor. Preserve the donor's history separately from the current run.
+
+An ended job with a running claim may be stale. Check the matching exit
+event and checkpoint before proposing recovery. Leave claims, catalogs
+and jobs unchanged during a status check.
+
 ## Register a prepared job
 
 As part of preparing a new batch job on Polaris, Aurora or Perlmutter,

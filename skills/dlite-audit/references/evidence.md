@@ -34,18 +34,18 @@ The helper uses the dashboard's date reader. Its detail view gives UTC dates.
 
 - `prepared_with_worker_end` means a matching worker end is recorded. Verify
   the outcome and look for newer work before recommending a status change.
-- `stale_activity` uses DLite's active-status freshness rule. The scheduler
-  and worker may disagree. A missing queue entry cannot establish completion.
+- `stale_activity` uses the dashboard's observation time and review decision.
+  A matching worker check or dated legacy status check can establish freshness
+  without establishing progress. A check for an earlier attempt, an output
+  timestamp or a catalog edit cannot refresh the current attempt.
 - `estimated_activity` uses file or log modification evidence. Copies and
   postprocessing can move these dates. `completed_without_activity_date`
   means no usable activity date was found. Leave unknown dates empty.
 - For a specific incident compare the same instant in UTC and the user's
   time zone. A later edit or poll alone is normal. Check which date the UI
   actually sorts by before proposing a data repair.
-- The helper and dashboard include recovered timing events. Compact
-  `find-runs` and `entity-evidence` reads can show an empty observation for
-  the same run because they read status metadata. A recovered check alone
-  does not refresh the active-status freshness rule.
+- Compare `observed_at` with the scoped `find-runs` and `restart` reads.
+  A missing queue entry cannot establish completion.
 - `invalid_metadata` means the simulation metadata could not be read as a
   JSON object. The helper skips its date and checkpoint checks. Identify
   the authoritative source before proposing a replacement.
@@ -55,9 +55,11 @@ The helper uses the dashboard's date reader. Its detail view gives UTC dates.
 Use `entity-evidence --project-uid UID --entity RUN --topic restart`.
 Check `attempts_omitted`. Recent history can miss short attempts between polls.
 
-- For `attempt_conflict`, compare the current job and attempt with the
-  observation. Keep older checkpoints with their own attempts. Check the
-  actual parent and loaded file before claiming a restart relationship.
+- For `attempt_conflict`, match the current pool, case, worker, segment,
+  attempt and job to the observation. Keep older checkpoints with their own
+  attempts. Distinguish the donor's original checkpoint, the file actually
+  loaded and the current attempt's saved restart. Verify the relationship
+  from `lineage` and the source evidence. Preserve donor history.
 - `partial_checkpoint` means only a path or only a saved step is recorded.
   `saved_ahead_of_completed` needs a same-attempt comparison. A completed
   step ahead of the saved step is normal. Filenames alone cannot prove
