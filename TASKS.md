@@ -36,9 +36,14 @@ This file is the prioritized engineering backlog and working upgrade log for the
   the local 3.5 bytes per token estimate, down from 914. The CLI path adds
   no DLite tool definitions. This excludes assistant host instructions.
 
-  **Remaining.** Repeat the trial through the app and assistant after the
-  next routine update. Check task completion and preservation of local
-  guidance on the existing desktop. A fresh installation is outside this trial.
+  **Mac upgrade on 2026-12-31.** The [User app trial](docs/design/desktop_autonomy.md#mac-user-upgrade)
+  passed from published `08f87cd` to local `main` app revision `43976af`.
+  The updater installed both fixes in one bundle swap. The app could read
+  the projects before the CLI update. The CLI and app checks agreed afterward.
+  Nine planner and recovery tests and six desktop workflow tests passed.
+
+  **Remaining.** Confirm the graphical relaunch and actual loading of the
+  shared skills during normal use. A fresh installation is outside this trial.
 
 - [x] **Bugfix · Separate restart lineage from execution-pool membership.**
   Recorded 2026-12-30 (`dlite_change_status_sync_pool_lineage`).

@@ -111,8 +111,29 @@ progress through a particular simulation step.
 
 The temporary Developer build passed signature verification. Its bundled
 helper and the CLI agreed for the same checkout and disposable project.
-The helper also reported the simulated sign-in request. This exercise did
-not test a live account or the graphical interaction. The remaining trial
-is to use the shared skills through the desktop after a routine update,
-checking that the assistant actually loads both and preserves local additions.
-No fresh environment is required.
+The helper also reported the simulated sign-in request.
+
+## Mac User upgrade
+
+On 2026-12-31 the updater from published `08f87cd` used a local Git origin
+and a disposable checkout on the existing Mac. Both example projects had
+the same display name and run ID. Only one run had a restart donor.
+
+The first trial against `cb6b22d` staged `1d9f779`. The published updater
+watched the app and recorder paths, so it missed the subsequent change
+to the core diagnostic. Adding the Mac upgrade instructions to the app
+guide put both fixes in a revision visible to that updater.
+
+In the second trial it staged `43976af`, verified the signature and
+swapped the User bundles. The published planner had skipped the case
+with a restart donor. The upgraded planner selected the correct worker
+database for each case. No remote connection was needed.
+
+**Check DLite** could read both projects and advised updating the older CLI.
+After a fast-forward of the disposable checkout, the app and CLI diagnostics
+agreed for both projects. The profile files, databases, registry and two
+personal skill entries stayed byte-for-byte identical. The app retained
+the configured Python, checkout and DLite home.
+
+The test intercepted the macOS launch request after the swap. The graphical
+relaunch and actual skill loading in a running assistant remain unverified.

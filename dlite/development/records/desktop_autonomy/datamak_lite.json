@@ -20,7 +20,8 @@
         "code_repository": "https://github.com/jdominsk/DLite",
         "branch": "flowcept",
         "base_revision": "c4507c5b156e3cf0ecf02135bfd5adc3164191d9",
-        "follow_up": "Repeat the walkthrough through the app and assistant on the existing desktop after the next routine update. Verify skill loading and preservation of local additions."
+        "main_revision": "43976af274d23c68ace09bd8ab3ec8637ae6a732",
+        "follow_up": "Confirm the graphical relaunch and loading of both skills in a running assistant during normal use."
       }
     },
     {
@@ -45,6 +46,44 @@
           "tests/test_desktop_workflows.py DesktopWorkflows",
           "tests/test_desktop_recovery.py DesktopRecoveryTests"
         ]
+      }
+    },
+    {
+      "uid": "dlite_component_simulations",
+      "type": "development_component",
+      "name": "Simulations",
+      "status": "active"
+    },
+    {
+      "uid": "dlite_change_status_sync_pool_lineage",
+      "type": "development_change",
+      "name": "Bugfix: status sync confuses restart donor with execution pool",
+      "status": "tested",
+      "description": "The status planner previously counted the restart donor as an execution pool and skipped a valid case. It now uses the direct pool membership and pool_uid for execution, preserves parent_pool_uid for lineage and leaves conflicting assignments unresolved.",
+      "metadata": {
+        "code_repository": "https://github.com/jdominsk/DLite",
+        "branch": "main",
+        "base_revision": "992cadd3e60e93983e6bc6c51a71f41656195495",
+        "main_revision": "1d9f7799003e2c6c690dc12eb35921bdf264cc5a",
+        "flowcept_revision": "c4507c5b156e3cf0ecf02135bfd5adc3164191d9"
+      }
+    },
+    {
+      "uid": "dlite_desktop_upgrade_20261231",
+      "type": "development_verification",
+      "name": "Upgrade the Mac User app with a separate CLI checkout and restart donor",
+      "status": "success",
+      "description": "The published updater verified and swapped the signed bundles. Both cases resolved to their current workers. The app identified the older checkout and its checks matched the CLI after a separate fast-forward. Catalogs, profiles, registry and personal skill entries stayed identical. The test intercepted the graphical relaunch.",
+      "metadata": {
+        "recorded_at": "2026-12-31T04:22:39-05:00",
+        "code_repository": "https://github.com/jdominsk/DLite",
+        "branch": "main",
+        "control": "08f87cdeead6c491845c5934b661a056b8ac7eca",
+        "candidate": "43976af274d23c68ace09bd8ab3ec8637ae6a732",
+        "first_trial": "At cb6b22d the older updater selected 1d9f779 and missed the diagnostic change. At 43976af both versions selected the same revision.",
+        "input": "Two disposable projects with the same name and run ID, one with a separate restart donor",
+        "execution_context": "Existing Mac, Python 3.14, isolated User bundles, local Git origin and no remote jobs",
+        "source": ["dlite/menubar/app_update.py run", "dlite/core/doctor.py _installation", "dlite/menubar/status_sync_plan.py _execution_pools"]
       }
     }
   ],
@@ -73,6 +112,39 @@
     },
     {
       "source_uid": "dlite_desktop_workflows_offline_20261231",
+      "relation_type": "member_of",
+      "target_uid": "project_dlite_development",
+      "metadata": {"external_target": true, "target_type": "project"}
+    },
+    {
+      "source_uid": "dlite_component_simulations",
+      "relation_type": "member_of",
+      "target_uid": "project_dlite_development",
+      "metadata": {"external_target": true, "target_type": "project"}
+    },
+    {
+      "source_uid": "dlite_change_status_sync_pool_lineage",
+      "relation_type": "member_of",
+      "target_uid": "dlite_component_simulations"
+    },
+    {
+      "source_uid": "dlite_change_status_sync_pool_lineage",
+      "relation_type": "member_of",
+      "target_uid": "project_dlite_development",
+      "metadata": {"external_target": true, "target_type": "project"}
+    },
+    {
+      "source_uid": "dlite_desktop_upgrade_20261231",
+      "relation_type": "member_of",
+      "target_uid": "dlite_change_desktop_autonomy"
+    },
+    {
+      "source_uid": "dlite_desktop_upgrade_20261231",
+      "relation_type": "member_of",
+      "target_uid": "dlite_change_status_sync_pool_lineage"
+    },
+    {
+      "source_uid": "dlite_desktop_upgrade_20261231",
       "relation_type": "member_of",
       "target_uid": "project_dlite_development",
       "metadata": {"external_target": true, "target_type": "project"}
