@@ -40,9 +40,15 @@ def _installation(checkout: Path | None, workspace: Path | None) -> list[Check]:
     if configured and Path(configured).expanduser().resolve() != root.resolve():
         checks.append(_check("installation", "attention", runtime + " The configured checkout differs.",
                              "Confirm which checkout the app and assistant should use."))
-    elif not all((root / name).is_file() for name in ("dlite/cli.py", "dlite/core/doctor.py")):
-        checks.append(_check("installation", "attention", runtime + " The checkout is unavailable or lacks diagnostics.",
+    elif not (root / "dlite/cli.py").is_file():
+        checks.append(_check("installation", "attention", runtime + " The DLite checkout could not be found.",
                              "Ask the assistant to locate the existing DLite checkout."))
+    elif not (root / "dlite/core/doctor.py").is_file():
+        checks.append(_check("installation", "attention",
+                             runtime + " The local checkout has the CLI but lacks the newer diagnostic. "
+                             "The app can still check your project.",
+                             "Ask your assistant to update the existing DLite checkout and shared skills, "
+                             "preserve local changes and personal instructions, then run doctor again."))
     else:
         checks.append(_check("installation", "ok", runtime))
 

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from dlite.cli import build_parser
+from dlite.core.doctor import diagnose
 from dlite.core.repository import LiteRepository
 from dlite.core.user_config import load_user_index, save_user_index
 from dlite.menubar.status_sync_plan import resolve_plan
@@ -100,6 +101,33 @@ class DesktopWorkflows(unittest.TestCase):
         index.write_text("{")
         self.assertEqual(self.checks()["registry"]["state"], "attention")
         self.assertEqual(index.read_text(), "{")
+
+    def test_updated_app_distinguishes_an_older_checkout_from_a_missing_one(self):
+        self.cli("refresh-project", self.profile)
+        checkout = self.root / "assistant-checkout"
+        os.environ["DLITE_ROOT"] = str(checkout)
+        before = self.db.read_bytes()
+
+        def installation():
+            with patch("subprocess.run", side_effect=AssertionError("unexpected process")):
+                result = diagnose("trial", checkout=checkout)
+            self.assertNotIn(str(self.root), json.dumps(result))
+            checks = {item["key"]: item for item in result["checks"]}
+            self.assertEqual(checks["catalog"]["state"], "ok")
+            return checks["installation"]
+
+        self.assertIn("locate", installation()["action"])
+        (checkout / "dlite/core").mkdir(parents=True)
+        (checkout / "dlite/cli.py").touch()
+        older = installation()
+        self.assertEqual(older["state"], "attention")
+        self.assertIn("update the existing", older["action"])
+        self.assertIn("local changes", older["action"])
+        self.assertIn("doctor", older["action"])
+        self.assertFalse((checkout / "dlite/core/doctor.py").exists())
+        (checkout / "dlite/core/doctor.py").touch()
+        self.assertEqual(installation()["state"], "ok")
+        self.assertEqual(before, self.db.read_bytes())
 
     def test_missing_private_and_moved_catalogs(self):
         project = ["--project-uid", "trial"]

@@ -200,6 +200,15 @@ explain that the app opens when they sign in, including after a Mac restart.
 Run these small local checks during setup and after a requested update.
 The Mac updater leaves the assistant's checkout and skill files alone.
 
+If **Check DLite** finds the CLI but says it lacks the newer diagnostic,
+the app can still check the project. For a requested source update, locate
+the checkout used by the app and confirm the assistant uses the same one.
+Check the current branch, its upstream and local changes. On a clean checkout
+with the intended upstream, use `git pull --ff-only` and recheck the skills
+as described in section 3. If edits, a different branch or diverging history
+prevent the update, preserve that work and explain the specific issue.
+Leave project registrations, catalogs and personal instructions in place.
+
 1. Run `python3 -m dlite.cli doctor` using the selected interpreter. For a
    registered project, add `--project-uid PROJECT_UID`, resolve its database,
    and inspect one existing entity report if available. When the Mac app
